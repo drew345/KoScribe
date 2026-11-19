@@ -9,6 +9,12 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 19 Andrew authorized comparing the delayed text-change
+  notification with a real edit after clear in the signed, owned test
+  editor. The comparison may take bounded read-only observations of the
+  focused fixture while SwiftKey is selected. Keep Insert disabled, preserve
+  the existing decision rule, and restore the verified daily APK afterward.
+
 - On 2026-11-19 Andrew authorized an observation-only replay of the cleared
   field in the owned editor and made the A35 available. Reproduce the fixed
   type/select/clear sequence with SwiftKey and trace which delivered

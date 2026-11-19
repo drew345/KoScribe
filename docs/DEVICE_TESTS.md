@@ -1,5 +1,59 @@
 # Phase 1 device acceptance record
 
+## November 19 — Cleared field compared with a genuine later edit
+
+**The Android 17 A35 observer distinguished a retained edit from an empty
+field in one complete no-write comparison.** A real edit that the fixture
+undid before the read produced the same empty result as the original clear.
+The phone ran API 37 in user 0 with SwiftKey selected. Only the same-signed,
+fixed-content test editor participated.
+
+| Verified fixture action | KoScribe observation in the completed run |
+| --- | --- |
+| Clear the selected sample and leave the target empty | Callback 17 reported a zero caret. Text notification 18 then blocked Insert. Its source matched the target and the read returned empty. Matching selection 19 left the flag set through the 3.111 s follow-up. |
+| Add one character after clear, place the cursor back at zero and leave the character there | Text notification 20 arrived while the cached caret still read zero. The same-target read returned nonempty while the fixture held the character. |
+| Clear the retained character | The read for notification 25 returned empty. |
+| Add a character and clear it in one turn before the read | The fixture counted both mutations and checked the intermediate character. The read for notification 26 returned empty after the undo. Notification 31 arrived while the observer was busy. It triggered no second read. |
+
+All four phases stayed in target input generation 3. The observer requested
+one character on either side of the selection. For notifications 18 and 20,
+other callbacks or notifications arrived between the pre-read and final
+checks. The fixture verified the held text through each read. Cached caret
+and composition describe what KoScribe knew at receipt. The returned
+snapshots cannot identify the individual edit an event described or
+establish that the field stayed empty between samples.
+
+**Test history.** The first launch stopped before comparison when SwiftKey
+was selected but its window did not appear. Two subsequent runs measured the
+late text notification with an empty read, then lost the instrumentation's
+status report during the retained-edit phase. Neither completed the pair.
+In the fourth launch, the revised helper recovered one missing status report
+on the second request. It requested only diagnostic output. The comparison
+passed in 16.334 s with `READ_STATE_DISTINCTION_OBSERVED`, zero destination
+captures, zero commits and no fixture commit calls.
+
+Both comparison and ordinary debug configurations passed 193 unit tests.
+Comparison lint reported zero errors, with 49 app warnings and 6 fixture
+warnings. Ordinary debug and release assembled with comparison disabled.
+Gradle rejected comparison without replay and rejected replay with the
+writer enabled. The independently reviewed observer and final helper
+sources have SHA-256 prefixes `44993094` and `BC3D8106`.
+The signer and payload entries of both installed comparison APKs were
+verified. The ignored `app/build/no-write-compare-20261119/` directory holds
+the signed files and the four instrumentation reports.
+
+| Installed comparison artifact | SHA-256 |
+| --- | --- |
+| Observer | `C6B5B3D73B4760BA9F5E3A6B9566F3BD93457A0095040C3DAA013B689E187A0E` |
+| Helper used in the completed run | `33D0A7A6902DA65DD7EEF02747969D633303E54CEF1849CCC71C007F6405D54D` |
+
+The November 17 daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The restored service was idle with speech and translation enabled, automatic
+Insert disabled, SwiftKey selected and the test helper removed. Real Karrot
+compatibility remains untested. The writer cases remain one passed, one
+blocked before Insert and three unrun.
+
 ## November 19 — Android 17 cleared-field notification replay
 
 Three no-write replays ran on the A35 with SwiftKey selected. In each, the

@@ -74,23 +74,25 @@ internal class RelativeEmptyReplay(private val evidence: RelativeEmptyPolicy.Evi
         append("INPUT_UPDATE", reason, before, after, "UNKNOWN")
     }
 
-    /** Mirrors the production package-only event filter; event source is never requested. */
-    fun event(event: AccessibilityEvent) {
-        if (event.packageName?.toString() != RelativeEmptyInsertMode.PACKAGE || !signedFixture()) return
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> textEvent(event.eventTime)
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
-                selectionEvent(event.fromIndex, event.toIndex, event.eventTime)
-        }
+    /** Mirrors the production package-only event filter; event source is never requested here. */
+    fun event(event: AccessibilityEvent): Long? {
+        if (event.packageName?.toString() != RelativeEmptyInsertMode.PACKAGE || !signedFixture()) return null
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return textEvent(event.eventTime)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            selectionEvent(event.fromIndex, event.toIndex, event.eventTime)
+        return null
     }
 
-    @Synchronized fun textEvent(eventTime: Long) {
+    @Synchronized fun latestSequence(): Long = sequence
+
+    @Synchronized fun textEvent(eventTime: Long): Long {
         val before = evidence.current()
         val eventRelation = relation(eventTime)
         evidence.textChanged()
         if (before != null) lastDirtySetter = "TEXT_CHANGED"
         append("TEXT_CHANGED", if (before == null) "NO_OWN_EVIDENCE" else "TEXT_SET_DIRTY",
             before, evidence.current(), eventRelation)
+        return sequence
     }
 
     @Synchronized fun selectionEvent(start: Int, end: Int, eventTime: Long) {

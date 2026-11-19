@@ -103,6 +103,15 @@ class KoScribeService : AccessibilityService() {
     private val relativeEmptyReplay by lazy {
         RelativeEmptyReplay(relativeEmptyEvidence, ::safeInputType, ::replayFixtureSigned)
     }
+    private val relativeEmptyComparison by lazy {
+        RelativeEmptyComparison(this, main, ::replayFixtureSigned, {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyComparison.Input(method.generation, info, connection) else null
+        }, ::safeInputType, { relativeEmptyReplay.latestSequence() }, relativeEmptyEvidence::current)
+    }
     private val relativeEmptyInsert by lazy {
         RelativeEmptyInsert(this, input = {
             val method = inputMethod as? TrackingInputMethod
@@ -2267,12 +2276,18 @@ class KoScribeService : AccessibilityService() {
         note(stateCode)
     }
 
-    private fun relativeReplayStatus(): String = relativeEmptyReplay.status(
-        " CAPTURES=$destinationCaptureCount COMMITS=$commitRequestCount" +
-        " RECORDING_STARTS=$recordingStartCount RESULT_WRITES=$resultWriteCount" +
-        " DRAFT=${unboundDraft.current()?.phase?.name ?: "NONE"}" +
-        " RECORDING=${if (unboundRecording.current() == null) "NONE" else "ACTIVE"}" +
-        " WRITER_ENABLED=NO MIC_ENABLED=NO API_ENABLED=NO CLIPBOARD_ENABLED=NO")
+    private fun relativeReplayStatus(): String {
+        val comparison = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.status() else ""
+        val replay = relativeEmptyReplay.status(
+            " CAPTURES=$destinationCaptureCount COMMITS=$commitRequestCount" +
+            " RECORDING_STARTS=$recordingStartCount RESULT_WRITES=$resultWriteCount" +
+            " DRAFT=${unboundDraft.current()?.phase?.name ?: "NONE"}" +
+            " RECORDING=${if (unboundRecording.current() == null) "NONE" else "ACTIVE"}" +
+            " WRITER_ENABLED=NO MIC_ENABLED=NO API_ENABLED=NO CLIPBOARD_ENABLED=NO" +
+            if (comparison.isEmpty()) "" else " " + comparison.substringBefore('\n'))
+        val rows = comparison.substringAfter('\n', "")
+        return if (rows.isEmpty()) replay else replay + "\n" + rows
+    }
 
     fun diagnostics(): String = if (RelativeEmptyReplayMode.enabled) relativeReplayStatus() else synchronized(trace) {
         (if (ReviewSurfaceProbeMode.enabled) surfaceProbe.diagnostics() else
@@ -2334,6 +2349,11 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.ARM_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestArm() else "OFF"
+            writer.println("RELATIVE_EMPTY_COMPARE_V1 REQUEST=$request")
+            return
+        }
         if (RelativeEmptyReplayMode.enabled) {
             writer.println(relativeReplayStatus())
             return
@@ -3068,6 +3088,7 @@ class KoScribeService : AccessibilityService() {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             if (RelativeEmptyReplayMode.enabled) {
                 generation++
+                if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_STARTED")
                 relativeEmptyReplay.start(attribute, restarting)
                 return
             }
@@ -3124,6 +3145,7 @@ class KoScribeService : AccessibilityService() {
 
         override fun onFinishInput() {
             if (RelativeEmptyReplayMode.enabled) {
+                if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_FINISHED")
                 relativeEmptyReplay.finish()
                 return
             }
@@ -3436,7 +3458,13 @@ class KoScribeService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (RelativeEmptyReplayMode.enabled) {
-            relativeEmptyReplay.event(event)
+            val compare = RelativeEmptyCompareMode.enabled
+            val receipt = if (compare) SystemClock.uptimeMillis() else 0L
+            val seq = relativeEmptyReplay.event(event)
+            if (compare) {
+                relativeEmptyComparison.contextEvent(event)
+                if (seq != null) relativeEmptyComparison.textEvent(event, seq, receipt)
+            }
             return
         }
         val relativeEventReceipt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
@@ -3916,6 +3944,7 @@ class KoScribeService : AccessibilityService() {
 
     override fun onInterrupt() {
         if (RelativeEmptyReplayMode.enabled) {
+            if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_INTERRUPTED")
             relativeEmptyReplay.interrupt()
             return
         }
@@ -3938,6 +3967,7 @@ class KoScribeService : AccessibilityService() {
 
     override fun onDestroy() {
         if (RelativeEmptyReplayMode.enabled) {
+            if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_DESTROYED")
             relativeEmptyReplay.interrupt()
             serviceConnected = false
             instance = WeakReference(null)

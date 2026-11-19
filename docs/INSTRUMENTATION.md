@@ -1,5 +1,40 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Android 17 cleared field and later edit comparison
+
+The signed test editor supplies the
+ground truth about its own edits. KoScribe sees the callbacks, notifications
+and bounded read from the served editor. It classifies the returned state
+without receiving the fixture's expected result.
+
+Use both `-PkoscribeRelativeEmptyReplay=true` and
+`-PkoscribeRelativeEmptyCompare=true`. Run only
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedNoWriteComparison`
+with the single readiness argument `-e relativeEmptyCompareReady true`.
+The user 0 runner is
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner`. The fixture arms
+the comparison only after the masked target has focus. Ordinary replay status
+continues to work without arming a read.
+
+Read the four `COMPARE_PHASE` records and the paired `COMPARE_OUTCOME`
+alongside the JUnit result. A missing status header permits at most two
+additional passive status requests. A duplicate, incomplete trace or
+changed session still fails the run. Restore the verified daily APK and
+remove the helper after testing.
+[Completed comparison](DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
+Compare an empty field after the original clear with a genuine subsequent
+edit which leaves a character in the field and the cursor at zero. Record
+which deliveries actually occurred after the clear callback, whether KoScribe
+could read the same target, and whether any intervening activity made the
+sample ambiguous. A genuine edit followed by a clear before sampling can
+also yield an empty result. A successful state comparison by itself says
+nothing conclusive about the origin of an individual notification.
+
+Android documents that the read can return null, may return less text than
+requested, and leaves the editor and selection intact.
+[AccessibilityInputConnection.getSurroundingText](https://developer.android.com/reference/android/accessibilityservice/InputMethod.AccessibilityInputConnection#getSurroundingText(int,%20int,%20int))
+
 ## Android 17 cleared-field notification replay (November 19)
 
 Use the separate debug replay build with `-PkoscribeRelativeEmptyReplay=true`

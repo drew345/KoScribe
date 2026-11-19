@@ -27,12 +27,17 @@ unresolved. That case made zero writes. The original trace lacked event order.
 text-change notification arrived after the zero-caret callback. It immediately
 blocked Insert. A matching selection left that state in place through 3.175 s.
 In the other two runs the same notification arrived first and the callback
-resolved it. The replay made zero commits. It explains a reproducible way
-to reach the earlier failure state. A possible next check is whether a fresh
-read-only observation can distinguish a delayed clear notification from a real
-subsequent edit. The November 17 daily build was restored and hash-verified,
-the helper removed and the restored service checked idle with SwiftKey
-selected. [Replay evidence and acceptance status](docs/DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
+resolved it. The replay made zero commits.
+
+**No-write comparison.** A fresh read of the same signed fixture reported
+empty after a late text notification and nonempty after a genuine edit that
+left a character in place. In both cases the cached caret was at zero when
+the event arrived. A genuine edit undone before the read also reported
+empty. This evidence supports detecting retained content. An empty sample
+alone cannot clear the unresolved-change guard. The fourth launch completed
+all controls with zero commits. The daily build is restored and hash-verified,
+SwiftKey is selected and the helper is removed.
+[Phone results and limitations](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
 
 **Signed artifacts.** The app and fixture were signed using
 Andrew's account-local encrypted copy of the original debug signer. Both

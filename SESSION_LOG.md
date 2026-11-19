@@ -1,5 +1,16 @@
 # Session log
 
+## 2026-11-19 — Fresh read detected the retained edit at a zero caret
+
+Completed the signed-fixture comparison on the Android 17 A35. The read
+returned empty after the post-clear notification, nonempty for the retained
+character and empty after a verified edit and undo. The first three launches
+stopped during keyboard setup or status collection. The revised helper
+completed the comparison in 16.334 s. KoScribe made zero commits. Restored
+the verified daily build and removed the helper. Real Karrot and the writer
+gate retain their previous status.
+[Measurements](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
 ## 2026-11-19 — Cleared-field replay identified the blocking notification
 
 Ran the isolated no-write observer three times on the A35. In the third

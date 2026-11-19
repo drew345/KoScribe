@@ -11,7 +11,9 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -40,7 +42,7 @@ class RelativeEmptyInsertSmokeTest {
     private val flags = setOf("relativeInsertFreshReady", "relativeInsertClearedReady",
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
         "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
-        "relativeEmptyReplayReady")
+        "relativeEmptyReplayReady", "relativeEmptyCompareReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
     private var fixtureLaunched = false
@@ -58,13 +60,68 @@ class RelativeEmptyInsertSmokeTest {
         fun number(key: String): Int = fields[key]?.toIntOrNull()?.takeIf { it in 0..100_000 }
             ?: throw AssertionError("BAD_RELATIVE_NUMBER_$key")
     }
-    private data class Replay(val fields: Map<String, String>, val rows: List<Map<String, String>>) {
+    private data class Replay(val fields: Map<String, String>, val rows: List<Map<String, String>>,
+        val observations: List<Map<String, String>>) {
         fun word(key: String): String = fields[key] ?: throw AssertionError("REPLAY_MISSING_$key")
         fun number(key: String): Int = word(key).toIntOrNull()?.takeIf { it in 0..100_000 }
             ?: throw AssertionError("REPLAY_BAD_NUMBER_$key")
+        fun lastSeq(): Int = rows.lastOrNull()?.get("SEQ")?.toIntOrNull()
+            ?: throw AssertionError("REPLAY_LAST_SEQUENCE_MISSING")
     }
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val target: EditText)
+    private data class FixtureState(val text: String, val start: Int, val end: Int = start)
+    private data class EditWindow(val start: Long, val end: Long)
+    private data class ClearReplay(val fixture: Fixture, val oracle: ReplayOracle?,
+        val clear: EditWindow?, val callbackSequence: Int, val final: Replay)
+
+    private class TextMutationCounter : TextWatcher {
+        var count = 0
+            private set
+
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            this.count++
+        }
+        override fun afterTextChanged(s: Editable?) = Unit
+    }
+
+    /** All checks run on the owned editor's main thread. Only categories and time bounds leave it. */
+    private class ReplayOracle(private val fixture: Fixture) {
+        private val sourceMutations = TextMutationCounter()
+        private val targetMutations = TextMutationCounter()
+        private var expectedMutations = 0
+
+        init {
+            fixture.source.addTextChangedListener(sourceMutations)
+            fixture.target.addTextChangedListener(targetMutations)
+        }
+
+        fun verify(state: FixtureState): Long {
+            assertTrue("COMPARE_OWN_FIXTURE_CHANGED", SmokeEditorActivity.current.get() ===
+                fixture.activity && fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.isAttachedToWindow && fixture.target.isFocused &&
+                fixture.activity.window.decorView.hasWindowFocus())
+            assertTrue("COMPARE_FIXTURE_ORACLE_MISMATCH", fixture.target.text.toString() ==
+                state.text && fixture.target.selectionStart == state.start &&
+                fixture.target.selectionEnd == state.end && sourceMutations.count == 0 &&
+                targetMutations.count == expectedMutations)
+            return SystemClock.uptimeMillis()
+        }
+
+        fun move(before: FixtureState, after: FixtureState, expectedTextEdits: Int,
+            action: () -> Unit): EditWindow {
+            val start = verify(before)
+            action()
+            expectedMutations += expectedTextEdits
+            return EditWindow(start, verify(after))
+        }
+    }
+
+    private val emptyTarget = FixtureState("", 0)
+    private val typedTarget = FixtureState("ABCD", 4)
+    private val selectedTarget = FixtureState("ABCD", 0, 4)
+    private val editedAtZero = FixtureState("X", 0)
     private data class TerminalResultUi(val previewPresent: Boolean, val previewVisible: Boolean,
         val previewTextKind: String, val previewEqual: Boolean,
         val cancelPresent: Boolean, val cancelUsable: Boolean, val insertPresent: Boolean,
@@ -96,9 +153,13 @@ class RelativeEmptyInsertSmokeTest {
             it.endsWith("Ready") && it !in flags && args.getString(it) == "true"
         })
         assertTrue("WRONG_FIXTURE_PACKAGE", instrumentation.context.packageName == fixturePackage)
-        if (args.getString("relativeEmptyReplayReady") == "true") {
+        val compare = args.getString("relativeEmptyCompareReady") == "true"
+        if (compare || args.getString("relativeEmptyReplayReady") == "true") {
             val start = replay()
             assertTrue("WRONG_REPLAY_ARM", start.word("ARM") == "ON")
+            if (compare) assertTrue("WRONG_COMPARE_MODE", start.word("COMPARE_MODE") == "ON")
+            else assertTrue("COMPARE_MODE_ACTIVE_IN_NATURAL_REPLAY",
+                start.fields["COMPARE_MODE"] != "ON")
             assertReplayNoProductEffects(start)
             assertTrue("SWIFTKEY_NOT_SELECTED", selectedSwiftKey())
             val ui = automation()
@@ -252,9 +313,73 @@ class RelativeEmptyInsertSmokeTest {
      */
     @Test fun callbackClearedNoWriteReplay() {
         only("relativeEmptyReplayReady")
+        val replay = collectClearedReplay(compare = false)
+        replayTrace("DATA_COLLECTED_${clearReplayClassification(replay)}", replay.final,
+            replay.callbackSequence)
+    }
+
+    @Test fun callbackClearedNoWriteComparison() {
+        only("relativeEmptyCompareReady")
+        val natural = collectClearedReplay(compare = true)
+        val fixture = natural.fixture
+        val oracle = checkNotNull(natural.oracle)
+        val clear = checkNotNull(natural.clear)
+        val clearReplay = natural.copy(final = settledComparison(natural))
+        val clearVerified = verifyOracle(oracle, emptyTarget)
+        val clearOutcome = reportComparePhase("CLEAR", clearReplay.final,
+            clearReplay.callbackSequence, clear, clearVerified)
+
+        val retained = checkNotNull(moveReplayFixture(oracle, emptyTarget, editedAtZero, 1) {
+            fixture.target.text.replace(0, 0, editedAtZero.text)
+            fixture.target.setSelection(0)
+        })
+        val afterRetained = sampleComparisonControl(clearReplay, oracle, editedAtZero)
+        val retainedOutcome = reportComparePhase("RETAINED_EDIT", afterRetained,
+            clearReplay.final.lastSeq(), retained, verifyOracle(oracle, editedAtZero))
+
+        val reset = checkNotNull(moveReplayFixture(oracle, editedAtZero, emptyTarget, 1) {
+            fixture.target.text.clear()
+            fixture.target.setSelection(0)
+        })
+        val afterReset = sampleComparisonControl(clearReplay, oracle, emptyTarget)
+        reportComparePhase("RESET", afterReset, afterRetained.lastSeq(), reset,
+            verifyOracle(oracle, emptyTarget))
+
+        // Two verified fixture mutations in one UI turn. The candidate may see only their net state.
+        lateinit var add: EditWindow
+        lateinit var undo: EditWindow
+        instrumentation.runOnMainSync {
+            add = oracle.move(emptyTarget, editedAtZero, 1) {
+                fixture.target.text.replace(0, 0, editedAtZero.text)
+                fixture.target.setSelection(0)
+            }
+            undo = oracle.move(editedAtZero, emptyTarget, 1) {
+                fixture.target.text.clear()
+                fixture.target.setSelection(0)
+            }
+        }
+        val afterUndo = sampleComparisonControl(clearReplay, oracle, emptyTarget)
+        reportComparePhase("TRANSIENT_EDIT_THEN_UNDO", afterUndo, afterReset.lastSeq(),
+            EditWindow(add.start, undo.end), verifyOracle(oracle, emptyTarget),
+            transientAddEnd = add.end, transientUndoStart = undo.start)
+        val distinction = clearOutcome == "POST_CLEAR_TEXT_LATCH_REPORTED_EMPTY_AT_ZERO" &&
+            retainedOutcome == "RETAINED_EDIT_REPORTED_NONEMPTY_AT_ZERO"
+        val outcome = if (distinction) "READ_STATE_DISTINCTION_OBSERVED" else "INCONCLUSIVE_COMPARISON"
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "COMPARE_OUTCOME=$outcome\n")
+        })
+        replayTrace("COMPARE_${clearReplayClassification(clearReplay)}", afterUndo,
+            clearReplay.callbackSequence)
+        assertReplayNoEffects(fixture)
+    }
+
+    private fun collectClearedReplay(compare: Boolean): ClearReplay {
         replayLaunched = true
         assertReplayNoProductEffects(replay())
         val fixture = launchFixture(false)
+        var monitor: ReplayOracle? = null
+        if (compare) instrumentation.runOnMainSync { monitor = ReplayOracle(fixture) }
+        val oracle = monitor
         assertReplayNoEffects(fixture, expectTargetFocus = false)
         val source = awaitReplay("SOURCE_INPUT_NOT_OBSERVED") { sample -> sample.takeIf {
             sample.number("GEN") > 0 && sample.word("CURRENT_SOURCE") in setOf(
@@ -271,8 +396,8 @@ class RelativeEmptyInsertSmokeTest {
         assertTarget(fixture, "", 0, 0)
         replayBoundary("INITIAL", initial)
 
-        instrumentation.runOnMainSync {
-            fixture.target.text.replace(0, fixture.target.text.length, "ABCD")
+        moveReplayFixture(oracle, emptyTarget, typedTarget, 1) {
+            fixture.target.text.replace(0, fixture.target.text.length, typedTarget.text)
             fixture.target.setSelection(4)
         }
         val typed = awaitReplay("TYPE_CALLBACK_NOT_WITNESSED") { sample -> sample.takeIf {
@@ -286,7 +411,9 @@ class RelativeEmptyInsertSmokeTest {
         assertReplayNoEffects(fixture)
         replayBoundary("TYPED", typed)
 
-        instrumentation.runOnMainSync { fixture.target.setSelection(0, 4) }
+        moveReplayFixture(oracle, typedTarget, selectedTarget, 0) {
+            fixture.target.setSelection(0, 4)
+        }
         val selected = awaitReplay("SELECT_CALLBACK_NOT_WITNESSED") { sample -> sample.takeIf {
             it.word("CURRENT_SOURCE") == "CALLBACK_CURRENT_GEN" &&
                 it.word("SHAPE") == "RANGE" && it.word("POSITION") == "NONZERO" &&
@@ -298,8 +425,9 @@ class RelativeEmptyInsertSmokeTest {
         assertReplayNoEffects(fixture)
         replayBoundary("SELECTED", selected)
 
+        if (compare) armReplayComparison(selected)
         val clearActionAt = SystemClock.elapsedRealtime()
-        instrumentation.runOnMainSync {
+        val clear = moveReplayFixture(oracle, selectedTarget, emptyTarget, 1) {
             fixture.target.text.clear()
             fixture.target.setSelection(0)
         }
@@ -328,7 +456,7 @@ class RelativeEmptyInsertSmokeTest {
         } ?: replayFail("CLEAR_CALLBACK_ROW_MISSING", cleared)
         val clearCallbackSequence = clearCallback["SEQ"]?.toIntOrNull()
             ?: replayFail("CLEAR_CALLBACK_SEQUENCE_BAD", cleared)
-        val followups = ArrayList<Replay>()
+        var final = cleared
         for ((index, targetMs) in listOf(120L, 400L, 900L, 3_000L).withIndex()) {
             val waitMs = targetMs - (SystemClock.elapsedRealtime() - clearActionAt)
             if (waitMs > 0) SystemClock.sleep(waitMs)
@@ -341,23 +469,166 @@ class RelativeEmptyInsertSmokeTest {
                 replayFail("EVIDENCE_INTERRUPTED_AFTER_CLEAR", sample)
             assertTarget(fixture, "", 0, 0)
             assertReplayNoEffects(fixture)
+            if (oracle != null) verifyOracle(oracle, emptyTarget)
             replayBoundary("FOLLOWUP_${index + 1}", sample,
                 SystemClock.elapsedRealtime() - clearActionAt)
-            followups.add(sample)
+            final = sample
         }
-        val final = followups.last()
-        val cleanToDirty = final.rows.any { row ->
-            (row["SEQ"]?.toIntOrNull() ?: -1) > clearCallbackSequence &&
+        return ClearReplay(fixture, oracle, clear, clearCallbackSequence, final)
+    }
+
+    private fun clearReplayClassification(replay: ClearReplay): String {
+        val cleanToDirty = replay.final.rows.any { row ->
+            (row["SEQ"]?.toIntOrNull() ?: -1) > replay.callbackSequence &&
                 row["DIRTY_BEFORE"] == "NO" && row["DIRTY_AFTER"] == "YES"
         }
-        val classification = when {
-            cleanToDirty && final.word("UNRESOLVED") == "YES" ->
+        return when {
+            cleanToDirty && replay.final.word("UNRESOLVED") == "YES" ->
                 "POST_CLEAR_LATCH_STILL_UNRESOLVED"
             cleanToDirty -> "POST_CLEAR_LATCH_THEN_CLEARED"
-            final.word("UNRESOLVED") == "YES" -> "STILL_UNRESOLVED_NO_POST_CALLBACK_LATCH"
+            replay.final.word("UNRESOLVED") == "YES" -> "STILL_UNRESOLVED_NO_POST_CALLBACK_LATCH"
             else -> "NO_POST_CLEAR_LATCH"
         }
-        replayTrace("DATA_COLLECTED_$classification", final, clearCallbackSequence)
+    }
+
+    private fun moveReplayFixture(oracle: ReplayOracle?, before: FixtureState, after: FixtureState,
+        textEdits: Int, action: () -> Unit): EditWindow? {
+        var window: EditWindow? = null
+        instrumentation.runOnMainSync {
+            if (oracle == null) action() else window = oracle.move(before, after, textEdits, action)
+        }
+        return window
+    }
+
+    private fun verifyOracle(oracle: ReplayOracle, state: FixtureState): Long {
+        var verifiedAt = -1L
+        instrumentation.runOnMainSync { verifiedAt = oracle.verify(state) }
+        return verifiedAt
+    }
+
+    private fun armReplayComparison(before: Replay) {
+        val descriptor = automation().executeShellCommand("$service --relative-empty-compare-arm")
+        val request = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+            it.lineSequence().take(12).map(String::trim).singleOrNull {
+                it.startsWith("RELATIVE_EMPTY_COMPARE_V1 ")
+            }
+        }
+        assertTrue("COMPARE_ARM_NOT_QUEUED", request == "RELATIVE_EMPTY_COMPARE_V1 REQUEST=QUEUED")
+        awaitReplay("COMPARE_ARM_NOT_ACTIVE") { sample -> sample.takeIf {
+            it.word("COMPARE_MODE") == "ON" && it.word("COMPARE_STATE") == "ACTIVE" &&
+                it.word("COMPARE_GEN") == before.word("GEN") &&
+                it.word("GEN") == before.word("GEN") && it.word("SHAPE") == "RANGE"
+        } }
+    }
+
+    private fun settledComparison(clear: ClearReplay): Replay {
+        val sample = awaitReplay("COMPARE_OBSERVATIONS_DID_NOT_SETTLE", 1_200L) { sample ->
+            sample.takeIf { it.word("COMPARE_PENDING") == "NO" }
+        }
+        assertTrue("COMPARE_SESSION_CHANGED", sample.word("COMPARE_MODE") == "ON" &&
+            sample.word("COMPARE_STATE") == "ACTIVE" &&
+            sample.word("COMPARE_GEN") == clear.final.word("GEN") &&
+            sample.word("GEN") == clear.final.word("GEN") &&
+            sample.lastSeq() >= clear.final.lastSeq())
+        assertReplayNoProductEffects(sample)
+        return sample
+    }
+
+    private fun sampleComparisonControl(clear: ClearReplay, oracle: ReplayOracle,
+        state: FixtureState): Replay {
+        verifyOracle(oracle, state)
+        SystemClock.sleep(1_100L)
+        val result = settledComparison(clear)
+        assertReplayNoEffects(clear.fixture)
+        verifyOracle(oracle, state)
+        return result
+    }
+
+    private fun reportComparePhase(phase: String, sample: Replay, afterSequence: Int,
+        edit: EditWindow, verifiedAt: Long, transientAddEnd: Long? = null,
+        transientUndoStart: Long? = null): String {
+        val naturalClear = phase == "CLEAR"
+        val retained = phase == "RETAINED_EDIT"
+        val transient = transientAddEnd != null && transientUndoStart != null
+        val rows = sample.rows.filter { row ->
+            checkNotNull(row["SEQ"]?.toIntOrNull()) > afterSequence &&
+                row["GEN"] == sample.word("GEN") && row["KIND"] == "TEXT_CHANGED"
+        }
+        val observations = sample.observations.associateBy { it["EVENT_SEQ"] }
+        val outcomes = rows.map { row ->
+            val seq = checkNotNull(row["SEQ"])
+            val observation = observations[seq]
+            val eventTime = observation?.get("EVENT_UPTIME")?.toLongOrNull()
+            val outcome = when {
+                observation == null -> "SAMPLE_MISSING"
+                eventTime == null || eventTime <= 0L || observation["REASON"] == "EVENT_TIME_INVALID" ->
+                    "EVENT_TIME_UNVERIFIED"
+                eventTime !in edit.start..verifiedAt -> "EVENT_OUTSIDE_FIXTURE_PHASE"
+                else -> compareObservation(observation, edit, verifiedAt, transientAddEnd,
+                    transientUndoStart)
+            }
+            // Uptime is millisecond-resolution. An equal timestamp associates the read with
+            // this phase but cannot order the event and the fixture mutation within the tick.
+            val timeCode = when (eventTime) {
+                edit.start -> "_EVENT_AT_EDIT_START_TICK"
+                verifiedAt -> "_EVENT_AT_VERIFICATION_TICK"
+                else -> ""
+            }
+            "$seq-$outcome$timeCode" to outcome
+        }
+        val codes = outcomes.map { it.second }
+        // The first dirty transition qualifies a positive clear-latch observation. Later
+        // notifications in the same held phase can still contradict it and must be counted.
+        val clearLatchCodes = rows.zip(outcomes).filter { (row, _) ->
+            row["DIRTY_BEFORE"] == "NO" && row["DIRTY_AFTER"] == "YES"
+        }.map { (_, outcome) -> outcome.second }
+        val classification = when {
+            rows.isEmpty() && naturalClear -> "NO_QUALIFYING_DELAYED_NOTIFICATION"
+            rows.isEmpty() -> "NO_TEXT_NOTIFICATION_OBSERVED"
+            naturalClear && codes.any { it == "NONEMPTY_AT_CACHED_ZERO" || it == "NONEMPTY_OTHER_CACHED" } ->
+                "POST_CLEAR_TEXT_LATCH_REPORTED_NONEMPTY"
+            naturalClear && "EMPTY_AT_CACHED_ZERO" in clearLatchCodes ->
+                "POST_CLEAR_TEXT_LATCH_REPORTED_EMPTY_AT_ZERO"
+            naturalClear && (clearLatchCodes.isEmpty() ||
+                clearLatchCodes.all { it == "EVENT_OUTSIDE_FIXTURE_PHASE" }) ->
+                "NO_QUALIFYING_DELAYED_NOTIFICATION"
+            retained && codes.any { it == "EMPTY_AT_CACHED_ZERO" || it == "EMPTY_OTHER_CACHED" } ->
+                "RETAINED_EDIT_REPORTED_EMPTY"
+            retained && "NONEMPTY_AT_CACHED_ZERO" in codes -> "RETAINED_EDIT_REPORTED_NONEMPTY_AT_ZERO"
+            retained && "NONEMPTY_OTHER_CACHED" in codes -> "RETAINED_EDIT_REPORTED_NONEMPTY_WITH_OTHER_CACHE"
+            transient && "NONEMPTY_DURING_TRANSIENT" in codes -> "TRANSIENT_INTERMEDIATE_REPORTED_NONEMPTY"
+            transient && codes.any { it == "EMPTY_AT_CACHED_ZERO" || it == "EMPTY_OTHER_CACHED" } ->
+                "EMPTY_AFTER_UNDO_CANNOT_EXCLUDE_TRANSIENT_EDIT"
+            phase == "RESET" && "EMPTY_AT_CACHED_ZERO" in codes -> "RESET_REPORTED_EMPTY_AT_ZERO"
+            else -> "INCONCLUSIVE_OBSERVATION"
+        }
+        val cases = outcomes.joinToString(",") { it.first }.ifEmpty { "NONE" }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "COMPARE_PHASE=$phase RESULT=$classification GEN=${sample.word("GEN")} " +
+                "AFTER_SEQ=$afterSequence THROUGH_SEQ=${sample.lastSeq()} " +
+                "EDIT_START=${edit.start} EDIT_END=${edit.end} VERIFIED_UNTIL=$verifiedAt " +
+                "ADD_END=${transientAddEnd ?: "NA"} UNDO_START=${transientUndoStart ?: "NA"} " +
+                "ORACLE_EDITS=${if (transient) 2 else 1} " +
+                "ORACLE_INTERMEDIATE=${if (transient) "NONEMPTY_AT_ZERO" else "NA"} " +
+                "ORACLE_FINAL=${if (retained) "NONEMPTY_AT_ZERO" else "EMPTY_AT_ZERO"} " +
+                "OBSERVATIONS=$cases\n")
+        })
+        return classification
+    }
+
+    private fun compareObservation(observation: Map<String, String>, edit: EditWindow,
+        verifiedAt: Long, transientAddEnd: Long?, transientUndoStart: Long?): String {
+        val result = checkNotNull(observation["RESULT"])
+        if (result !in setOf("REPORTED_EMPTY_AT_ZERO", "REPORTED_NONEMPTY")) return result
+        val start = checkNotNull(observation["READ_START_UPTIME"]?.toLongOrNull())
+        val end = checkNotNull(observation["READ_END_UPTIME"]?.toLongOrNull())
+        if (transientAddEnd != null && transientUndoStart != null && start > transientAddEnd &&
+            end < transientUndoStart) return if (result == "REPORTED_NONEMPTY")
+                "NONEMPTY_DURING_TRANSIENT" else "EMPTY_DURING_TRANSIENT"
+        if (start <= edit.end || end > verifiedAt) return "READ_OUTSIDE_VERIFIED_FIXTURE_STATE"
+        val cached = if (observation["CACHED"] == "CALLBACK_ZERO_NO_COMPOSITION")
+            "AT_CACHED_ZERO" else "OTHER_CACHED"
+        return if (result == "REPORTED_EMPTY_AT_ZERO") "EMPTY_$cached" else "NONEMPTY_$cached"
     }
 
     @Test fun selectedRangeWithNullSelectedTextRefusesBeforeCommit() {
@@ -654,23 +925,79 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     private fun replay(): Replay {
-        val descriptor = automation().executeShellCommand("$service --relative-empty-replay-status")
-        val lines = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
-            it.lineSequence().take(160).map(String::trim).filter(String::isNotEmpty).toList()
+        var lines = emptyList<String>()
+        var headers = emptyList<String>()
+        for (attempt in 1..3) {
+            val descriptor = automation().executeShellCommand("$service --relative-empty-replay-status")
+            lines = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+                it.lineSequence().take(192).map(String::trim).filter(String::isNotEmpty).toList()
+            }
+            headers = lines.filter { it.startsWith("RELATIVE_EMPTY_REPLAY_V1 ") }
+            if (headers.size > 1) throw AssertionError("REPLAY_STATUS_MISSING_OR_DUPLICATE")
+            if (headers.size == 1) {
+                if (attempt > 1) replayTransport("STATUS_RECOVERED_ATTEMPT_$attempt")
+                break
+            }
+            replayTransport("STATUS_MISSING_ATTEMPT_$attempt")
         }
-        val headers = lines.filter { it.startsWith("RELATIVE_EMPTY_REPLAY_V1 ") }
         if (headers.size != 1) throw AssertionError("REPLAY_STATUS_MISSING_OR_DUPLICATE")
         val header = parseReplayFields(headers.single().removePrefix("RELATIVE_EMPTY_REPLAY_V1 "))
         val rows = lines.filter { it.startsWith("ROW ") }.map {
             parseReplayFields(it.removePrefix("ROW "))
         }
-        val sample = Replay(header, rows)
+        val observations = lines.filter { it.startsWith("OBS ") }.map {
+            parseReplayFields(it.removePrefix("OBS "))
+        }
+        val sample = Replay(header, rows, observations)
         assertTrue("REPLAY_TRACE_ROW_COUNT_MISMATCH", sample.number("TRACE_ROWS") == rows.size)
         assertTrue("REPLAY_TRACE_OVERFLOW", sample.number("DROPPED") == 0)
         assertTrue("REPLAY_TRACE_ORDER_BAD", rows.map { row ->
             row["SEQ"]?.toIntOrNull() ?: -1
         }.let { seq -> seq.all { it >= 0 } && seq.zipWithNext().all { (a, b) -> b > a } })
+        verifyComparisonRows(sample)
         return sample
+    }
+
+    private fun replayTransport(code: String) {
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "REPLAY_TRANSPORT=$code\n")
+        })
+    }
+
+    private fun verifyComparisonRows(sample: Replay) {
+        val events = sample.rows.filter { it["KIND"] == "TEXT_CHANGED" }.associateBy { it["SEQ"] }
+        if (sample.fields["COMPARE_MODE"] == "ON") {
+            val pending = sample.word("COMPARE_PENDING")
+            assertTrue("COMPARE_BAD_PENDING_STATUS", pending in setOf("YES", "NO"))
+            val observedOrPending = sample.observations.size + (if (pending == "YES") 1 else 0)
+            assertTrue("COMPARE_MISSING_OBSERVATIONS",
+                sample.number("COMPARE_REQUESTS") == observedOrPending)
+        }
+        assertTrue("COMPARE_DUPLICATE_OBSERVATIONS",
+            sample.observations.distinctBy { it["EVENT_SEQ"] }.size == sample.observations.size)
+        for (observation in sample.observations) {
+            val event = events[observation["EVENT_SEQ"]]
+            val occurred = observation["EVENT_UPTIME"]?.toLongOrNull()
+            val delivered = observation["RECEIPT_UPTIME"]?.toLongOrNull()
+            assertTrue("COMPARE_UNBOUND_OBSERVATION", event != null &&
+                event["GEN"] == observation["GEN"] && occurred != null && delivered != null &&
+                observation["CACHED"] in setOf("CALLBACK_ZERO_NO_COMPOSITION", "OTHER"))
+            val result = observation["RESULT"]
+            assertTrue("COMPARE_UNKNOWN_RESULT", result in setOf("REPORTED_EMPTY_AT_ZERO",
+                "REPORTED_NONEMPTY", "UNAVAILABLE", "INCONCLUSIVE"))
+            if (result == "REPORTED_EMPTY_AT_ZERO" || result == "REPORTED_NONEMPTY") {
+                val eventSeq = observation["EVENT_SEQ"]?.toIntOrNull()
+                val before = observation["BEFORE_SEQ"]?.toIntOrNull()
+                val after = observation["AFTER_SEQ"]?.toIntOrNull()
+                val began = observation["READ_START_UPTIME"]?.toLongOrNull()
+                val ended = observation["READ_END_UPTIME"]?.toLongOrNull()
+                assertTrue("COMPARE_READ_CAUSALITY_UNVERIFIED", observation["SOURCE"] == "MATCH" &&
+                    eventSeq != null && before != null && after != null &&
+                    occurred != null && occurred > 0L && delivered != null && delivered >= occurred &&
+                    began != null && ended != null && before >= eventSeq &&
+                    after in before..sample.lastSeq() && began >= delivered && ended >= began)
+            }
+        }
     }
 
     private fun parseReplayFields(encoded: String): Map<String, String> {
@@ -743,6 +1070,15 @@ class RelativeEmptyInsertSmokeTest {
                 putString("stream", "REPLAY_TRACE_CHUNK_${chunk + 1}\n$stream\n")
             })
         }
+        sample.observations.sortedBy { it["EVENT_SEQ"]?.toIntOrNull() }.chunked(6)
+            .forEachIndexed { chunk, rows ->
+                val stream = rows.joinToString("\n") { row ->
+                    "COMPARE_OBS " + row.entries.joinToString(" ") { (key, value) -> "$key=$value" }
+                }
+                instrumentation.sendStatus(2, Bundle().apply {
+                    putString("stream", "COMPARE_TRACE_CHUNK_${chunk + 1}\n$stream\n")
+                })
+            }
     }
 
     private fun replayFail(code: String, sample: Replay?): Nothing {

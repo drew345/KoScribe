@@ -62,6 +62,7 @@ class SessionActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (RelativeEmptyReplayMode.enabled) { finish(); return }
         sessionId = intent.getStringExtra(EXTRA_ID) ?: ""
         mode = OutputMode.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_MODE) }
             ?: OutputMode.ENGLISH
@@ -97,6 +98,7 @@ class SessionActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (RelativeEmptyReplayMode.enabled) return
         if (requestCode != MIC_REQUEST) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) beginRecording()
         else status.text = "Microphone denied. Cancel and allow it in Settings to try again."
@@ -104,6 +106,7 @@ class SessionActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (RelativeEmptyReplayMode.enabled) return
         val width = minOf(resources.displayMetrics.widthPixels - dp(24), dp(480)).coerceAtLeast(1)
         window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
         window.setDimAmount(0.25f)
@@ -112,12 +115,14 @@ class SessionActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (RelativeEmptyReplayMode.enabled) return
         panelResumed = true
         reportPanelState()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (RelativeEmptyReplayMode.enabled) return
         panelFocused = hasFocus
         reportPanelState()
     }
@@ -290,12 +295,14 @@ class SessionActivity : Activity() {
     }
 
     override fun onStop() {
+        if (RelativeEmptyReplayMode.enabled) { super.onStop(); return }
         isVisible = false
         if (!handedToService && (stage == Stage.RECORDING || stage == Stage.REVIEW)) cancel()
         super.onStop()
     }
 
     override fun onPause() {
+        if (RelativeEmptyReplayMode.enabled) { super.onPause(); return }
         panelResumed = false
         reportPanelState(interrupted = true)
         if (!handedToService && stage == Stage.RECORDING) cancel()
@@ -303,6 +310,7 @@ class SessionActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (RelativeEmptyReplayMode.enabled) { super.onDestroy(); return }
         if (::content.isInitialized) content.removeCallbacks(experimentDeadline)
         releaseMic()
         if (!handedToService && stage != Stage.FINISHED) KoScribeService.active()?.cancelSession(sessionId)

@@ -1,5 +1,36 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Android 17 cleared-field notification replay (November 19)
+
+Use the separate debug replay build with `-PkoscribeRelativeEmptyReplay=true`
+and the ordinary startup arm OFF. The test helper and app must share the
+installed KoScribe signing identity. Install the helper first, then update
+KoScribe in place. The helper supplies the fixed sample, selects it and clears
+its own masked editor. SwiftKey remains selected. KoScribe observes delivered
+input callbacks and accessibility notifications, with Insert disabled.
+
+Run the single `com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedNoWriteReplay`
+method with `-e relativeEmptyReplayReady true` and the
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner` runner in user 0.
+Read both the replay classification and the JUnit result. A clean run can
+collect usable evidence without reproducing the blocker.
+
+Compare the trace immediately before clear with the zero-caret callback and
+the later samples in that same input session. Identify the first notification
+that changed unresolved from false to true after the callback. An event while
+already unresolved can keep that state, and a later accepted callback can
+clear it. A clean replay is a distinct result. A session change or missing
+callbacks limits what can be attributed to the clear. Package-scoped events
+identify the test app. They cannot by themselves identify the exact emitting
+view. The Android event timestamp describes when the event was sent.
+[AccessibilityEvent.getEventTime](https://developer.android.com/reference/android/view/accessibility/AccessibilityEvent#getEventTime())
+
+Restore the November 17 live APK in place, verify its installed hash and
+normal service settings, and remove only the test helper after the replay.
+This observation is independent of the five insertion acceptance cases below.
+The third A35 replay reproduced the blocker.
+[Recorded sequence and results](DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
+
 ## Android 17 empty-composer experiment (November 19)
 
 Use the test artifacts identified in PROGRESS for `codex/karrot-android17`.

@@ -1,5 +1,46 @@
 # Phase 1 device acceptance record
 
+## November 19 — Android 17 cleared-field notification replay
+
+Three no-write replays ran on the A35 with SwiftKey selected. In each, the
+signed test editor typed its fixed sample, selected it, cleared it and checked
+that the target was empty with the caret at zero. KoScribe recorded input
+callbacks and text/selection notification categories. All three instrumentation
+tests passed, including checks for zero captures and commits. The observer
+used the writer's existing readiness rule. Insert was disabled throughout.
+
+| Run | Delivery order around the clear | Readiness at the last sample |
+| --- | --- | --- |
+| 1 | Text change (17), selection mismatch (18), zero-caret callback (19) | The callback resolved the change. Eligible at 3.132 s. |
+| 2 | Text change (37), zero-caret callback (38), matching selection (39) | The callback resolved the change. Eligible at 3.150 s. |
+| 3 | Zero-caret callback (57), text change (58), matching selection (59) | The text event blocked Insert. Still ineligible at 3.175 s. |
+
+In run 3 the callback reported no composition and made the field eligible.
+Row 58, `TYPE_VIEW_TEXT_CHANGED`, changed `UNRESOLVED` from NO to YES.
+Row 59 agreed with the cached selection and left the flag set. The target
+input generation stayed at 9 and the callback count stayed at 5. The text
+event carried a timestamp earlier than KoScribe's receipt of the callback,
+and KoScribe processed the event afterward. Those times alone cannot prove
+that two notifications describe the same edit. The replay identifies the
+fixture package and the notification that changed the decision. The exact
+emitting view and the event order in the earlier writer run remain unknown.
+
+The debug observer (`5BCCF306`) and helper (`45DE43AC`) were signed with
+the installed identity and verified against their input payloads. All 190 app
+unit tests passed under both replay and ordinary debug configurations. Replay
+lint reported zero errors, with 49 app warnings and 6 helper warnings.
+Ordinary debug and release assembled with replay
+off. Build validation also rejected enabling the replay and writer together.
+The ignored directory `app/build/no-write-replay-20261119/` contains the
+signed APKs and three code-only instrumentation reports.
+
+The November 17 daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The service was bound and idle, draft NONE, cleanup false, speech and
+translation on, auto insert off. SwiftKey remained selected and the helper
+was absent from user 0. The five writer checks still stand at one passed,
+one blocked before Insert and three unrun. Karrot was never opened.
+
 ## November 19 — Android 17 hidden selected suffix
 
 **Second phone window with revised helper.** Andrew confirmed the A35 was

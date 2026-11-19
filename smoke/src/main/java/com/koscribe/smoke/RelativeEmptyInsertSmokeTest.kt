@@ -26,7 +26,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** One explicit Insert per owned case. Korean editing uses a synthetic action on our own UI. */
+/** Owned relative-insert cases plus one separately armed, strictly read-only replay. */
 @RunWith(AndroidJUnit4::class)
 class RelativeEmptyInsertSmokeTest {
     private val product = "com.koscribe.prototype"
@@ -39,13 +39,16 @@ class RelativeEmptyInsertSmokeTest {
     private val sourceText = "Synthetic source stays unchanged."
     private val flags = setOf("relativeInsertFreshReady", "relativeInsertClearedReady",
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
-        "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady")
+        "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
+        "relativeEmptyReplayReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
     private var fixtureLaunched = false
     private var firstInsertFixture: Fixture? = null
     private var firstInsertBaseline: SmokeEditorActivity.RelativeInsertDiagnostic? = null
     private var firstInsertRelative: Relative? = null
+    private var replayLaunched = false
+    private val replayObservations = ArrayList<Pair<String, Replay>>()
 
     private data class Product(val phase: String, val experimentPhase: String,
         val confirmation: String, val proofs: Int,
@@ -54,6 +57,11 @@ class RelativeEmptyInsertSmokeTest {
         fun word(key: String): String = fields[key] ?: "MISSING"
         fun number(key: String): Int = fields[key]?.toIntOrNull()?.takeIf { it in 0..100_000 }
             ?: throw AssertionError("BAD_RELATIVE_NUMBER_$key")
+    }
+    private data class Replay(val fields: Map<String, String>, val rows: List<Map<String, String>>) {
+        fun word(key: String): String = fields[key] ?: throw AssertionError("REPLAY_MISSING_$key")
+        fun number(key: String): Int = word(key).toIntOrNull()?.takeIf { it in 0..100_000 }
+            ?: throw AssertionError("REPLAY_BAD_NUMBER_$key")
     }
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val target: EditText)
@@ -88,6 +96,18 @@ class RelativeEmptyInsertSmokeTest {
             it.endsWith("Ready") && it !in flags && args.getString(it) == "true"
         })
         assertTrue("WRONG_FIXTURE_PACKAGE", instrumentation.context.packageName == fixturePackage)
+        if (args.getString("relativeEmptyReplayReady") == "true") {
+            val start = replay()
+            assertTrue("WRONG_REPLAY_ARM", start.word("ARM") == "ON")
+            assertReplayNoProductEffects(start)
+            assertTrue("SWIFTKEY_NOT_SELECTED", selectedSwiftKey())
+            val ui = automation()
+            val info = ui.serviceInfo
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            ui.serviceInfo = info
+            return
+        }
         val lines = diagnostics()
         assertTrue("WRONG_RELATIVE_INSERT_ARM", field(lines, "Experiment arm") == "REVIEW" &&
             field(lines, "Relative empty insertion") == "true")
@@ -144,6 +164,7 @@ class RelativeEmptyInsertSmokeTest {
                 it.intent.getBooleanExtra(SmokeEditorActivity.EXTRA_RELATIVE_INSERT_FIXTURE, false)
             }?.finish()
         }
+        if (replayLaunched) assertReplayNoProductEffects(replay())
     }
 
     @Test fun freshUntouchedEmptyAfterEditedKoreanInsertsOnce() {
@@ -221,6 +242,122 @@ class RelativeEmptyInsertSmokeTest {
         clickOwnId("ready_insert")
         awaitConfirmed(before, fixture, initial, "CALLBACK_CURRENT_GEN")
         report("CLEARED_CALLBACK_CONFIRMED")
+    }
+
+    /**
+     * Replays only the fixture's old ABCD -> selected range -> clear sequence. The actual
+     * source-to-masked-target focus and selected/visible SwiftKey are preserved, but the
+     * recording/review Activity handoff is deliberately absent. `Editable` edits are scripted
+     * fixture actions, not SwiftKey keystrokes; no product Insert or result panel is opened.
+     */
+    @Test fun callbackClearedNoWriteReplay() {
+        only("relativeEmptyReplayReady")
+        replayLaunched = true
+        assertReplayNoProductEffects(replay())
+        val fixture = launchFixture(false)
+        assertReplayNoEffects(fixture, expectTargetFocus = false)
+        val source = awaitReplay("SOURCE_INPUT_NOT_OBSERVED") { sample -> sample.takeIf {
+            sample.number("GEN") > 0 && sample.word("CURRENT_SOURCE") in setOf(
+                "INITIAL_ONLY", "CALLBACK_CURRENT_GEN")
+        } }
+        replayBoundary("SOURCE", source)
+        chooseMaskedTargetReplay(fixture, source.number("GEN"))
+        val initial = awaitReplay("INITIAL_EVIDENCE_NOT_READY") { sample -> sample.takeIf {
+            it.number("GEN") > source.number("GEN") && it.word("CURRENT_SOURCE") in setOf(
+                "INITIAL_ONLY", "CALLBACK_CURRENT_GEN") &&
+                it.word("SHAPE") == "COLLAPSED" && it.word("POSITION") == "ZERO"
+        } }
+        assertReplayNoEffects(fixture)
+        assertTarget(fixture, "", 0, 0)
+        replayBoundary("INITIAL", initial)
+
+        instrumentation.runOnMainSync {
+            fixture.target.text.replace(0, fixture.target.text.length, "ABCD")
+            fixture.target.setSelection(4)
+        }
+        val typed = awaitReplay("TYPE_CALLBACK_NOT_WITNESSED") { sample -> sample.takeIf {
+            it.word("CURRENT_SOURCE") == "CALLBACK_CURRENT_GEN" &&
+                it.word("SHAPE") == "COLLAPSED" && it.word("POSITION") == "NONZERO" &&
+                it.word("GEN") == initial.word("GEN") &&
+                it.number("UPDATES") > initial.number("UPDATES")
+        } }
+        requireReplayCallback("TYPE_CALLBACK_ROW_MISSING", typed)
+        assertTarget(fixture, "ABCD", 4, 4)
+        assertReplayNoEffects(fixture)
+        replayBoundary("TYPED", typed)
+
+        instrumentation.runOnMainSync { fixture.target.setSelection(0, 4) }
+        val selected = awaitReplay("SELECT_CALLBACK_NOT_WITNESSED") { sample -> sample.takeIf {
+            it.word("CURRENT_SOURCE") == "CALLBACK_CURRENT_GEN" &&
+                it.word("SHAPE") == "RANGE" && it.word("POSITION") == "NONZERO" &&
+                it.word("GEN") == initial.word("GEN") &&
+                it.number("UPDATES") > typed.number("UPDATES")
+        } }
+        requireReplayCallback("SELECT_CALLBACK_ROW_MISSING", selected)
+        assertTarget(fixture, "ABCD", 0, 4)
+        assertReplayNoEffects(fixture)
+        replayBoundary("SELECTED", selected)
+
+        val clearActionAt = SystemClock.elapsedRealtime()
+        instrumentation.runOnMainSync {
+            fixture.target.text.clear()
+            fixture.target.setSelection(0)
+        }
+        val cleared = awaitReplay("CLEAR_CALLBACK_NOT_WITNESSED") { sample -> sample.takeIf {
+            it.word("CURRENT_SOURCE") == "CALLBACK_CURRENT_GEN" &&
+                it.word("SHAPE") == "COLLAPSED" && it.word("POSITION") == "ZERO" &&
+                it.word("COMPOSITION") == "NONE_REPORTED" &&
+                it.word("GEN") == initial.word("GEN") &&
+                it.number("UPDATES") > selected.number("UPDATES")
+        } }
+        assertTarget(fixture, "", 0, 0)
+        assertReplayNoEffects(fixture)
+        replayBoundary("CLEARED_CALLBACK", cleared,
+            SystemClock.elapsedRealtime() - clearActionAt)
+
+        // Sample after the apparently valid callback: queued text/selection events may re-latch
+        // unresolved evidence. Never wait for or manufacture UNRESOLVED=NO here.
+        val selectedWatermark = selected.rows.lastOrNull()?.get("SEQ")?.toIntOrNull()
+            ?: replayFail("SELECTED_WATERMARK_MISSING", selected)
+        val clearCallback = cleared.rows.firstOrNull { row ->
+            row["KIND"] == "INPUT_UPDATE" && row["GEN"] == cleared.word("GEN") &&
+                row["SHAPE"] == "COLLAPSED" && row["POSITION"] == "ZERO" &&
+                row["COMPOSITION"] == "NONE_REPORTED" &&
+                (row["UPDATES"]?.toIntOrNull() ?: -1) > selected.number("UPDATES") &&
+                (row["SEQ"]?.toIntOrNull() ?: -1) > selectedWatermark
+        } ?: replayFail("CLEAR_CALLBACK_ROW_MISSING", cleared)
+        val clearCallbackSequence = clearCallback["SEQ"]?.toIntOrNull()
+            ?: replayFail("CLEAR_CALLBACK_SEQUENCE_BAD", cleared)
+        val followups = ArrayList<Replay>()
+        for ((index, targetMs) in listOf(120L, 400L, 900L, 3_000L).withIndex()) {
+            val waitMs = targetMs - (SystemClock.elapsedRealtime() - clearActionAt)
+            if (waitMs > 0) SystemClock.sleep(waitMs)
+            val sample = replay()
+            if (sample.word("GEN") != initial.word("GEN") ||
+                sample.word("CURRENT_SOURCE") != "CALLBACK_CURRENT_GEN" ||
+                sample.word("SHAPE") != "COLLAPSED" || sample.word("POSITION") != "ZERO" ||
+                sample.word("COMPOSITION") != "NONE_REPORTED" ||
+                sample.number("UPDATES") < cleared.number("UPDATES"))
+                replayFail("EVIDENCE_INTERRUPTED_AFTER_CLEAR", sample)
+            assertTarget(fixture, "", 0, 0)
+            assertReplayNoEffects(fixture)
+            replayBoundary("FOLLOWUP_${index + 1}", sample,
+                SystemClock.elapsedRealtime() - clearActionAt)
+            followups.add(sample)
+        }
+        val final = followups.last()
+        val cleanToDirty = final.rows.any { row ->
+            (row["SEQ"]?.toIntOrNull() ?: -1) > clearCallbackSequence &&
+                row["DIRTY_BEFORE"] == "NO" && row["DIRTY_AFTER"] == "YES"
+        }
+        val classification = when {
+            cleanToDirty && final.word("UNRESOLVED") == "YES" ->
+                "POST_CLEAR_LATCH_STILL_UNRESOLVED"
+            cleanToDirty -> "POST_CLEAR_LATCH_THEN_CLEARED"
+            final.word("UNRESOLVED") == "YES" -> "STILL_UNRESOLVED_NO_POST_CALLBACK_LATCH"
+            else -> "NO_POST_CLEAR_LATCH"
+        }
+        replayTrace("DATA_COLLECTED_$classification", final, clearCallbackSequence)
     }
 
     @Test fun selectedRangeWithNullSelectedTextRefusesBeforeCommit() {
@@ -469,6 +606,150 @@ class RelativeEmptyInsertSmokeTest {
             saved && ownId("ready_insert")?.let(::usable) == true)
     }
 
+    private fun chooseMaskedTargetReplay(fixture: Fixture, sourceGeneration: Int) {
+        instrumentation.runOnMainSync {
+            assertTrue("REPLAY_TARGET_NOT_EMPTY_BEFORE_FOCUS", fixture.target.text.isEmpty() &&
+                fixture.target.selectionStart == 0 && fixture.target.selectionEnd == 0)
+            assertTrue("REPLAY_TARGET_FOCUS_FAILED", fixture.target.requestFocus() &&
+                fixture.target.isFocused && fixture.activity.window.decorView.hasWindowFocus())
+            (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                .showSoftInput(fixture.target, InputMethodManager.SHOW_IMPLICIT)
+        }
+        awaitReplay("MASKED_SERVED_TARGET_NOT_READY") { sample -> sample.takeIf {
+            it.number("GEN") > sourceGeneration && it.word("SHAPE") == "COLLAPSED" &&
+                it.word("POSITION") == "ZERO" && maskedTargetReady(fixture) &&
+                defaultImeVisible() && selectedSwiftKey()
+        } }
+        assertTarget(fixture, "", 0, 0)
+    }
+
+    private fun assertReplayNoProductEffects(sample: Replay) {
+        assertTrue("REPLAY_PRODUCT_EFFECT", sample.word("ARM") == "ON" &&
+            sample.number("CAPTURES") == 0 && sample.number("COMMITS") == 0 &&
+            sample.number("RECORDING_STARTS") == 0 && sample.number("RESULT_WRITES") == 0 &&
+            sample.word("DRAFT") == "NONE" && sample.word("RECORDING") == "NONE" &&
+            sample.word("WRITER_ENABLED") == "NO" && sample.word("MIC_ENABLED") == "NO" &&
+            sample.word("API_ENABLED") == "NO" && sample.word("CLIPBOARD_ENABLED") == "NO" &&
+            sample.word("SIGNED_FIXTURE") == "YES")
+    }
+
+    private fun requireReplayCallback(code: String, sample: Replay): Map<String, String> =
+        sample.rows.lastOrNull { row ->
+            row["KIND"] == "INPUT_UPDATE" && row["GEN"] == sample.word("GEN") &&
+                row["UPDATES"] == sample.word("UPDATES") &&
+                row["SHAPE"] == sample.word("SHAPE") &&
+                row["POSITION"] == sample.word("POSITION")
+        } ?: replayFail(code, sample)
+
+    private fun assertReplayNoEffects(fixture: Fixture, expectTargetFocus: Boolean = true) {
+        assertReplayNoProductEffects(replay())
+        instrumentation.runOnMainSync {
+            assertTrue("REPLAY_FIXTURE_COMMIT_OR_SOURCE_CHANGED",
+                fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+                    fixture.source.text.toString() == sourceText)
+        }
+        assertTrue("REPLAY_SWIFTKEY_OR_TARGET_LOST",
+            (if (expectTargetFocus) maskedTargetReady(fixture) else sourceFocused(fixture)) &&
+                defaultImeVisible() && selectedSwiftKey())
+    }
+
+    private fun replay(): Replay {
+        val descriptor = automation().executeShellCommand("$service --relative-empty-replay-status")
+        val lines = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+            it.lineSequence().take(160).map(String::trim).filter(String::isNotEmpty).toList()
+        }
+        val headers = lines.filter { it.startsWith("RELATIVE_EMPTY_REPLAY_V1 ") }
+        if (headers.size != 1) throw AssertionError("REPLAY_STATUS_MISSING_OR_DUPLICATE")
+        val header = parseReplayFields(headers.single().removePrefix("RELATIVE_EMPTY_REPLAY_V1 "))
+        val rows = lines.filter { it.startsWith("ROW ") }.map {
+            parseReplayFields(it.removePrefix("ROW "))
+        }
+        val sample = Replay(header, rows)
+        assertTrue("REPLAY_TRACE_ROW_COUNT_MISMATCH", sample.number("TRACE_ROWS") == rows.size)
+        assertTrue("REPLAY_TRACE_OVERFLOW", sample.number("DROPPED") == 0)
+        assertTrue("REPLAY_TRACE_ORDER_BAD", rows.map { row ->
+            row["SEQ"]?.toIntOrNull() ?: -1
+        }.let { seq -> seq.all { it >= 0 } && seq.zipWithNext().all { (a, b) -> b > a } })
+        return sample
+    }
+
+    private fun parseReplayFields(encoded: String): Map<String, String> {
+        val tokens = encoded.split(' ').filter(String::isNotEmpty)
+        val entries = tokens.map { token ->
+            val parts = token.split('=', limit = 2)
+            if (parts.size != 2 || !Regex("[A-Z_]+").matches(parts[0]) ||
+                !Regex("[A-Z0-9_-]+").matches(parts[1]))
+                throw AssertionError("REPLAY_STATUS_UNSAFE")
+            parts[0] to parts[1]
+        }
+        if (entries.map { it.first }.distinct().size != entries.size)
+            throw AssertionError("REPLAY_STATUS_DUPLICATE_KEY")
+        return entries.toMap()
+    }
+
+    private fun awaitReplay(code: String, timeoutMs: Long = 3_000L,
+        probe: (Replay) -> Replay?): Replay {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        var last: Replay? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val sample = replay()
+            last = sample
+            probe(sample)?.let { return it }
+            SystemClock.sleep(80)
+        }
+        replayFail(code, last)
+    }
+
+    private fun replayBoundary(phase: String, sample: Replay, elapsedMs: Long? = null) {
+        replayObservations.add(phase to sample)
+        val lastSeq = sample.rows.lastOrNull()?.get("SEQ") ?: "NONE"
+        val stream = "REPLAY_BOUNDARY_$phase" +
+            "_SEQ_${lastSeq}_GEN_${sample.word("GEN")}" +
+            "_UPDATES_${sample.word("UPDATES")}" +
+            "_SOURCE_${sample.word("CURRENT_SOURCE")}" +
+            "_SHAPE_${sample.word("SHAPE")}_${sample.word("POSITION")}" +
+            "_COMPOSITION_${sample.word("COMPOSITION")}" +
+            "_DIRTY_${sample.word("UNRESOLVED")}_ADMIT_${sample.word("ADMIT")}" +
+            "_SETTER_${sample.word("LAST_DIRTY_SETTER")}" +
+            "_CLEARER_${sample.word("LAST_CLEARER")}" +
+            "_ELAPSED_MS_${elapsedMs ?: 0}\n"
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", stream) })
+    }
+
+    private fun replayTrace(code: String, sample: Replay, clearCallbackSeq: Int?) {
+        val boundaries = replayObservations.joinToString(" ") { (phase, snapshot) ->
+            "$phase:${snapshot.rows.lastOrNull()?.get("SEQ") ?: "NONE"}:" +
+                snapshot.word("UNRESOLVED")
+        }
+        val afterClear = sample.rows.filter { row ->
+            clearCallbackSeq != null && (row["SEQ"]?.toIntOrNull() ?: -1) > clearCallbackSeq
+        }
+        val latches = afterClear.count { it["DIRTY_BEFORE"] == "NO" &&
+            it["DIRTY_AFTER"] == "YES" }
+        val repeats = afterClear.count { it["DIRTY_BEFORE"] == "YES" &&
+            it["DIRTY_AFTER"] == "YES" }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "REPLAY_$code CLEAR_CALLBACK_SEQ_${clearCallbackSeq ?: -1} " +
+                "POST_CLEAR_LATCHES=$latches POST_CLEAR_DIRTY_REPEATS=$repeats " +
+                "BOUNDARIES=$boundaries ROWS=${sample.rows.size}\n")
+        })
+        // The complete bounded ordered trace includes the selection boundary preceding clear.
+        // Each value has passed the fixed-code parser; no text, node IDs or coordinates appear.
+        sample.rows.chunked(8).forEachIndexed { chunk, rows ->
+            val stream = rows.joinToString("\n") { row ->
+                "REPLAY_ROW " + row.entries.joinToString(" ") { (key, value) -> "$key=$value" }
+            }
+            instrumentation.sendStatus(2, Bundle().apply {
+                putString("stream", "REPLAY_TRACE_CHUNK_${chunk + 1}\n$stream\n")
+            })
+        }
+    }
+
+    private fun replayFail(code: String, sample: Replay?): Nothing {
+        sample?.let { replayTrace("FAILED_$code", it, null) }
+        throw AssertionError("REPLAY_$code")
+    }
+
     private fun awaitConfirmed(before: Product, fixture: Fixture, prior: Relative,
         requiredOrigin: String) {
         val requiredSource = if (requiredOrigin == "INITIAL_ONLY") "SELECTION_EVENT" else "CALLBACK"
@@ -533,6 +814,7 @@ class RelativeEmptyInsertSmokeTest {
         var local = false
         instrumentation.runOnMainSync { local = fixture.source.isAttachedToWindow &&
             fixture.source.isFocused && fixture.source.windowToken != null }
+        if (!local) return false
         val focused = automation().windows.filter { it.type ==
             AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
             it.displayId == Display.DEFAULT_DISPLAY }
@@ -552,6 +834,7 @@ class RelativeEmptyInsertSmokeTest {
                 fixture.target.windowToken != null &&
                 (fixture.target.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
         }
+        if (!local) return false
         val focused = automation().windows.filter { it.type ==
             AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
             it.displayId == Display.DEFAULT_DISPLAY }

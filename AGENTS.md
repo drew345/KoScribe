@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On 2026-11-19 Andrew authorized an observation-only replay of the cleared
+  field in the owned editor and made the A35 available. Reproduce the fixed
+  type/select/clear sequence with SwiftKey and trace which delivered
+  notification changes Insert readiness. Keep the writer disabled, finish
+  before Insert and restore the November 17 daily APK afterward. The original
+  writer checks and a real Karrot trial are separate scopes.
+
 - On 2026-11-19 Andrew authorized porting the signed, owned-editor Karrot
   experiment from `dc7f6a0` onto the corrected Android 17 build and preparing
   the five remaining device checks. Work in `codex/karrot-android17` from

@@ -1,5 +1,16 @@
 # Session log
 
+## 2026-11-19 — Cleared-field replay identified the blocking notification
+
+Ran the isolated no-write observer three times on the A35. In the third
+run a text-change notification arrived after the zero-caret callback and made
+Insert ineligible through the final sample at 3.175 s. In the other two runs
+the callback arrived later and resolved the change. Both app configurations
+passed 190 unit tests. Independent review checked the observer, fixture and
+trace interpretation. Restored and verified the daily build and removed the
+helper. The writer acceptance cases retain their previous results.
+[Device record](docs/DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
+
 ## 2026-11-19 — Hidden-selection pass and cleared-field readiness failure
 
 Independently reviewed and signed a smoke-only update to observe the terminal

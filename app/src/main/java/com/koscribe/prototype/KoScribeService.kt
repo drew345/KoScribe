@@ -95,6 +95,14 @@ class KoScribeService : AccessibilityService() {
     }
     private val karrotProbeBusy = AtomicBoolean(false)
     private val relativeEmptyEvidence = RelativeEmptyPolicy.Evidence()
+    private fun replayFixtureSigned(): Boolean =
+        Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) && runCatching {
+        packageManager.checkSignatures(packageName, RelativeEmptyInsertMode.PACKAGE) ==
+            android.content.pm.PackageManager.SIGNATURE_MATCH
+    }.getOrDefault(false)
+    private val relativeEmptyReplay by lazy {
+        RelativeEmptyReplay(relativeEmptyEvidence, ::safeInputType, ::replayFixtureSigned)
+    }
     private val relativeEmptyInsert by lazy {
         RelativeEmptyInsert(this, input = {
             val method = inputMethod as? TrackingInputMethod
@@ -474,6 +482,8 @@ class KoScribeService : AccessibilityService() {
     @Volatile private var commitRequestCount = 0
     @Volatile private var commitConfirmation = "NONE"
     @Volatile private var unboundRecordingProofCount = 0
+    @Volatile private var recordingStartCount = 0
+    @Volatile private var resultWriteCount = 0
     @Volatile private var destinationCaptureCount = 0
 
     private fun unboundArm(): Boolean = startupExperiment == StartupExperiment.RESELECT ||
@@ -2257,7 +2267,14 @@ class KoScribeService : AccessibilityService() {
         note(stateCode)
     }
 
-    fun diagnostics(): String = synchronized(trace) {
+    private fun relativeReplayStatus(): String = relativeEmptyReplay.status(
+        " CAPTURES=$destinationCaptureCount COMMITS=$commitRequestCount" +
+        " RECORDING_STARTS=$recordingStartCount RESULT_WRITES=$resultWriteCount" +
+        " DRAFT=${unboundDraft.current()?.phase?.name ?: "NONE"}" +
+        " RECORDING=${if (unboundRecording.current() == null) "NONE" else "ACTIVE"}" +
+        " WRITER_ENABLED=NO MIC_ENABLED=NO API_ENABLED=NO CLIPBOARD_ENABLED=NO")
+
+    fun diagnostics(): String = if (RelativeEmptyReplayMode.enabled) relativeReplayStatus() else synchronized(trace) {
         (if (ReviewSurfaceProbeMode.enabled) surfaceProbe.diagnostics() else
             "Review surface probe: arm=OFF state=IDLE samples=0 edits=0 blocked=0\n") +
         "Stable overlay auto enabled: ${BuildConfig.STABLE_OVERLAY_AUTO}\n" +
@@ -2317,6 +2334,14 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (RelativeEmptyReplayMode.enabled) {
+            writer.println(relativeReplayStatus())
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-replay-status") {
+            writer.println("RELATIVE_EMPTY_REPLAY_V1 ARM=OFF")
+            return
+        }
         if (args.size == 1 && args[0] == "--relative-empty-insert-status") {
             writer.println(relativeEmptyInsert.status())
             return
@@ -3041,6 +3066,11 @@ class KoScribeService : AccessibilityService() {
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            if (RelativeEmptyReplayMode.enabled) {
+                generation++
+                relativeEmptyReplay.start(attribute, restarting)
+                return
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 generation++
                 composition.reset()
@@ -3093,6 +3123,10 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            if (RelativeEmptyReplayMode.enabled) {
+                relativeEmptyReplay.finish()
+                return
+            }
             if (RelativeEmptyInsertMode.enabled) relativeEmptyEvidence.clear()
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.reset()
@@ -3148,6 +3182,10 @@ class KoScribeService : AccessibilityService() {
             oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
             candidatesStart: Int, candidatesEnd: Int
         ) {
+            if (RelativeEmptyReplayMode.enabled) {
+                relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                return
+            }
             if (RelativeEmptyInsertMode.enabled) {
                 relativeEmptyEvidence.update(generation, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
                 freshDestination?.takeIf { it.relative != null }?.let {
@@ -3382,6 +3420,11 @@ class KoScribeService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (RelativeEmptyReplayMode.enabled) {
+            instance = WeakReference(null)
+            serviceConnected = true
+            return
+        }
         instance = WeakReference(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         serviceConnected = true
@@ -3392,6 +3435,10 @@ class KoScribeService : AccessibilityService() {
     override fun onCreateInputMethod(): InputMethod = TrackingInputMethod(this)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (RelativeEmptyReplayMode.enabled) {
+            relativeEmptyReplay.event(event)
+            return
+        }
         val relativeEventReceipt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
         if (RelativeEmptyInsertMode.enabled && event.packageName?.toString() == RelativeEmptyInsertMode.PACKAGE) {
             when (event.eventType) {
@@ -3868,6 +3915,10 @@ class KoScribeService : AccessibilityService() {
     }.getOrDefault("LOCAL_CONTENT_UNKNOWN")
 
     override fun onInterrupt() {
+        if (RelativeEmptyReplayMode.enabled) {
+            relativeEmptyReplay.interrupt()
+            return
+        }
         relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_INTERRUPTED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_INTERRUPTED")
@@ -3886,6 +3937,13 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (RelativeEmptyReplayMode.enabled) {
+            relativeEmptyReplay.interrupt()
+            serviceConnected = false
+            instance = WeakReference(null)
+            super.onDestroy()
+            return
+        }
         relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_DESTROYED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_DESTROYED")
@@ -4185,6 +4243,7 @@ class KoScribeService : AccessibilityService() {
 
     /** Debug-only destination-free session. No target APIs are called until a later explicit action. */
     private fun startUnboundRecording(mode: OutputMode) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (BuildConfig.SPEECH_INPUT) {
             if (mode != OutputMode.ENGLISH && !BuildConfig.TRANSLATION_INPUT) {
@@ -4233,6 +4292,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startUnboundRecordingReady(mode: OutputMode) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != null || unboundRecording.current() != null ||
             unboundDraft.current() != null || SessionActivity.isVisible ||
@@ -4259,6 +4319,7 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val draft = unboundRecording.begin(mode) ?: return
+        recordingStartCount++
         val id = draft.id
         autoDestination?.takeIf { it.recordingId == null && it.mode == mode }?.recordingId = id
         if (BuildConfig.SPEECH_INPUT && !speechGate.arm(id)) {
@@ -4375,6 +4436,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startSpeechTranscription(recordingId: String, wav: ByteArray) {
+        if (RelativeEmptyReplayMode.enabled) { wav.fill(0); return }
         if (ReviewSurfaceProbeMode.block()) { wav.fill(0); return }
         if (!BuildConfig.SPEECH_INPUT || startupExperiment != StartupExperiment.REVIEW ||
             !unboundRecording.owns(recordingId) || overlayPanel?.hostStable() != true ||
@@ -4412,6 +4474,7 @@ class KoScribeService : AccessibilityService() {
             }
         }
         speechJob = job
+        if (RelativeEmptyReplayMode.enabled) { wav.fill(0); return }
         job.start()
     }
 
@@ -4843,6 +4906,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startDraftTranslation(draft: UnboundDraftState.Draft, owner: Any): Boolean {
+        if (RelativeEmptyReplayMode.enabled) return false
         if (ReviewSurfaceProbeMode.block()) return false
         if (translationJob != null || draft.phase != UnboundDraftState.Phase.TRANSLATING ||
             draftReviewOwner !== owner || draft.mode == OutputMode.ENGLISH) return false
@@ -4902,6 +4966,7 @@ class KoScribeService : AccessibilityService() {
             translationLastDurationMs = null
             translationLastUsage = null
             experimentPhase = "TRANSLATING"
+            if (RelativeEmptyReplayMode.enabled) return false
             job.start()
             true
         } catch (_: Exception) {
@@ -5106,6 +5171,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyDraft(id: String) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination != null || resultEdit != null) return
         val draft = unboundDraft.current() ?: return
@@ -5119,6 +5185,7 @@ class KoScribeService : AccessibilityService() {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
         if (runCatching {
+                check(!RelativeEmptyReplayMode.enabled) { "Replay forbids clipboard writes" }
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
             }.isSuccess) {
             commitConfirmation = "COPIED"
@@ -5232,6 +5299,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun finishResultEdit(edit: ResultEdit, save: Boolean) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (resultEdit !== edit || bubble !== edit.holder || !edit.holder.isShown ||
             freshDestination != null || draftReviewOwner != null || !serviceConnected ||
             unboundDraft.current()?.let { it.id == edit.draftId && it.phase == UnboundDraftState.Phase.READY &&
@@ -5244,12 +5312,14 @@ class KoScribeService : AccessibilityService() {
             edit.feedback.setText(R.string.result_invalid)
             return
         }
+        if (save) resultWriteCount++
         resultEdit = null
         refreshIdleBubble(forceRender = true) // Recreate the regular nonfocusable result panel.
     }
 
     /** A click owns one short transaction; no prior recording/review target is inherited. */
     private fun insertDraft(draftId: String, automatic: OriginalWriteBinding? = null) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (resultEdit != null) return
         if (automatic == null && autoForDraft(draftId) != null)
@@ -5340,6 +5410,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun commitFreshDestination(transaction: FreshDestination, result: String) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.takeIf {
@@ -5407,6 +5478,7 @@ class KoScribeService : AccessibilityService() {
 
     private fun requestFreshCommit(transaction: FreshDestination, result: String,
         connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.let { it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                 it.result == result } != true ||
@@ -5436,6 +5508,7 @@ class KoScribeService : AccessibilityService() {
                 return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
             commitRequestCount++
             note("FRESH_COMMIT_REQUESTED_ONCE")
+            if (RelativeEmptyReplayMode.enabled) return
             connection.commitText(result, 1, null)
         } catch (_: Exception) {
             finishUncertain(transaction, "COMMIT_EXCEPTION")
@@ -5945,6 +6018,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun attemptInsertion(id: String) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != id) return
         if (startupExperiment != StartupExperiment.OFF) {
@@ -6003,6 +6077,7 @@ class KoScribeService : AccessibilityService() {
         } else {
             try {
                 note("COMMIT_REQUESTED_ONCE")
+                if (RelativeEmptyReplayMode.enabled) return
                 connection.commitText(session.result!!, 1, null)
                 status = if (observed?.compositionState == CompositionState.UNKNOWN)
                     "Commit requested once; composition state was unreported. Check the editor before further input. KoScribe never sends."
@@ -6272,6 +6347,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyRecovery() {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (startupExperiment != StartupExperiment.OFF) return
         val result = recoveryText ?: return
@@ -6279,6 +6355,7 @@ class KoScribeService : AccessibilityService() {
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
+        if (RelativeEmptyReplayMode.enabled) return
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
         status = "Copied. Clipboard contents were replaced; paste manually after checking the target."
         renderBubble()

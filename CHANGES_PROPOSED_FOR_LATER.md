@@ -57,6 +57,13 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
    Real Karrot acceptance and the Instagram comment investigation remain open.
 
+   A no-write replay reproduced a late text-change notification blocking the
+   cleared fixture. The next proposed comparison uses two cases in the owned
+   editor. One clears and stays empty. The other makes a real edit after the
+   zero-caret callback. Check whether fresh evidence from the intended field
+   distinguishes them before changing the readiness rule.
+   [Measured delivery order](docs/DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
+
    Andrew reported OpenAI dot as another failing destination on November4; no
    focused-editor diagnosis has yet established its cause. This remains a
    separate follow-up to the selected automatic-flow goal. The

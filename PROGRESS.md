@@ -20,13 +20,19 @@ final app service (SHA-256 prefix `50C31DCA`) and harness (`192EB02F`).
 **Device status: one passed, one stopped before Insert, three unrun.** With
 the revised test helper the hidden-suffix case passed, including saved-result
 retention and no retry. Callback-cleared empty then stopped before Insert.
-The field was empty and its cached caret was at zero, but a change remained
-unresolved. That case made zero writes. The trace cannot identify which
-event set the flag. The next candidate for investigation is a no-write
-type/select/clear observation to distinguish callback and event delivery.
-The November 17 daily build was restored and hash-verified, the helper
-removed and the restored service checked idle with SwiftKey selected. See
-[device evidence](docs/DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix).
+The field was empty, its cached caret was at zero and a change remained
+unresolved. That case made zero writes. The original trace lacked event order.
+
+**No-write replay.** In one of three subsequent owned-editor runs, a
+text-change notification arrived after the zero-caret callback. It immediately
+blocked Insert. A matching selection left that state in place through 3.175 s.
+In the other two runs the same notification arrived first and the callback
+resolved it. The replay made zero commits. It explains a reproducible way
+to reach the earlier failure state. A possible next check is whether a fresh
+read-only observation can distinguish a delayed clear notification from a real
+subsequent edit. The November 17 daily build was restored and hash-verified,
+the helper removed and the restored service checked idle with SwiftKey
+selected. [Replay evidence and acceptance status](docs/DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
 
 **Signed artifacts.** The app and fixture were signed using
 Andrew's account-local encrypted copy of the original debug signer. Both

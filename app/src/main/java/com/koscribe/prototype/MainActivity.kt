@@ -35,6 +35,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (RelativeEmptyReplayMode.enabled) {
+            setContentView(TextView(this).apply {
+                text = "Fixture-only no-write replay is active. Open the owned test editor to observe input events."
+                setPadding(24, 24, 24, 24)
+            })
+            return
+        }
         window.decorView.windowInsetsController?.setSystemBarsAppearance(
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -183,6 +190,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (RelativeEmptyReplayMode.enabled) return
         refreshStatus()
     }
 
@@ -190,6 +198,7 @@ class MainActivity : Activity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (RelativeEmptyReplayMode.enabled) return
         if (requestCode == 11) refreshStatus()
     }
 

@@ -2,6 +2,24 @@
 
 Updated: 2026-11-19 (Asia/Seoul).
 
+## November 20 morning handoff
+
+Paused for the night at Andrew's request. The last tested experiment is
+`ffd6d2e` on `codex/karrot-android17`. The A35 has the verified November 17
+daily build, SwiftKey selected and the test helper removed. Of the five writer
+checks, the hidden-suffix case passed, the cleared-field case stopped before
+Insert, and three are unrun. Direct insertion in Karrot is still unverified.
+
+**Proposed next check.** First review the saved trace and the selection
+callback handling. Waiting left the cleared field blocked. In the signed
+fixture, would one deliberate tap in that same empty field produce a fresh
+input-method selection callback *after* the blocking text change? Keep Insert
+disabled. Check the focused field identity, input session, collapsed caret at
+zero and reported composition. A matching accessibility selection event or
+an empty read alone is insufficient. A missing callback or changed target or
+session leaves the question open. Use the existing waiting trace as the
+baseline. [Last completed comparison](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
 ## Android 17 Karrot compatibility candidate
 
 Andrew authorized porting the November 6 empty-composer experiment and

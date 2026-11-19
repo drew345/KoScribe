@@ -1,6 +1,6 @@
 # Session log
 
-## 2026-11-19 — Fresh read detected the retained edit at a zero caret
+## 2026-11-19 — Cleared-field comparison and overnight handoff
 
 Completed the signed-fixture comparison on the Android 17 A35. The read
 returned empty after the post-clear notification, nonempty for the retained
@@ -10,6 +10,13 @@ completed the comparison in 16.334 s. KoScribe made zero commits. Restored
 the verified daily build and removed the helper. Real Karrot and the writer
 gate retain their previous status.
 [Measurements](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
+Andrew stopped for the night at tested checkpoint `ffd6d2e`. The proposed
+morning step is to use the saved waiting trace as a baseline and test whether
+one tap on the same empty fixture field produces a fresh selection callback
+after the blocking notification. Review the trace and code first, keep the
+test observation-only, and record absence or a changed input session as
+inconclusive. [Morning handoff](PROGRESS.md#november-20-morning-handoff).
 
 ## 2026-11-19 — Cleared-field replay identified the blocking notification
 

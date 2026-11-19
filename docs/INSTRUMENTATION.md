@@ -1,5 +1,42 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Android 17 empty-composer experiment (November 19)
+
+Use the test artifacts identified in PROGRESS for `codex/karrot-android17`.
+The product build enables secure REVIEW and only `koscribeRelativeEmptyInsert`.
+It accepts only the same-signed `com.koscribe.smoke` editor. It uses fixed
+review text and the existing manual Insert action. The installed daily app is
+the November 17 Android 17 correction. The restore APK is
+`correction-live-review-verified-signer.apk` with SHA-256
+`A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`
+in the insertion-regression worktree's `app/build/insertion-regression-20261117/`.
+
+Once Andrew confirms the phone is plugged in, unlocked and available, verify
+the installed product matches that restore, SwiftKey is selected and KoScribe
+is idle. Update in place with the matching signer and install the matching
+test helper for user 0. Keep the live credential and app data intact.
+
+Run the five pending methods individually, in this order. Each takes one
+readiness argument set to `true`. The class prefix is
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#` and the runner is
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner`.
+
+| Method | Sole readiness argument | Expected result |
+| --- | --- | --- |
+| `hiddenSelectedSuffixCannotConfirmApparentExactRelativeRead` | `relativeInsertHiddenSuffixReady` | The fixture appends and selects an extra character. One write, terminal uncertainty, saved result retained. |
+| `callbackClearedEmptyInsertsOnce` | `relativeInsertClearedReady` | After typing and clearing the target, one confirmed insertion of the saved Korean at the expected caret. |
+| `selectedRangeWithNullSelectedTextRefusesBeforeCommit` | `relativeInsertSelectedReady` | Existing selection survives. Zero writes. |
+| `firstReadOrdinaryTargetChangeRefusesBeforeCommit` | `relativeInsertChangedReadReady` | The target changes after the first read. Both fields are preserved. Zero writes. |
+| `acknowledgedWithoutVisibleChangeIsTerminalOneAttempt` | `relativeInsertUncertainReady` | Fixture acknowledges one request and applies zero. Terminal uncertainty and result retained. |
+
+Read the method's result, counters and fixed outcome code before advancing.
+Stop at the first failure or interruption. At the end restore the verified
+November 17 live APK in place, verify its installed hash and normal flags,
+check SwiftKey and service state, and remove only the test helper.
+The historical sixth method `freshUntouchedEmptyAfterEditedKoreanInsertsOnce`
+passed on November 6. Its natural-event positive on Android 17 is a separate
+coverage item. These five checks use only the owned editor.
+
 ## Automatic approval-to-insertion candidate — November4
 
 Use the reviewed secure API-free REVIEW build with AUTO_INSERT=true. Speech,

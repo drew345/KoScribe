@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On 2026-11-19 Andrew authorized porting the signed, owned-editor Karrot
+  experiment from `dc7f6a0` onto the corrected Android 17 build and preparing
+  the five remaining device checks. Work in `codex/karrot-android17` from
+  `1c20a15`. Use the five-case protocol in docs/INSTRUMENTATION.md after
+  Andrew confirms phone availability. The November 17 live APK is the restore.
+  A real Karrot read or write trial and automatic insertion remain separate.
+
 - On 2026-11-17 Andrew requested investigating and correcting manual Insert
   failing across previously supported apps, including KakaoTalk. This work is
   isolated on `codex/insertion-regression` from accepted MVP checkpoint

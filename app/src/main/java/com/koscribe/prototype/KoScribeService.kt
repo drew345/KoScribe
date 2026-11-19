@@ -94,6 +94,16 @@ class KoScribeService : AccessibilityService() {
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.activityLost(activity)
     }
     private val karrotProbeBusy = AtomicBoolean(false)
+    private val relativeEmptyEvidence = RelativeEmptyPolicy.Evidence()
+    private val relativeEmptyInsert by lazy {
+        RelativeEmptyInsert(this, input = {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyInsert.Input(method.generation, info, connection) else null
+        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType)
+    }
     private data class KarrotProbeToken(val active: AtomicBoolean, val deadlineUptimeMs: Long)
     private val karrotProbeToken = AtomicReference<KarrotProbeToken?>(null)
     private val karrotProbeStatus = AtomicReference("KARROT_SERVICE_METADATA_V1 NO_REQUEST")
@@ -409,16 +419,27 @@ class KoScribeService : AccessibilityService() {
         val node: AccessibilityNodeInfo,
         val root: AccessibilityNodeInfo,
         val generation: Int,
-        val expected: CommitConfirmation.Expected,
+        val expected: CommitConfirmation.Expected?,
         val host: View,
         val hostToken: IBinder?,
         val hostWindowId: Int,
         val autoIntent: OriginalWriteBinding? = null,
         var phase: DestinationPhase = DestinationPhase.PRECOMMIT,
         var commitRequestedUptimeMs: Long = 0L,
-        var stablePrecommitTrace: StablePrecommitTrace? = null
-    )
+        var stablePrecommitTrace: StablePrecommitTrace? = null,
+        val relative: RelativeEmptyInsert.Frame? = null
+    ) {
+        init { require((expected != null) != (relative != null)) }
+    }
     private var freshDestination: FreshDestination? = null
+    private fun invalidateFresh(transaction: FreshDestination) {
+        if (transaction.relative != null) transaction.relative.proof.end() else guard.invalidate(transaction.id)
+    }
+    private fun endFreshProof(transaction: FreshDestination) {
+        transaction.relative?.proof?.end()
+        guard.cancel(transaction.id)
+        guard.end(transaction.id)
+    }
     private enum class PostCommitProbeKind(val prefix: String) {
         CARET("POST_DIAG"), COMPOSITION("POST_COMPOSE")
     }
@@ -2261,6 +2282,9 @@ class KoScribeService : AccessibilityService() {
             "Karrot service probe enabled: ${BuildConfig.KARROT_SERVICE_PROBE}\n" +
             "Karrot empty connection probe enabled: ${BuildConfig.KARROT_EMPTY_CONNECTION_PROBE}\n" +
             "Karrot no-read probe enabled: ${BuildConfig.KARROT_NO_READ_PROBE}\n" +
+            "Visual test enabled: ${BuildConfig.VISUAL_TEST}\n" +
+            "Relative empty insertion: ${BuildConfig.RELATIVE_EMPTY_INSERT}\n" +
+            relativeEmptyInsert.status() + "\n" +
             "Speech input enabled: ${BuildConfig.SPEECH_INPUT}\n" +
             "Translation input enabled: ${BuildConfig.TRANSLATION_INPUT}\n" +
             "Original intent phase: ${autoDestination?.policy?.phase?.name ?: stableSession?.phase ?: autoLastPhase}\n" +
@@ -2293,6 +2317,10 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == "--relative-empty-insert-status") {
+            writer.println(relativeEmptyInsert.status())
+            return
+        }
         if (args.size == 1 && args[0] == "--karrot-editor-probe-metadata-once") {
             writer.println(karrotServiceProbeOnce())
             return
@@ -3040,12 +3068,17 @@ class KoScribeService : AccessibilityService() {
             if (startupExperiment == StartupExperiment.REVIEW) {
                 generation++
                 composition.reset()
+                if (RelativeEmptyInsertMode.enabled) {
+                    if (attribute.packageName == RelativeEmptyInsertMode.PACKAGE && safeInputType(attribute.inputType))
+                        relativeEmptyEvidence.start(generation, attribute.initialSelStart, attribute.initialSelEnd)
+                    else relativeEmptyEvidence.clear()
+                }
                 stableSession?.inputStarted(attribute, generation, restarting)
                 trackAutoInputStarted(attribute, generation, restarting)
                 abortPostCommitProbe("INPUT_STARTED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
-                        guard.invalidate(it.id)
+                        invalidateFresh(it)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_START,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
                     } else finishUncertain(it, "INPUT_STARTED")
@@ -3060,6 +3093,7 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            if (RelativeEmptyInsertMode.enabled) relativeEmptyEvidence.clear()
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.reset()
                 surfaceProbe.onInput(false, probeInputRole())
@@ -3088,7 +3122,7 @@ class KoScribeService : AccessibilityService() {
                 abortPostCommitProbe("INPUT_FINISHED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
-                        guard.invalidate(it.id)
+                        invalidateFresh(it)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_FINISH,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
                     } else finishUncertain(it, "INPUT_FINISHED")
@@ -3114,6 +3148,15 @@ class KoScribeService : AccessibilityService() {
             oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
             candidatesStart: Int, candidatesEnd: Int
         ) {
+            if (RelativeEmptyInsertMode.enabled) {
+                relativeEmptyEvidence.update(generation, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                freshDestination?.takeIf { it.relative != null }?.let {
+                    if (!it.relative!!.proof.selectionChanged(relativeEmptyEvidence.current())) {
+                        if (it.phase == DestinationPhase.PRECOMMIT) invalidateFresh(it)
+                        else finishUncertain(it, "RELATIVE_CALLBACK_CONTRADICTION")
+                    }
+                }
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
                 return
@@ -3349,6 +3392,14 @@ class KoScribeService : AccessibilityService() {
     override fun onCreateInputMethod(): InputMethod = TrackingInputMethod(this)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val relativeEventReceipt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
+        if (RelativeEmptyInsertMode.enabled && event.packageName?.toString() == RelativeEmptyInsertMode.PACKAGE) {
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                    relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+            }
+        }
         val precommitReceipt = if (BuildConfig.STABLE_OVERLAY_AUTO &&
             freshDestination?.phase == DestinationPhase.PRECOMMIT && freshDestination?.stablePrecommitTrace != null)
             SystemClock.uptimeMillis() else null
@@ -3406,6 +3457,8 @@ class KoScribeService : AccessibilityService() {
             }
             val destination = freshDestination
             val target = destination?.let { guard.session(it.id)?.target }
+            val targetPackage = target?.packageName ?: destination?.relative?.let { RelativeEmptyInsertMode.PACKAGE }
+            val targetWindow = target?.windowId ?: destination?.relative?.window
             if (destination?.phase == DestinationPhase.OBSERVING &&
                 (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                     event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
@@ -3414,17 +3467,33 @@ class KoScribeService : AccessibilityService() {
                 finishUncertain(destination, "WINDOW_OR_FOCUS_CHANGED")
                 return
             }
+            if (destination?.phase == DestinationPhase.OBSERVING && destination.relative != null &&
+                event.packageName?.toString() == targetPackage && event.windowId == targetWindow &&
+                (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
+                val frame = destination.relative
+                if (!sameFreshHost(destination)) return finishUncertain(destination, "HOST_CHANGED")
+                val binding = relativeEmptyInsert.eventBinding(frame, event)
+                if (freshDestination !== destination || destination.phase != DestinationPhase.OBSERVING) return
+                if (!sameFreshHost(destination)) return finishUncertain(destination, "HOST_CHANGED")
+                val valid = if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+                    frame.proof.selectionEvent(binding, frame.input.generation, event.eventTime,
+                        relativeEventReceipt, SystemClock.uptimeMillis(), event.fromIndex, event.toIndex, event.itemCount)
+                else frame.proof.textEvent(binding)
+                relativeEmptyInsert.recordEvent(frame)
+                if (!valid) return finishUncertain(destination, "RELATIVE_EVENT_${frame.proof.eventWitness}")
+            }
             if (destination?.phase == DestinationPhase.PRECOMMIT &&
                 (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                     event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                     (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
                         event.packageName?.toString() != packageName) ||
-                    (target != null && event.packageName?.toString() == target.packageName &&
-                        event.windowId == target.windowId &&
+                    (targetPackage != null && event.packageName?.toString() == targetPackage &&
+                        event.windowId == targetWindow &&
                         (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))) {
-                guard.invalidate(destination.id)
+                invalidateFresh(destination)
                 if (precommitReceipt != null && destination.autoIntent is StableOverlayAuto) {
                     val kind = when (event.eventType) {
                         AccessibilityEvent.TYPE_WINDOWS_CHANGED -> StablePrecommitTrace.Kind.WINDOWS
@@ -3799,6 +3868,7 @@ class KoScribeService : AccessibilityService() {
     }.getOrDefault("LOCAL_CONTENT_UNKNOWN")
 
     override fun onInterrupt() {
+        relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_INTERRUPTED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_INTERRUPTED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
@@ -3816,6 +3886,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_DESTROYED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_DESTROYED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
@@ -3837,7 +3908,7 @@ class KoScribeService : AccessibilityService() {
         unboundDraft.current()?.id?.let(ReviewActivity::closeDraft)
         unboundDraft.endActive()
         clearDraftOwnership()
-        freshDestination?.id?.let { guard.cancel(it); guard.end(it) }
+        freshDestination?.let(::endFreshProof)
         freshDestination = null
         stopOverlayOwnership()
         overlayCleanupPending?.close()
@@ -5017,7 +5088,7 @@ class KoScribeService : AccessibilityService() {
         compactResultNotice = null
         clearPostCommitProbe()
         ReviewActivity.closeDraft(id)
-        freshDestination?.takeIf { it.draftId == id }?.let { guard.cancel(it.id); guard.end(it.id) }
+        freshDestination?.takeIf { it.draftId == id }?.let(::endFreshProof)
         freshDestination = null
         resetFreshComposition()
         releaseOwnHostLease("DRAFT_ENDED")
@@ -5209,6 +5280,18 @@ class KoScribeService : AccessibilityService() {
             return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
                 else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
 
+        if (RelativeEmptyInsertMode.enabled) {
+            if (automatic != null) return finishOriginal(automatic, "RELATIVE_MANUAL_ONLY")
+            destinationCaptureCount++
+            val frame = relativeEmptyInsert.capture(result)
+                ?: return refuseFreshInsertion("RELATIVE_CAPTURE_REFUSED")
+            val transaction = FreshDestination(draftId, frame.proof.id, frame.node, frame.root,
+                frame.input.generation, null, host, token, hostWindowId, relative = frame)
+            freshDestination = transaction
+            main.post { commitFreshDestination(transaction, result) }
+            return
+        }
+
         resetFreshComposition()
         if (automatic == null) destinationCaptureCount++
         val stableAuto = automatic as? StableOverlayAuto
@@ -5263,6 +5346,18 @@ class KoScribeService : AccessibilityService() {
                 it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                     it.result == result
             } == null) return
+        transaction.relative?.let { frame ->
+            val second = if (sameFreshHost(transaction)) relativeEmptyInsert.read(frame, 1, 1, precommit = true) else null
+            if (!sameFreshHost(transaction) || !frame.proof.reserve(relativeEmptyEvidence.current(), second,
+                    SystemClock.uptimeMillis())) {
+                endFreshProof(transaction)
+                freshDestination = null
+                relativeEmptyInsert.record("REFUSED", "PRECOMMIT", frame)
+                return refuseFreshInsertion("RELATIVE_PRECOMMIT_REFUSED")
+            }
+            requestFreshCommit(transaction, result, frame.input.connection)
+            return
+        }
         val second = observeEditor(requiredStableField = transaction.autoIntent is StableOverlayAuto)
         val same = second != null && sameFreshTarget(transaction, second)
         val automatic = transaction.autoIntent
@@ -5307,10 +5402,23 @@ class KoScribeService : AccessibilityService() {
             }
             finishOriginal(automatic, "AUTO_CONSUMED", fallback = false)
         }
+        requestFreshCommit(transaction, result, second!!.connection)
+    }
+
+    private fun requestFreshCommit(transaction: FreshDestination, result: String,
+        connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection) {
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
+            unboundDraft.current()?.let { it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
+                it.result == result } != true ||
+            transaction.relative?.proof?.commitAuthorized(SystemClock.uptimeMillis()) == false) {
+            endFreshProof(transaction)
+            if (freshDestination === transaction) freshDestination = null
+            return refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED")
+        }
         // The guard has consumed the attempt before any editor IPC. No later tap can
         // get another Insert for this draft, even if the IPC throws or proves nothing.
         if (!unboundDraft.markAttempted(transaction.draftId)) {
-            guard.end(transaction.id)
+            endFreshProof(transaction)
             freshDestination = null
             resetFreshComposition()
             releaseOwnHostLease("DRAFT_CHANGED")
@@ -5319,11 +5427,16 @@ class KoScribeService : AccessibilityService() {
         transaction.phase = DestinationPhase.OBSERVING
         commitConfirmation = "PENDING"
         experimentPhase = "REVIEW_COMMIT_OBSERVING"
+        transaction.relative?.let { relativeEmptyInsert.record("ATTEMPTED", "SINGLE_COMMIT", it) }
+        if (transaction.relative?.proof?.commitAuthorized(SystemClock.uptimeMillis()) == false)
+            return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
         try {
-            commitRequestCount++
             transaction.commitRequestedUptimeMs = SystemClock.uptimeMillis()
+            if (transaction.relative?.proof?.commitDispatched(transaction.commitRequestedUptimeMs) == false)
+                return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
+            commitRequestCount++
             note("FRESH_COMMIT_REQUESTED_ONCE")
-            second!!.connection.commitText(result, 1, null)
+            connection.commitText(result, 1, null)
         } catch (_: Exception) {
             finishUncertain(transaction, "COMMIT_EXCEPTION")
             return
@@ -5367,11 +5480,22 @@ class KoScribeService : AccessibilityService() {
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING)
             return
         if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
-        val observed = observeEditor(transaction.expected.beforeCount,
-            transaction.expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
+        transaction.relative?.let { frame ->
+            val readWitness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
+            val observed = relativeEmptyInsert.read(frame, frame.proof.result.length + 1, 1, precommit = false)
+            if (freshDestination === transaction)
+                relativeEmptyInsert.recordPostRead(frame.proof.result, observed)
+            // Yield before either relative verdict so already queued contradictions can latch.
+            // This is bounded observed continuity, not a cross-process event-delivery barrier.
+            main.post { finishRelativeObservation(transaction, frame, observed, readWitness, poll) }
+            return
+        }
+        val expected = transaction.expected ?: return finishUncertain(transaction, "EXPECTED_CONTEXT_LOST")
+        val observed = observeEditor(expected.beforeCount,
+            expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
         if (observed == null || !sameFreshTarget(transaction, observed))
             return finishUncertain(transaction, "TARGET_CHANGED")
-        val verdict = CommitConfirmation.verdict(transaction.expected, observed.snapshot)
+        val verdict = CommitConfirmation.verdict(expected, observed.snapshot)
         if (verdict == CommitConfirmation.PostCommitVerdict.CONFIRMED) {
             guard.end(transaction.id)
             freshDestination = null
@@ -5397,8 +5521,34 @@ class KoScribeService : AccessibilityService() {
         main.postDelayed({ verifyFreshCommit(transaction, poll + 1) }, 120L)
     }
 
+    private fun finishRelativeObservation(transaction: FreshDestination, frame: RelativeEmptyInsert.Frame,
+        observed: RelativeEmptyPolicy.Sample?, readWitness: Long?, poll: Int) {
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
+        if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
+        if (!frame.proof.postcommitLive(SystemClock.uptimeMillis()) ||
+                !runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false))
+            return finishUncertain(transaction, "RELATIVE_POST_EVENT_TARGET")
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
+        if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
+        when (frame.proof.verdict(relativeEmptyEvidence.current(), observed, SystemClock.uptimeMillis(), readWitness)) {
+                RelativeEmptyPolicy.Verdict.CONFIRMED -> {
+                    relativeEmptyInsert.record("CONFIRMED", "EXACT_RELATIVE_AND_${frame.proof.confirmationSource}", frame)
+                    endFreshProof(transaction)
+                    freshDestination = null
+                    commitConfirmation = "CONFIRMED"
+                    endDraft(transaction.draftId, "INSERT_CONFIRMED", completed = true)
+                }
+                RelativeEmptyPolicy.Verdict.UNCERTAIN -> finishUncertain(transaction, "RELATIVE_POSTCONTEXT")
+                RelativeEmptyPolicy.Verdict.PENDING -> {
+                    if (poll >= 4) finishUncertain(transaction, "RELATIVE_POSTCONTEXT_TIMEOUT")
+                    else main.postDelayed({ verifyFreshCommit(transaction, poll + 1) }, 120L)
+                }
+            }
+    }
+
     private fun finishUncertain(transaction: FreshDestination, code: String) {
         if (freshDestination !== transaction) return
+        transaction.relative?.let { relativeEmptyInsert.record("UNCERTAIN", code, it) }
         val original = guard.session(transaction.id)?.target
         val probeKind = when (observationCode) {
             ObservationCode.NODE_CARET_MISMATCH -> PostCommitProbeKind.CARET
@@ -5407,14 +5557,14 @@ class KoScribeService : AccessibilityService() {
         }
         val probe = if (BuildConfig.DEBUG && startupExperiment == StartupExperiment.REVIEW &&
             code == "TARGET_CHANGED" && probeKind != null &&
-            original?.packageName == "com.koscribe.smoke") {
+            original?.packageName == "com.koscribe.smoke" && transaction.expected != null) {
             val expected = transaction.expected
             PostCommitProbe(probeKind, transaction.draftId, transaction.node, transaction.root,
                 original.windowId, original.editorFieldId, original.inputType, transaction.generation,
                 expected.oldOffset, expected.caret, expected.text.length,
                 digestContext(expected.text), transaction.commitRequestedUptimeMs)
         } else null
-        guard.end(transaction.id)
+        endFreshProof(transaction)
         freshDestination = null
         resetFreshComposition()
         releaseOwnHostLease("INSERT_UNCERTAIN")
@@ -6059,7 +6209,7 @@ class KoScribeService : AccessibilityService() {
                 info.packageName == "com.koscribe.smoke" &&
                 transaction?.phase == DestinationPhase.OBSERVING &&
                 guard.session(transaction.id)?.target?.packageName == "com.koscribe.smoke") {
-                val expected = transaction.expected
+                val expected = transaction.expected ?: return refuse(ObservationCode.POSTCOMMIT_TARGET_CHANGED)
                 val elapsed = (SystemClock.uptimeMillis() - transaction.commitRequestedUptimeMs)
                     .coerceAtLeast(0L)
                 val contextMatches = surrounding.offset == expected.oldOffset &&

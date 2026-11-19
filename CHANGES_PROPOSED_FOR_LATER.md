@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-05 (Asia/Seoul).
+Updated: 2026-11-19 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -52,6 +52,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    to background operation, not to the insertion method (see docs/RESEARCH.md).
 
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
+   On November 19 Andrew selected the empty Karrot composer for the next
+   compatibility experiment. The Android 17 port and the five pending owned
+   tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
+   Real Karrot acceptance and the Instagram comment investigation remain open.
+
    Andrew reported OpenAI dot as another failing destination on November4; no
    focused-editor diagnosis has yet established its cause. This remains a
    separate follow-up to the selected automatic-flow goal. The

@@ -8,19 +8,24 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.UnderlineSpan
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.Display
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One standard editor containing only synthetic fixture text; no send action. */
 class SmokeEditorActivity : Activity() {
@@ -31,6 +36,10 @@ class SmokeEditorActivity : Activity() {
         const val EXTRA_REVIEW_SURFACE_PROBE = "com.koscribe.smoke.REVIEW_SURFACE_PROBE"
         const val EXTRA_STABLE_AUTO_FIXTURE = "com.koscribe.smoke.STABLE_AUTO_FIXTURE"
         const val EXTRA_MANUAL_RESULT_FIXTURE = "com.koscribe.smoke.MANUAL_RESULT_FIXTURE"
+        const val EXTRA_RELATIVE_READ_FIXTURE = "com.koscribe.smoke.RELATIVE_READ_FIXTURE"
+        const val EXTRA_RELATIVE_INSERT_FIXTURE = "com.koscribe.smoke.RELATIVE_INSERT_FIXTURE"
+        const val EXTRA_RELATIVE_ACK_WITHOUT_CHANGE = "com.koscribe.smoke.RELATIVE_ACK_WITHOUT_CHANGE"
+        const val EXTRA_RELATIVE_HIDDEN_SUFFIX = "com.koscribe.smoke.RELATIVE_HIDDEN_SUFFIX"
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
         var current = WeakReference<SmokeEditorActivity>(null)
@@ -66,6 +75,27 @@ class SmokeEditorActivity : Activity() {
     fun stableAutoEditor(): EditText? = findViewById(R.id.stable_auto_editor)
     fun stableAutoAlternateEditor(): EditText? = findViewById(R.id.stable_auto_alternate_editor)
     fun manualResultTargetEditor(): EditText? = findViewById(R.id.local_result_target_editor)
+    fun relativeReadEditor(): EditText? = findViewById(R.id.local_relative_read_editor)
+    /** Fixture-process oracle only; never exposed to KoScribe's eligibility policy. */
+    fun relativeInsertCommitCounts(): Pair<Int, Int>? =
+        (relativeReadEditor() as? RelativeReadEditor)?.takeIf { it.observeCommits }
+            ?.let { it.commitCallCount to it.appliedCommitCount }
+    fun armRelativeInsertFirstReadMutation(): Boolean =
+        (relativeReadEditor() as? RelativeReadEditor)?.armFirstReadMutation() == true
+    fun relativeInsertFirstReadMutationState(): String =
+        (relativeReadEditor() as? RelativeReadEditor)?.firstReadMutationState() ?: "UNAVAILABLE"
+    fun armRelativeInsertHiddenSuffix(): Boolean =
+        (relativeReadEditor() as? RelativeReadEditor)?.armHiddenSuffix() == true
+    fun relativeInsertHiddenSuffixState(): String =
+        (relativeReadEditor() as? RelativeReadEditor)?.hiddenSuffixState() ?: "UNAVAILABLE"
+    data class RelativeInsertDiagnostic(val connections: Int, val selectionCallbacks: Int,
+        val selectionCategory: String, val totalBegins: Int, val totalEnds: Int,
+        val latestBegins: Int, val latestBeginReturnedTrue: Int, val latestEnds: Int,
+        val latestEndReturnedTrue: Int, val latestCallDepth: Int, val latestBeginResult: String,
+        val latestEndResult: String)
+    fun relativeInsertDiagnostic(): RelativeInsertDiagnostic? =
+        (relativeReadEditor() as? RelativeReadEditor)?.takeIf { it.observeCommits }
+            ?.diagnostic()
     /** Immutable fixture-only draft ownership for this view's entire lifetime. */
     fun stableAutoDraftToken(): Any? =
         (stableAutoEditor() as? StableAutoEditor)?.logicalDraft
@@ -146,6 +176,8 @@ class SmokeEditorActivity : Activity() {
         }
         if (intent.getBooleanExtra(EXTRA_MANUAL_RESULT_FIXTURE, false))
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
+        if (relativeFixtureRequested())
+            root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
         if (composedFixtures()) {
             root.addView(composedEditor(R.id.local_composed_match_editor, false),
                 LinearLayout.LayoutParams(-1, -2))
@@ -205,6 +237,19 @@ class SmokeEditorActivity : Activity() {
             if (manualTarget == null) fixtureRoot.addView(manualResultTargetField(),
                 LinearLayout.LayoutParams(-1, -2))
         } else if (manualTarget != null) fixtureRoot.removeView(manualTarget)
+        val relativeRead = relativeReadEditor()
+        if (relativeFixtureRequested()) {
+            val configured = relativeRead as? RelativeReadEditor
+            if (configured == null || configured.observeCommits != relativeInsertFixture() ||
+                configured.acknowledgeWithoutChange != relativeAckWithoutChange() ||
+                configured.hiddenSelectedSuffix != relativeHiddenSuffix()) {
+                val index = if (relativeRead == null) fixtureRoot.childCount else
+                    fixtureRoot.indexOfChild(relativeRead)
+                if (relativeRead != null) fixtureRoot.removeView(relativeRead)
+                fixtureRoot.addView(relativeReadField(), index,
+                    LinearLayout.LayoutParams(-1, -2))
+            }
+        } else if (relativeRead != null) fixtureRoot.removeView(relativeRead)
         val protectedField = fixtureRoot.findViewById<EditText>(R.id.local_protected_editor)
         if (manual || intent.getBooleanExtra(EXTRA_OMIT_PROTECTED_EDITOR, false)) {
             if (protectedField != null) fixtureRoot.removeView(protectedField)
@@ -264,6 +309,27 @@ class SmokeEditorActivity : Activity() {
         hint = "Synthetic manually chosen destination"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    private fun relativeInsertFixture(): Boolean =
+        intent.getBooleanExtra(EXTRA_RELATIVE_INSERT_FIXTURE, false)
+
+    private fun relativeAckWithoutChange(): Boolean = relativeInsertFixture() &&
+        intent.getBooleanExtra(EXTRA_RELATIVE_ACK_WITHOUT_CHANGE, false)
+
+    private fun relativeHiddenSuffix(): Boolean = relativeInsertFixture() &&
+        intent.getBooleanExtra(EXTRA_RELATIVE_HIDDEN_SUFFIX, false)
+
+    private fun relativeFixtureRequested(): Boolean = relativeInsertFixture() ||
+        intent.getBooleanExtra(EXTRA_RELATIVE_READ_FIXTURE, false)
+
+    private fun relativeReadField(): EditText = RelativeReadEditor(this, relativeInsertFixture(),
+        relativeAckWithoutChange(), relativeHiddenSuffix()).apply {
+        id = R.id.local_relative_read_editor
+        hint = "Synthetic relative read field"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
     }
 
     private class StableAutoEditor(context: Context) : EditText(context) {
@@ -343,6 +409,201 @@ class SmokeEditorActivity : Activity() {
         super.onDestroy()
     }
 
+}
+
+/** Test-only served editor with deliberately incomplete public destination metadata. */
+private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
+    val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean) : EditText(context) {
+    private class BatchCounters {
+        var begins = 0
+        var beginReturnedTrue = 0
+        var ends = 0
+        var endReturnedTrue = 0
+        var callDepth = 0
+        var lastBegin = "NONE"
+        var lastEnd = "NONE"
+    }
+    private val diagnosticLock = Any()
+    private var connectionCreates = 0
+    private var selectionCallbacks = 0
+    private var selectionCategory = "NONE"
+    private var totalBegins = 0
+    private var totalEnds = 0
+    private var latestBatch: BatchCounters? = null
+    fun diagnostic(): SmokeEditorActivity.RelativeInsertDiagnostic = synchronized(diagnosticLock) {
+        val batch = latestBatch
+        SmokeEditorActivity.RelativeInsertDiagnostic(connectionCreates, selectionCallbacks,
+            selectionCategory, totalBegins, totalEnds, batch?.begins ?: 0,
+            batch?.beginReturnedTrue ?: 0, batch?.ends ?: 0, batch?.endReturnedTrue ?: 0,
+            batch?.callDepth ?: 0, batch?.lastBegin ?: "NONE", batch?.lastEnd ?: "NONE")
+    }
+    @Volatile var commitCallCount = 0
+        private set
+    @Volatile var appliedCommitCount = 0
+        private set
+    private val mutationLock = Any()
+    private var mutationState = "IDLE"
+    private var suffixState = "IDLE"
+    fun hiddenSuffixState(): String = synchronized(mutationLock) { suffixState }
+    fun armHiddenSuffix(): Boolean = synchronized(mutationLock) {
+        if (!observeCommits || !hiddenSelectedSuffix || acknowledgeWithoutChange ||
+            suffixState != "IDLE" || !isAttachedToWindow || !isFocused || text.isNotEmpty() ||
+            selectionStart != 0 || selectionEnd != 0) false else {
+            suffixState = "ARMED"
+            true
+        }
+    }
+
+    private fun appendHiddenSelectedSuffix() {
+        synchronized(mutationLock) {
+            if (suffixState != "ARMED") return
+            suffixState = "UNAPPLIED"
+            val owner = context as? SmokeEditorActivity
+            if (Looper.myLooper() != Looper.getMainLooper() || owner == null ||
+                SmokeEditorActivity.current.get() !== owner || owner.relativeReadEditor() !== this ||
+                !isAttachedToWindow || !isFocused || text.isEmpty() ||
+                selectionStart != text.length || selectionEnd != text.length) return
+            val suffixStart = text.length
+            // The ordinary fixture edit and selected range precede the outer batch end.
+            text.append("X")
+            setSelection(suffixStart, suffixStart + 1)
+            suffixState = "APPLIED"
+        }
+    }
+    fun firstReadMutationState(): String = synchronized(mutationLock) { mutationState }
+    fun armFirstReadMutation(): Boolean = synchronized(mutationLock) {
+        if (!observeCommits || acknowledgeWithoutChange || mutationState != "IDLE" ||
+            !isAttachedToWindow || !isFocused || text.isNotEmpty() || selectionStart != 0 ||
+            selectionEnd != 0) false else {
+            mutationState = "ARMED"
+            true
+        }
+    }
+
+    private fun applyFirstReadMutation(): Boolean {
+        val onMain = { synchronized(mutationLock) {
+            if (mutationState == "PENDING") {
+                val owner = context as? SmokeEditorActivity
+                if (owner == null || SmokeEditorActivity.current.get() !== owner ||
+                    owner.relativeReadEditor() !== this || !isAttachedToWindow || !isFocused ||
+                    text.isNotEmpty() || selectionStart != 0 || selectionEnd != 0) {
+                    mutationState = "UNAPPLIED"
+                } else {
+                    // Ordinary fixture Editable change emits a real accessibility text event.
+                    text.replace(0, 0, "X")
+                    mutationState = "APPLIED"
+                }
+            }
+        } }
+        if (Looper.myLooper() == Looper.getMainLooper()) onMain() else {
+            val done = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post { try { onMain() } finally { done.countDown() } }
+            if (!done.await(500L, TimeUnit.MILLISECONDS)) synchronized(mutationLock) {
+                if (mutationState == "PENDING") mutationState = "TIMED_OUT"
+            }
+        }
+        return synchronized(mutationLock) { mutationState == "APPLIED" }
+    }
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        // Model the measured Karrot node flags while the actual view stays input focused.
+        info.isFocused = false
+        info.isEditable = false
+        info.inputType = InputType.TYPE_NULL
+        info.setTextSelection(-1, -1)
+        info.viewIdResourceName = null
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (!observeCommits) return
+        synchronized(diagnosticLock) {
+            selectionCallbacks++
+            selectionCategory = when {
+                selStart < 0 || selEnd < 0 -> "INVALID"
+                selStart != selEnd -> "SELECTED"
+                selStart == 0 -> "ORIGIN"
+                else -> "NONZERO"
+            }
+        }
+    }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val delegate = super.onCreateInputConnection(outAttrs) ?: return null
+        val batch = BatchCounters()
+        if (observeCommits) synchronized(diagnosticLock) {
+            connectionCreates++
+            latestBatch = batch
+        }
+        return object : InputConnectionWrapper(delegate, true) {
+            override fun beginBatchEdit(): Boolean {
+                val accepted = delegate.beginBatchEdit()
+                if (observeCommits) synchronized(diagnosticLock) {
+                    totalBegins++
+                    batch.begins++
+                    batch.callDepth++
+                    if (accepted) batch.beginReturnedTrue++
+                    batch.lastBegin = if (accepted) "YES" else "NO"
+                }
+                return accepted
+            }
+
+            override fun endBatchEdit(): Boolean {
+                val accepted = delegate.endBatchEdit()
+                if (observeCommits) synchronized(diagnosticLock) {
+                    totalEnds++
+                    batch.ends++
+                    if (batch.callDepth > 0) batch.callDepth--
+                    if (accepted) batch.endReturnedTrue++
+                    batch.lastEnd = if (accepted) "YES" else "NO"
+                }
+                return accepted
+            }
+
+            // An unsupported selected-text read is possible even with a real selected range.
+            override fun getSelectedText(flags: Int): CharSequence? = null
+
+            override fun getSurroundingText(beforeLength: Int, afterLength: Int,
+                flags: Int): SurroundingText? {
+                // Mirror InputConnection's default fallback. InputConnectionWrapper delegates
+                // this method, so overriding getSelectedText alone would not exercise it.
+                val before = getTextBeforeCursor(beforeLength, flags) ?: return null
+                val after = getTextAfterCursor(afterLength, flags) ?: return null
+                val selected = getSelectedText(flags) ?: ""
+                val sample = SurroundingText(TextUtils.concat(before, selected, after), before.length,
+                    before.length + selected.length, -1)
+                val armed = synchronized(mutationLock) {
+                    if (mutationState == "ARMED" && sample.text.isEmpty() &&
+                        sample.selectionStart == 0 && sample.selectionEnd == 0) {
+                        mutationState = "PENDING"
+                        true
+                    } else false
+                }
+                if (armed && !applyFirstReadMutation()) return null
+                return sample
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!observeCommits) return delegate.commitText(text, newCursorPosition)
+                commitCallCount++
+                if (acknowledgeWithoutChange) return true
+                val applied = delegate.commitText(text, newCursorPosition)
+                if (applied) { appliedCommitCount++; appendHiddenSelectedSuffix() }
+                return applied
+            }
+
+            override fun commitText(text: CharSequence, newCursorPosition: Int,
+                textAttribute: TextAttribute?): Boolean {
+                if (!observeCommits) return delegate.commitText(text, newCursorPosition,
+                    textAttribute)
+                commitCallCount++
+                if (acknowledgeWithoutChange) return true
+                val applied = delegate.commitText(text, newCursorPosition, textAttribute)
+                if (applied) { appliedCommitCount++; appendHiddenSelectedSuffix() }
+                return applied
+            }
+        }
+    }
 }
 
 /** Test-only editor: acknowledges a commit without changing its visible text. */

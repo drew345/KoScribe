@@ -1,6 +1,31 @@
 # Current progress
 
-Updated: 2026-11-17 (Asia/Seoul).
+Updated: 2026-11-19 (Asia/Seoul).
+
+## Android 17 Karrot compatibility candidate
+
+Andrew authorized porting the November 6 empty-composer experiment and
+preparing its five remaining owned-editor checks. This worktree is
+`codex/karrot-android17`, based on the installed correction at `1c20a15`.
+The candidate uses the same-signed test editor, fixed review text and manual
+Insert. Its one-write policy and event-based confirmation come from `dc7f6a0`.
+The ordinary writer retains the Android 17 input-type check.
+
+The secure REVIEW candidate and smoke helper assembled offline. The 163
+baseline tests and 23 relative-insertion tests passed. App and smoke lint
+reported zero errors (47 and 6 warnings respectively). Ordinary debug and
+release assembled with the experiment off. Astra independently reviewed the
+final app service (SHA-256 prefix `50C31DCA`) and harness (`192EB02F`).
+
+**Signing and phone status.** Local staging artifacts and the captured
+candidate configuration are in ignored `app/build/karrot-android17-20261119/`.
+The local debug signer differs from the installed app. The original signer
+is backed up in Cryptomator DeveloperStuff. Access to it is pending to sign
+both test APKs for an in-place update. The November 17 restore APK and public
+signer have been reverified locally. All five Android 17 device checks are
+pending. Start with hidden selected suffix, follow the [five-check protocol](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19)
+and restore the November 17 live build after the phone session. November 6's
+separate untouched-empty positive remains historical until repeated on Android 17.
 
 ## Android 17 Insert correction installed
 

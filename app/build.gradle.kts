@@ -63,6 +63,14 @@ require(karrotNoReadProbe != "true" ||
 }
 val reviewSurfaceProbe = providers.gradleProperty("koscribeReviewSurfaceProbe").orElse("OFF").get()
 val stableOverlayAuto = providers.gradleProperty("koscribeStableOverlayAuto").orElse("false").get()
+val relativeEmptyInsert = providers.gradleProperty("koscribeRelativeEmptyInsert").orElse("false").get()
+require(relativeEmptyInsert in setOf("true", "false"))
+require(relativeEmptyInsert != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Relative empty insertion requires secure API-free REVIEW with other experiments disabled"
+}
 require(stableOverlayAuto in setOf("true", "false"))
 require(stableOverlayAuto != "true" || (startupExperimentArm == "REVIEW" && reviewSurfaceProbe == "OFF" &&
     listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
@@ -104,6 +112,7 @@ android {
             buildConfigField("boolean", "KARROT_NO_READ_PROBE", karrotNoReadProbe)
             buildConfigField("String", "REVIEW_SURFACE_PROBE", "\"$reviewSurfaceProbe\"")
             buildConfigField("boolean", "STABLE_OVERLAY_AUTO", stableOverlayAuto)
+            buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", relativeEmptyInsert)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -116,6 +125,7 @@ android {
             buildConfigField("boolean", "KARROT_NO_READ_PROBE", "false")
             buildConfigField("String", "REVIEW_SURFACE_PROBE", "\"OFF\"")
             buildConfigField("boolean", "STABLE_OVERLAY_AUTO", "false")
+            buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", "false")
         }
     }
 

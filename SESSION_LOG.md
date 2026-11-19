@@ -9,9 +9,11 @@
   All 186 candidate unit tests passed. Both APKs assembled, and app and smoke
   lint reported zero errors. Ordinary debug and release assembled with the
   experiment disabled.
-- Verified the saved November 17 live restore against its recorded hash and
-  signer. Waiting for the original signer in DeveloperStuff. Phone tests
-  remain pending. The scoped methods and outcomes are in [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
+- Verified the November 17 live restore and original public certificate.
+  Andrew authorized keeping the signer locally. Both test APKs were signed
+  from a Windows account-encrypted copy outside Git, then verified against
+  the installed certificate and reviewed APK contents. Signed hashes are in
+  PROGRESS. Phone tests remain pending. See [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
 
 ## 2026-11-17 — Android 17 Insert regression corrected and installed
 

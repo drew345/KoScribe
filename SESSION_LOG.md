@@ -1,5 +1,23 @@
 # Session log
 
+## 2026-11-19 — Hidden-selection pass and cleared-field readiness failure
+
+Independently reviewed and signed a smoke-only update to observe the terminal
+controls together. In a fresh phone window the hidden-suffix case passed in
+8.355 s, including one write, a retained result and no retry. Callback-cleared
+empty stopped before Insert in 10.425 s. The zero-position callback and empty
+fixture were visible but the evidence still flagged an unresolved change.
+Three cases remain unrun. Restored and verified the daily build and removed
+the helper. [Evidence and open diagnostic](docs/DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix).
+
+## 2026-11-19 — First Android 17 owned-editor check
+
+The A35 authorized USB. The hidden-suffix case reached one applied write and
+terminal uncertainty on a contradictory cursor update, then failed the combined
+result-panel assertion in 8.183 s. Stopped before the other four checks and
+restored the hash-verified daily build. The test helper was removed and the
+restored service was idle with SwiftKey selected. [Device record](docs/DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix).
+
 ## 2026-11-19 — Port the empty-composer experiment to Android 17
 
 - Andrew selected Karrot and requested the five remaining owned-editor checks.

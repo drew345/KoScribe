@@ -57,6 +57,27 @@ class RelativeEmptyInsertSmokeTest {
     }
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val target: EditText)
+    private data class TerminalResultUi(val previewPresent: Boolean, val previewVisible: Boolean,
+        val previewTextKind: String, val previewEqual: Boolean,
+        val cancelPresent: Boolean, val cancelUsable: Boolean, val insertPresent: Boolean,
+        val insertEnabled: Boolean, val insertUsable: Boolean,
+        val editPresent: Boolean, val editEnabled: Boolean, val editUsable: Boolean,
+        val copyPresent: Boolean, val copyUsable: Boolean, val windowMatch: Boolean) {
+        val retained: Boolean get() = previewPresent && previewEqual && cancelPresent &&
+            cancelUsable && !insertPresent && !editPresent && windowMatch
+        fun flags(): String {
+            fun bit(value: Boolean): Int = if (value) 1 else 0
+            return "PREVIEW_${bit(previewPresent)}_VISIBLE_${bit(previewVisible)}" +
+                "_TEXT_${previewTextKind}_EQUAL_${bit(previewEqual)}" +
+                "_CANCEL_${bit(cancelPresent)}_USABLE_${bit(cancelUsable)}" +
+                "_INSERT_${bit(insertPresent)}_ENABLED_${bit(insertEnabled)}" +
+                "_USABLE_${bit(insertUsable)}" +
+                "_EDIT_${bit(editPresent)}_ENABLED_${bit(editEnabled)}" +
+                "_USABLE_${bit(editUsable)}" +
+                "_COPY_${bit(copyPresent)}_USABLE_${bit(copyUsable)}" +
+                "_WINDOW_MATCH_${bit(windowMatch)}"
+        }
+    }
 
     @Before fun requireExactOwnedArm() {
         instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -275,13 +296,12 @@ class RelativeEmptyInsertSmokeTest {
         assertTrue("UNCERTAIN_NOT_ONE_ACKNOWLEDGMENT", fixture.activity.relativeInsertCommitCounts() ==
             (1 to 0) && relative().number("READS") > prior.number("READS"))
         assertTarget(fixture, "", 0, 0)
-        assertTrue("UNCERTAIN_RESULT_NOT_RETAINED", ownId("ready_result_text")?.text?.toString() ==
-            saved && ownId("ready_insert") == null && ownId("ready_edit") == null &&
-            ownId("ready_cancel")?.let(::usable) == true)
+        awaitTerminalResultUi("UNCERTAIN_RESULT_NOT_RETAINED")
         SystemClock.sleep(400)
-        assertTrue("UNCERTAIN_REARMED_OR_RETRIED", productState().commits ==
-            before.commits + 1 && fixture.activity.relativeInsertCommitCounts() == (1 to 0) &&
-            ownId("ready_insert") == null && ownId("ready_edit") == null)
+        val stableUi = sampleTerminalResultUi()
+        if (productState().commits != before.commits + 1 ||
+            fixture.activity.relativeInsertCommitCounts() != (1 to 0) || !stableUi.retained)
+            fail("UNCERTAIN_REARMED_OR_RETRIED_${stableUi.flags()}")
         report("ACKNOWLEDGED_UNOBSERVED_TERMINAL")
     }
 
@@ -308,13 +328,12 @@ class RelativeEmptyInsertSmokeTest {
                 it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
                 relative().word("STATE") == "UNCERTAIN"
         } }
-        assertTrue("HIDDEN_SUFFIX_RESULT_NOT_RETAINED", ownId("ready_result_text")?.text?.toString() ==
-            saved && ownId("ready_insert") == null && ownId("ready_edit") == null &&
-            ownId("ready_cancel")?.let(::usable) == true)
+        awaitTerminalResultUi("HIDDEN_SUFFIX_RESULT_NOT_RETAINED")
         SystemClock.sleep(400)
-        assertTrue("HIDDEN_SUFFIX_REARMED_OR_RETRIED", productState().commits ==
-            before.commits + 1 && fixture.activity.relativeInsertCommitCounts() == (1 to 1) &&
-            ownId("ready_insert") == null && ownId("ready_edit") == null)
+        val stableUi = sampleTerminalResultUi()
+        if (productState().commits != before.commits + 1 ||
+            fixture.activity.relativeInsertCommitCounts() != (1 to 1) || !stableUi.retained)
+            fail("HIDDEN_SUFFIX_REARMED_OR_RETRIED_${stableUi.flags()}")
         report("HIDDEN_SELECTED_SUFFIX_UNCERTAIN")
     }
 
@@ -557,6 +576,50 @@ class RelativeEmptyInsertSmokeTest {
     private fun assertTargetText(fixture: Fixture, text: String) {
         instrumentation.runOnMainSync { assertTrue("OWN_RELATIVE_TARGET_TEXT_MISMATCH",
             fixture.target.text.toString() == text && fixture.source.text.toString() == sourceText) }
+    }
+
+    /** Read the entire owned result panel in one passive tree walk per bounded attempt. */
+    private fun awaitTerminalResultUi(code: String) {
+        val deadline = SystemClock.elapsedRealtime() + 2_000L
+        while (true) {
+            val sample = sampleTerminalResultUi()
+            if (sample.insertUsable || sample.editUsable)
+                fail("${code}_WRITE_REEXPOSED_${sample.flags()}")
+            if (sample.retained) return
+            if (SystemClock.elapsedRealtime() >= deadline)
+                fail("${code}_${sample.flags()}")
+            SystemClock.sleep(80)
+        }
+    }
+
+    private fun sampleTerminalResultUi(): TerminalResultUi {
+        val nodes = ownNodes() // One enumeration; every predicate below uses this sample.
+        fun unique(name: String): AccessibilityNodeInfo? {
+            val matches = nodes.filter { it.viewIdResourceName == "$product:id/$name" }
+            if (matches.size > 1) fail("AMBIGUOUS_TERMINAL_OWN_ID_$name")
+            return matches.singleOrNull()
+        }
+        val preview = unique("ready_result_text")
+        val cancel = unique("ready_cancel")
+        val insert = unique("ready_insert")
+        val edit = unique("ready_edit")
+        val copy = unique("ready_copy")
+        val windowIds = listOfNotNull(preview, cancel, insert, edit, copy).map { it.windowId }
+        val previewText = preview?.text?.toString()
+        val previewTextKind = when {
+            preview == null -> "ABSENT"
+            previewText == null -> "NULL"
+            previewText.isEmpty() -> "EMPTY"
+            previewText == saved -> "EXACT"
+            else -> "OTHER"
+        }
+        return TerminalResultUi(preview != null, preview?.isVisibleToUser == true,
+            previewTextKind, previewText == saved,
+            cancel != null, cancel?.let(::usable) == true,
+            insert != null, insert?.isEnabled == true, insert?.let(::usable) == true,
+            edit != null, edit?.isEnabled == true, edit?.let(::usable) == true,
+            copy != null, copy?.let(::usable) == true,
+            windowIds.isNotEmpty() && windowIds.distinct().size == 1)
     }
 
     private fun productState(): Product {

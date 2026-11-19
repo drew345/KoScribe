@@ -17,7 +17,18 @@ reported zero errors (47 and 6 warnings respectively). Ordinary debug and
 release assembled with the experiment off. Astra independently reviewed the
 final app service (SHA-256 prefix `50C31DCA`) and harness (`192EB02F`).
 
-**Signed and ready for the phone.** The app and fixture were signed using
+**Device status: one passed, one stopped before Insert, three unrun.** With
+the revised test helper the hidden-suffix case passed, including saved-result
+retention and no retry. Callback-cleared empty then stopped before Insert.
+The field was empty and its cached caret was at zero, but a change remained
+unresolved. That case made zero writes. The trace cannot identify which
+event set the flag. The next candidate for investigation is a no-write
+type/select/clear observation to distinguish callback and event delivery.
+The November 17 daily build was restored and hash-verified, the helper
+removed and the restored service checked idle with SwiftKey selected. See
+[device evidence](docs/DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix).
+
+**Signed artifacts.** The app and fixture were signed using
 Andrew's account-local encrypted copy of the original debug signer. Both
 verify under the installed APK's sole certificate. Every payload entry matches
 the reviewed input APK. The signed files and captured configuration are in
@@ -27,15 +38,16 @@ ignored `app/build/karrot-android17-20261119/`.
 | --- | --- |
 | `android17-relative-review-signed.apk` | `5ECFF3F11D6A24EB6E5C3CBC715C0AE191F0C22A65EB0392074C5EEED7D7F242` |
 | `android17-relative-smoke-signed.apk` | `8700A785F44D1DE6FF8D72AC7853D3708F4E069796F2102AE69EA6083401091B` |
+| `android17-relative-smoke-terminal-panel-signed.apk` (revised helper) | `FFF68909A01BA3464FAF4438EFA8A31BB5D43C42CC9E2B1B7AEBA26FFE44E3E9` |
 
 On this PC, the PowerShell 7 helper
 `%LOCALAPPDATA%\KoScribe\Signing\Sign-KoScribeApk.ps1` takes `-InputApk`
 and a new `-OutputApk` path. It decrypts the signer in memory under Andrew's
 Windows account. The Cryptomator backup remains the portable copy.
-The November 17 restore APK and public signer were reverified. All five
-Android 17 device checks are pending phone availability.
-Start with hidden selected suffix, follow the [five-check protocol](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19)
-and restore the November 17 live build after the phone session. November 6's
+The November 17 restore APK and public signer were reverified. For future
+acceptance the next outstanding case is callback-cleared empty in the
+[five-check protocol](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
+Check new phone availability before device work. November 6's
 separate untouched-empty positive remains historical until repeated on Android 17.
 
 ## Android 17 Insert correction installed

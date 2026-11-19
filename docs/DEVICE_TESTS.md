@@ -1,5 +1,75 @@
 # Phase 1 device acceptance record
 
+## November 19 — Android 17 hidden selected suffix
+
+**Second phone window with revised helper.** Andrew confirmed the A35 was
+available again. The product APK stayed at `5ECFF3F1`. The new helper
+(`FFF68909`, source `C3AFB834`) checks the retained terminal panel in one
+pass over KoScribe's controls per sample. It allows up to two seconds for
+rendering, immediately fails on an actionable Insert/Edit, and rechecks
+retention and write counts after 400 ms. Assembly and lint passed (0 errors,
+6 warnings). Astra independently reviewed the final source.
+
+1. **Hidden selected suffix passed, 8.355 s.** One applied write. The fixture
+   verified the saved Korean plus a selected extra character and preservation of
+   the source. Relative readback appeared exact. The contradictory selection
+   callback ended the attempt as uncertain, with no confirmation. The saved
+   result and usable Cancel remained in the same window, Insert/Edit stayed
+   absent, and the fixture and product counters stayed at one. This fresh
+   result does not identify which predicate failed on the first run below.
+2. **Callback-cleared empty field stopped before Insert, 10.425 s.** The
+   fixture typed, selected and cleared its fixed sample. At the readiness
+   timeout the target was focused and empty. The cached callback reported a
+   collapsed cursor at the origin and no composition reported. The evidence
+   still had `UNRESOLVED=YES`. The product draft remained READY. Captures
+   and commits stayed at the previous case's totals (1/1), and this fixture
+   received zero commit calls. The displayed last transaction reason and
+   last postread belong to the preceding hidden-suffix transaction. The
+   failure helper's `GEN_SAME_0` uses an unarmed comparator in this method.
+   The run did not establish a generation change or identify which event set
+   the flag.
+
+Source review found that a delivered text-change event from the fixture
+package or selection event inconsistent with the cached caret can set the
+flag. A matching selection event cannot clear it. The existing snapshot
+does not identify the source, event class or delivery order that produced
+this instance. A possible next diagnostic is a **no-write** replay of
+type/select/clear, recording only callback and text/selection event categories,
+order and generation. It would end before Insert.
+
+Stopped after the second case. Selected-range refusal, target edit after first
+read and acknowledgement without a visible change remain unrun. The November 17
+daily APK was restored in place and hash-verified again. Restored service
+24680 was bound and idle, draft NONE, cleanup false, speech and translation
+on, auto off, SwiftKey selected, microphone stopped, helper absent from user 0.
+No real Karrot test ran.
+
+**First phone window with the original helper.**
+
+The A35 was unlocked in user 0 with SwiftKey selected. The installed daily
+APK matched the November 17 restore. Its service reported draft NONE and
+cleanup false before the in-place update. The signed test app was
+`5ECFF3F1` and the fixture was `8700A785`.
+
+The first of five owned-editor cases failed its result-panel assertion after
+8.183 s. The fixture had applied exactly one commit. It contained the saved
+Korean plus the deliberately hidden suffix, with only that suffix selected.
+KoScribe counted one capture and one commit, saw apparently exact readback,
+and ended UNCERTAIN on `RELATIVE_CALLBACK_CONTRADICTION`. The event witness
+was EXPECTED. Confirmation source was NONE. The apparent match did not
+override the contradictory selection.
+
+`HIDDEN_SUFFIX_RESULT_NOT_RETAINED` combined preview equality, absence of
+Insert and Edit, and usable Cancel in four consecutive UI queries. The run
+identified neither the failing predicate nor whether the result text was
+lost. The subsequent delayed no-retry assertion was not reached. Teardown
+cancelled the owned draft, with one total commit. The other four cases were
+not run. The normal APK was restored and its installed SHA-256 verified at
+`A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The service returned idle with speech and translation enabled, auto disabled,
+SwiftKey selected, microphone stopped and the helper removed. Karrot was not
+used in this test.
+
 ## 2026-11-04 — Final sleep checkpoint: focus-loss accepted, poll root missing
 
 Source service39EC2A5DFD48D2C88783007F096302034CCF8C0EFFFAD2AB9C550290C8C1F4A3,

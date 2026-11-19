@@ -29,6 +29,11 @@ readiness argument set to `true`. The class prefix is
 | `firstReadOrdinaryTargetChangeRefusesBeforeCommit` | `relativeInsertChangedReadReady` | The target changes after the first read. Both fields are preserved. Zero writes. |
 | `acknowledgedWithoutVisibleChangeIsTerminalOneAttempt` | `relativeInsertUncertainReady` | Fixture acknowledges one request and applies zero. Terminal uncertainty and result retained. |
 
+The revised November 19 helper passed the first case and stopped at the
+second case's cleared-field setup, before Insert. Read the
+[device record](DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix)
+before planning another run. The third, fourth and fifth cases remain pending.
+
 Read the method's result, counters and fixed outcome code before advancing.
 Stop at the first failure or interruption. At the end restore the verified
 November 17 live APK in place, verify its installed hash and normal flags,

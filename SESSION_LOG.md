@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — Three Android 17 insertion safeguards passed
+
+Selected text survived with zero write requests. The between-read edit was refused with zero writes. Its first run left result retention unresolved. Andrew approved a fresh check, which verified the exact saved preview and a usable Cancel together. The final editor acknowledged one request, applied zero and stayed empty. KoScribe retained the draft and never retried. The daily APK, idle service, helper removal and SwiftKey were verified. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
+
 ## 2026-11-20 — Destination checks passed in a real Karrot DM
 
 Both reads of the same focused Karrot field reported empty at local zero.

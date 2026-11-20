@@ -1,5 +1,21 @@
 # Phase 1 device acceptance record
 
+## November 20 — Selection and between-read change
+
+Andrew approved the three outstanding signed-editor checks with SwiftKey on the Android 17 A35. The first launch stopped during source keyboard setup with zero reads, captures and commits. The revised helper constructed a new test activity, waited for its source to have an active keyboard connection and visible keyboard, and checked that the destination was born empty. The product was the same November 19 signed REVIEW writer.
+
+| Signed-editor case | Observed outcome |
+| --- | --- |
+| Selected range with unavailable selected-text read | **Passed.** The four-character selection stayed at 0–4 and the source stayed intact. KoScribe refused on selection evidence with one capture, zero surrounding-text reads and zero commit requests. The editor received zero commits. The saved result and usable Cancel were present. |
+| Destination edited after the first read | **Passed on the fresh check.** The receiver applied its own one-character edit after KoScribe's first read. KoScribe recorded one read, an initial-session cursor at zero, one capture, a precommit refusal and zero write requests. After the panel redraw, the exact saved draft was visible alongside a usable Cancel in the same window. The receiver recorded 0 received / 0 applied. The edited target and original source stayed intact. |
+| Commit acknowledged without a visible change | **Passed.** KoScribe issued one request. The editor acknowledged it, applied zero changes and stayed empty with its caret at zero. Post-write observation timed out. KoScribe retained the saved result, removed Insert and Edit, and stayed at one request through the follow-up check. |
+
+The first changed-field run proved the refusal, source preservation and zero writes. Its immediate checks used separate accessibility snapshots and could not verify the preview and Cancel together. The sequence stopped and the daily build was restored. Andrew then approved a new fixture run. The revised helper observed the app's redrawn panel passively for up to two seconds in same-window snapshots, and rechecked both fields and the commit counters. The second run established result retention. The first failure's exact cause remains unknown.
+
+The final helper passed assembly, lint (0 errors, 20 warnings), source review, payload comparison and signing-identity verification. Its file is `guard-fixture-refusal-panel.apk`, SHA-256 `7E8E06E4E8273059637325403C5F84778009B6054C5B2AE3713AF2DB401FB7AB`. Only the helper changed. The product writer was the same for all three cases.
+
+After the final run the daily APK was restored in place and matched its reference SHA-256. SwiftKey was selected, the helper was absent, and the daily service was idle with speech and translation enabled and automatic Insert off. All trials used the owned signed editor. Code-only receipts are in `app/build/karrot-three-guards-20261120/`. The passing receipts are `ready-01-selected.log`, `panel-02-changed.log` and `panel-03-uncertain.log`. The interrupted checks are in `01-selected.log` and `ready-02-changed.log`. The final restoration receipt is `panel-daily-restored.txt`.
+
 ## November 20 — Read-only check in a real Karrot DM
 
 Andrew opened a DM of his choice and reported SwiftKey visible. The A35 was

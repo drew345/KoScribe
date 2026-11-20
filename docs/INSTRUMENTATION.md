@@ -204,15 +204,17 @@ readiness argument set to `true`. The class prefix is
 The revised November 19 helper passed the first case and stopped at the
 second case's cleared-field setup, before Insert. Read the
 [device record](DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix)
-before planning another run. The third, fourth and fifth cases remain pending.
+for that run. On November 20 all three remaining cases passed using newly
+constructed signed fixtures. The changed-field check samples the exact preview
+and usable Cancel in the same window for up to two seconds after refusal.
+The cleared-field case remains blocked before Insert. [Device record](DEVICE_TESTS.md#november-20--selection-and-between-read-change).
 
 Read the method's result, counters and fixed outcome code before advancing.
 Stop at the first failure or interruption. At the end restore the verified
 November 17 live APK in place, verify its installed hash and normal flags,
 check SwiftKey and service state, and remove only the test helper.
 The historical sixth method `freshUntouchedEmptyAfterEditedKoreanInsertsOnce`
-passed on November 6. Its natural-event positive on Android 17 is a separate
-coverage item. These five checks use only the owned editor.
+passed on November 6 and in a freshly constructed Android 17 editor on November 20. These five checks use only the owned editor.
 
 ## Automatic approval-to-insertion candidate — November4
 

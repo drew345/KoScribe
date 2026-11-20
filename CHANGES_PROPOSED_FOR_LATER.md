@@ -53,11 +53,12 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
 
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
    On November 19 Andrew selected the empty Karrot composer for the next
-   compatibility experiment. The Android 17 port and the five pending owned
+   compatibility experiment. The Android 17 port and its five owned
    tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
    One real Karrot DM passed the read-only destination proof on November 20.
-   The three unrun fixture checks cover a selected range, a destination
-   change between reads and an acknowledged commit with no visible change.
+   Three further signed-editor checks passed. Selection and a between-read edit
+   were preserved. An acknowledged request with no visible change left the
+   draft available and stopped after one attempt. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
    A real Karrot insertion and the Instagram comment investigation remain open.
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 

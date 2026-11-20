@@ -2,6 +2,12 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 signed-editor safeguards
+
+All three outstanding signed-editor checks passed on the Android 17 A35 with SwiftKey. KoScribe preserved selected text and refused a between-read edit before writing. When the editor acknowledged a request and applied nothing, KoScribe kept the draft and stopped after one request. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
+
+Four of the original five cases have passed, including the earlier hidden-suffix check. A cleared field with a late text-change notification stays blocked before Insert. Separately, one manual insertion passed in an untouched test field and one real Karrot DM passed the read-only checks. The next experiment would require a writer restricted to one explicitly armed manual attempt in an untouched Karrot DM, followed by independent outcome verification. The current experimental writer accepts only the signed test editor.
+
 ## November 20 real Karrot DM observation
 
 **Passed in the real Karrot DM Andrew chose.** Two bounded reads returned
@@ -13,9 +19,7 @@ This establishes pre-write destination recognition in this case. Actual
 insertion in Karrot remains untested. The daily build and SwiftKey are
 verified and no helper is installed. [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 
-Next proposed fixture checks are selection preservation, a change between
-the two reads and an acknowledged commit with no visible change. The
-cleared-field case stays blocked. Any real Karrot write is a separate trial.
+The cleared-field case stays blocked. Any real Karrot write is a separate trial.
 
 The signed observer is `app/build/karrot-real-readonly-20261120/karrot-readonly-signed.apk`
 with SHA-256 `0C3FEFC0B94763696C314ED4E901F3E571F22C50228377A362B9CCE49BB0AD9C`.
@@ -73,8 +77,7 @@ case stopped earlier. The late event is a demonstrated issue for a cleared
 field. It did not block this ordinary empty-field run. The daily build was
 restored and verified, the helper was removed and SwiftKey remained selected.
 
-The follow-up manual Insert passed. The five other writer checks
-still stand at one passed, one blocked before Insert and three unrun.
+The follow-up manual Insert passed. See the current safeguard results above.
 [Side-by-side measurements](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
 
 ## November 20 Wispr insertion result
@@ -94,8 +97,7 @@ One tap reached the same empty signed-fixture field after the late text
 notification had kept it blocked for 3.143 s. The helper then lost the
 observer's status report. A fresh same-session keyboard callback, its caret
 and its composition remain unverified. This is an inconclusive measurement.
-The one tap is complete and the daily build is restored. The five manual
-writer checks remain one passed, one blocked before Insert and three unrun.
+The one tap is complete and the daily build is restored. At the time of this tap check, three writer cases had yet to run.
 The follow-up for the cleared-field case is to record callback entry and the outcome of the
 identity check independently of the full service dump, and verify that
 reporting path in the fixture before planning another tap.
@@ -134,7 +136,7 @@ reported zero errors (47 and 6 warnings respectively). Ordinary debug and
 release assembled with the experiment off. Astra independently reviewed the
 final app service (SHA-256 prefix `50C31DCA`) and harness (`192EB02F`).
 
-**Device status: one passed, one stopped before Insert, three unrun.** With
+**Initial November 19 device run.** With
 the revised test helper the hidden-suffix case passed, including saved-result
 retention and no retry. Callback-cleared empty then stopped before Insert.
 The field was empty, its cached caret was at zero and a change remained

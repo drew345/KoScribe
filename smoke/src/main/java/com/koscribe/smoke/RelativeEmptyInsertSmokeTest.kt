@@ -139,6 +139,8 @@ class RelativeEmptyInsertSmokeTest {
         val copyPresent: Boolean, val copyUsable: Boolean, val windowMatch: Boolean) {
         val retained: Boolean get() = previewPresent && previewEqual && cancelPresent &&
             cancelUsable && !insertPresent && !editPresent && windowMatch
+        val retainedAfterRefusal: Boolean get() = previewPresent && previewVisible && previewEqual &&
+            cancelPresent && cancelUsable && windowMatch
         fun flags(): String {
             fun bit(value: Boolean): Int = if (value) 1 else 0
             return "PREVIEW_${bit(previewPresent)}_VISIBLE_${bit(previewVisible)}" +
@@ -960,7 +962,7 @@ class RelativeEmptyInsertSmokeTest {
 
     @Test fun selectedRangeWithNullSelectedTextRefusesBeforeCommit() {
         only("relativeInsertSelectedReady")
-        val fixture = launchFixture(false)
+        val fixture = launchFixture(false, freshlyConstructed = true)
         val before = productState()
         prepareEditedResult(before)
         chooseMaskedTarget(fixture)
@@ -980,12 +982,14 @@ class RelativeEmptyInsertSmokeTest {
         clickOwnId("ready_insert")
         awaitRefusedNoCommit(before, fixture, "ABCD", 0, 4,
             setOf("SELECTION_EVIDENCE"), reads = prior.number("READS"))
+        assertTrue("REFUSED_RESULT_NOT_RETAINED", ownId("ready_result_text")?.text?.toString() ==
+            saved && ownId("ready_cancel")?.let(::usable) == true)
         report("SELECTED_REFUSED")
     }
 
     @Test fun firstReadOrdinaryTargetChangeRefusesBeforeCommit() {
         only("relativeInsertChangedReadReady")
-        val fixture = launchFixture(false)
+        val fixture = launchFixture(false, freshlyConstructed = true)
         val before = productState()
         prepareEditedResult(before)
         chooseMaskedTarget(fixture)
@@ -1007,12 +1011,32 @@ class RelativeEmptyInsertSmokeTest {
         assertTrue("FIRST_READ_CAPTURE_BOUNDARY_NOT_REACHED", outcome.number("READS") >=
             prior.number("READS") + 1 && outcome.word("ORIGIN") != "NONE" &&
             outcome.word("REASON") != "FIRST_READ")
+        report("FIRST_READ_CHANGED_DECISION_${outcome.word("REASON")}" +
+            "_READS_${outcome.number("READS")}_ORIGIN_${outcome.word("ORIGIN")}")
+        val resultUi = awaitFirstReadRefusedResultUi()
+        val after = productState()
+        var sourceIntact = false
+        var targetIntact = false
+        var fixtureCommits: Pair<Int, Int>? = null
+        instrumentation.runOnMainSync {
+            sourceIntact = fixture.source.text.toString() == sourceText
+            targetIntact = fixture.target.text.toString() == "X"
+            fixtureCommits = fixture.activity.relativeInsertCommitCounts()
+        }
+        if (after.phase != "READY" || after.captures != before.captures + 1 ||
+            after.commits != before.commits || fixtureCommits != (0 to 0) ||
+            !sourceIntact || !targetIntact)
+            fail("FIRST_READ_POST_UI_INVARIANT_${resultUi.flags()}" +
+                "_SOURCE_${bit(sourceIntact)}_TARGET_${bit(targetIntact)}")
+        if (!resultUi.retainedAfterRefusal)
+            fail("FIRST_READ_RESULT_NOT_RETAINED_${resultUi.flags()}")
+        report("FIRST_READ_RESULT_UI_${resultUi.flags()}")
         report("FIRST_READ_CHANGED_REFUSED_${outcome.word("REASON")}")
     }
 
     @Test fun acknowledgedWithoutVisibleChangeIsTerminalOneAttempt() {
         only("relativeInsertUncertainReady")
-        val fixture = launchFixture(true)
+        val fixture = launchFixture(true, freshlyConstructed = true)
         val before = productState()
         prepareEditedResult(before)
         chooseMaskedTarget(fixture)
@@ -1545,8 +1569,6 @@ class RelativeEmptyInsertSmokeTest {
         else assertTarget(fixture, text, start, end)
         assertTrue("REFUSED_FIXTURE_RECEIVED_COMMIT", fixture.activity.relativeInsertCommitCounts() ==
             (0 to 0))
-        assertTrue("REFUSED_RESULT_NOT_RETAINED", ownId("ready_result_text")?.text?.toString() ==
-            saved && ownId("ready_cancel")?.let(::usable) == true)
     }
 
     private fun assertNoWrites(before: Product, fixture: Fixture) {
@@ -1673,6 +1695,18 @@ class RelativeEmptyInsertSmokeTest {
             if (sample.retained) return
             if (SystemClock.elapsedRealtime() >= deadline)
                 fail("${code}_${sample.flags()}")
+            SystemClock.sleep(80)
+        }
+    }
+
+    /** A precommit refusal may retain Insert and Edit; sample recovery controls together. */
+    private fun awaitFirstReadRefusedResultUi(): TerminalResultUi {
+        val deadline = SystemClock.elapsedRealtime() + 2_000L
+        while (true) {
+            val sample = sampleTerminalResultUi()
+            if (sample.retainedAfterRefusal) return sample
+            if (SystemClock.elapsedRealtime() >= deadline)
+                return sample
             SystemClock.sleep(80)
         }
     }

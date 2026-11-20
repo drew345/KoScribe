@@ -4,11 +4,18 @@ Updated: 2026-11-20 (Asia/Seoul).
 
 ## November 20 real Karrot DM observation
 
-Andrew authorized a single read-only observation in a fresh, initially
-blank DM of his choice. The isolated app was installed and its live service
-reported `STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0`. Wait for his readiness
-reply before triggering it; after one request collect the receipt and
-restore the daily APK. [Protocol](docs/INSTRUMENTATION.md#real-karrot-dm-with-writes-disabled).
+**Passed in the real Karrot DM Andrew chose.** Two bounded reads returned
+empty with local selection 0/0 and unknown absolute offset. The input session
+had independently started at cursor zero. No unresolved edit was recorded,
+and the focused node and input session matched across both reads. KoScribe
+reported `WOULD_RESERVE`, zero destination captures and zero commit requests.
+This establishes pre-write destination recognition in this case. Actual
+insertion in Karrot remains untested. The daily build and SwiftKey are
+verified and no helper is installed. [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
+
+Next proposed fixture checks are selection preservation, a change between
+the two reads and an acknowledged commit with no visible change. The
+cleared-field case stays blocked. Any real Karrot write is a separate trial.
 
 The signed observer is `app/build/karrot-real-readonly-20261120/karrot-readonly-signed.apk`
 with SHA-256 `0C3FEFC0B94763696C314ED4E901F3E571F22C50228377A362B9CCE49BB0AD9C`.

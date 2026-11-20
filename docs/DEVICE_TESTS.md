@@ -1,5 +1,29 @@
 # Phase 1 device acceptance record
 
+## November 20 — Read-only check in a real Karrot DM
+
+Andrew opened a DM of his choice and reported SwiftKey visible. The A35 was
+unlocked and its selected keyboard was verified. The isolated observer began
+idle with zero reads and commit requests. It received one explicit request.
+
+| Check | Device result |
+| --- | --- |
+| Field identity | Same focused Karrot node and input session before, between and after both reads. |
+| Two styled reads | Both returned an empty sample, selection 0/0 within it and absolute offset -1 (unknown). Both passed the empty-sample composing-span check. |
+| Independent cursor evidence | The session's initial selection reported zero. No unresolved mutation was recorded. No current-session selection callback was used, so keyboard composition was classified as unknown. |
+| Decision and effects | `WOULD_RESERVE` with reason `RELATIVE_LOCAL_AND_INDEPENDENT_ZERO`. Two calls attempted, two returned, zero exceptions, zero destination captures and zero commit requests. |
+
+The probe read only bounded context at the focused field and saved code-only
+outcomes. It never invoked Insert or Send. Real Karrot insertion and
+postcommit confirmation still need their own evidence. The daily APK was
+restored and its installed hash matched the verified November 17 build.
+The service was idle, speech and translation were enabled, automatic Insert
+was off, SwiftKey was selected and the test helper was absent.
+
+The receipt and restoration check are in
+`app/build/karrot-real-readonly-20261120/device-result.log` and
+`daily-restored.log` in the same ignored directory.
+
 ## November 20 — Guarded manual Insert in the untouched field
 
 **Pass.** The Android 17 A35 ran the signed REVIEW writer against a newly

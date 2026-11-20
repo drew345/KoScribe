@@ -1,5 +1,12 @@
 # Session log
 
+## 2026-11-20 — Destination checks passed in a real Karrot DM
+
+Both reads of the same focused Karrot field reported empty at local zero.
+The initial selection independently reported cursor zero. The read-only
+decision passed with zero commit requests. Restored and verified the daily
+build, service settings and SwiftKey. [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
+
 ## 2026-11-20 — One guarded manual Insert passed on Android 17
 
 The untouched test editor received the exact saved draft once and kept the

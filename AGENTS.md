@@ -14,7 +14,8 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
   untouched composer with SwiftKey selected. After his readiness reply,
   KoScribe may compare two bounded reads of that focused field, its input
   session and cursor evidence. Keep writes and sending disabled and inspect
-  no conversation history. Restore the daily build after the measurement.
+  no conversation history. The observation passed and the daily build was
+  restored. The one-shot measurement is complete.
 
 - On November 20 Andrew authorized one guarded manual Insert into the
   freshly opened, untouched signed test editor on Android 17. Use the

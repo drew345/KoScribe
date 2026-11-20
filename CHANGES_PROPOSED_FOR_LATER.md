@@ -55,7 +55,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    On November 19 Andrew selected the empty Karrot composer for the next
    compatibility experiment. The Android 17 port and the five pending owned
    tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
-   Real Karrot acceptance and the Instagram comment investigation remain open.
+   One real Karrot DM passed the read-only destination proof on November 20.
+   The three unrun fixture checks cover a selected range, a destination
+   change between reads and an acknowledged commit with no visible change.
+   A real Karrot insertion and the Instagram comment investigation remain open.
+   [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 
    On November 20 Wispr delivered one phrase through the same text-commit
    operation KoScribe already uses. The signed receiver exposed Karrot-like

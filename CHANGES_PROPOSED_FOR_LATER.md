@@ -59,7 +59,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    Three further signed-editor checks passed. Selection and a between-read edit
    were preserved. An acknowledged request with no visible change left the
    draft available and stopped after one attempt. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
-   A real Karrot insertion and the Instagram comment investigation remain open.
+   Andrew observed the first fixed phrase appear once in a real Karrot DM after
+   one manual Insert. Its postcommit identity check ended uncertain. Distinguish
+   the failing identity check in the signed editor before broader Karrot testing.
+   Instagram comments remain open. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 
    On November 20 Wispr delivered one phrase through the same text-commit

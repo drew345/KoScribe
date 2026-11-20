@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — First real Karrot insertion reached the unsent DM field
+
+Andrew saw the fixed Korean phrase appear exactly once after one manual tap and later cleared the unsent draft himself. KoScribe made one commit after two empty reads. Its event-time field identity check stopped verification 88 ms later, so the final caret and readback remain open. The trial was consumed, and the daily build and SwiftKey were verified after restoration. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
+
 ## 2026-11-20 — Prepared one manual Karrot DM trial
 
 The isolated debug build lets Andrew tap Insert once for a fixed Korean phrase in the bound, untouched Karrot field with SwiftKey. It keeps both destination reads and the same-session confirmation check. Source review, all 203 unit tests, lint and signing verification passed. The [trial procedure](docs/INSTRUMENTATION.md#one-manual-unsent-karrot-dm-trial) records the human action and restore.

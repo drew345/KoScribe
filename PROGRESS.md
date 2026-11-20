@@ -4,13 +4,15 @@ Updated: 2026-11-20 (Asia/Seoul).
 
 ## November 20 real Karrot manual trial
 
-Andrew approved one manual, unsent insertion in a blank Karrot DM. The fixed draft is **테스트 문구입니다.** The reviewed trial build passed all 203 unit tests and lint with zero errors and 56 warnings. Three incompatible Gradle configurations were rejected. The signed candidate in `app/build/karrot-manual-one-20261120/karrot-manual-trial-signed.apk` has SHA-256 `8629A7406ABF832114B9EC225F8852A150D9D7D83268BFF10632B7D44D9FA41A`. Its signing identity matches the verified daily APK and its payload matches the build. The single arm is pending. [Trial procedure](docs/INSTRUMENTATION.md#one-manual-unsent-karrot-dm-trial).
+**The fixed Korean phrase appeared exactly once in the real Karrot DM.** Andrew observed it in the unsent message field after one tap with SwiftKey selected, then cleared the draft himself with Backspace. KoScribe verified two empty precommit reads, issued one commit and began one postcommit read. It ended uncertain 88 ms after entering the commit call when it could no longer verify field identity during an accessibility event. The read result and caret were unconfirmed. This establishes direct delivery in this untouched DM. The confirmation step remains open.
+
+The single arm is consumed. The daily build was restored and hash-verified, SwiftKey remained selected and the helper was absent. The trial did not use voice. The next software investigation is to distinguish input-session, window/root, focused-node and query-failure reasons in the existing postcommit identity check, starting in the signed test editor. Keep the one-attempt rule. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
 
 ## November 20 signed-editor safeguards
 
 All three outstanding signed-editor checks passed on the Android 17 A35 with SwiftKey. KoScribe preserved selected text and refused a between-read edit before writing. When the editor acknowledged a request and applied nothing, KoScribe kept the draft and stopped after one request. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
 
-Four of the original five cases have passed, including the earlier hidden-suffix check. A cleared field with a late text-change notification stays blocked before Insert. Separately, one manual insertion passed in an untouched test field and one real Karrot DM passed the read-only checks. The next experiment would require a writer restricted to one explicitly armed manual attempt in an untouched Karrot DM, followed by independent outcome verification. The current experimental writer accepts only the signed test editor.
+Four of the original five cases have passed, including the earlier hidden-suffix check. A cleared field with a late text-change notification stays blocked before Insert. Separately, one manual insertion passed in an untouched test field and one real Karrot DM passed the read-only checks. The separate one-shot Karrot writer and its observed result are recorded above.
 
 ## November 20 real Karrot DM observation
 
@@ -19,8 +21,7 @@ empty with local selection 0/0 and unknown absolute offset. The input session
 had independently started at cursor zero. No unresolved edit was recorded,
 and the focused node and input session matched across both reads. KoScribe
 reported `WOULD_RESERVE`, zero destination captures and zero commit requests.
-This establishes pre-write destination recognition in this case. Actual
-insertion in Karrot remains untested. The daily build and SwiftKey are
+This establishes pre-write destination recognition in this case. The later manual trial above supplies separate delivery evidence. The daily build and SwiftKey are
 verified and no helper is installed. [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 
 The cleared-field case stays blocked. Any real Karrot write is a separate trial.

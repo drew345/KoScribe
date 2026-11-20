@@ -1,5 +1,23 @@
 # Phase 1 device acceptance record
 
+## November 20 — First manual insertion in a real Karrot DM
+
+Andrew chose a Karrot DM with an already-empty composer on the Android 17 A35. SwiftKey was selected. He tapped KoScribe's **Insert once** and reported that **테스트 문구입니다.** appeared exactly once in the DM field. He later confirmed he cleared the unsent draft himself with Backspace. The direct insertion succeeded. The trial used a fixed draft with speech and translation off.
+
+| Observation | Result |
+| --- | --- |
+| Before the tap | The isolated panel attached to the original field and input session. The ARMED receipt showed zero reads and zero commit calls. |
+| Precommit | Two bounded styled reads passed the empty-field proof. A current-session keyboard callback independently supported the zero cursor. |
+| Delivery | KoScribe entered one commit call. Andrew observed the exact phrase once. |
+| Postcommit | One bounded read began. Before a read result was classified, a Karrot text or selection event in the bound window ended the transaction as `UNCERTAIN / POSTCOMMIT_EVENT_IDENTITY_CHANGED`. No independent caret confirmation or retry occurred. |
+| Timing | Reservation and commit entry shared the same logged millisecond. The terminal receipt followed 88 ms later in the same process, within the three-second verification window. |
+
+The identity result groups several failure points, including the input session, focused window/root, focused node or an accessibility query exception. The receipt does not distinguish these. A missing or different event source alone has its own outcome code. The next diagnostic can report the first failing check, event type, and whether it happened before or after resolving the event source, using only categories. A signed-editor case that redraws the field on commit can exercise that reporting without another Karrot write.
+
+The tested implementation is at `1f0c852`. The candidate and ordinary debug builds each passed 203 unit tests. Candidate lint reported 0 errors and 56 warnings. Release and ordinary debug disabled the trial. Three incompatible flag combinations were rejected. The signed candidate's SHA-256 is `8629A7406ABF832114B9EC225F8852A150D9D7D83268BFF10632B7D44D9FA41A`.
+
+After the single attempt, the daily app was restored in place and its installed hash matched the verified restore APK. The service was idle with speech and translation enabled, automatic Insert off, SwiftKey selected and no helper installed. The local code-only receipts are in `app/build/karrot-manual-one-20261120/` under `device-result.log`, `commit-terminal-timing.log`, `user-and-service.log` and `daily-restored.log`.
+
 ## November 20 — Selection and between-read change
 
 Andrew approved the three outstanding signed-editor checks with SwiftKey on the Android 17 A35. The first launch stopped during source keyboard setup with zero reads, captures and commits. The revised helper constructed a new test activity, waited for its source to have an active keyboard connection and visible keyboard, and checked that the destination was born empty. The product was the same November 19 signed REVIEW writer.

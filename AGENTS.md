@@ -14,7 +14,8 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
   his choice. Use the isolated trial build, SwiftKey and the visible Insert
   once button. Verify the outcome from KoScribe's code-only receipt and his
   observation, leave the draft unsent and restore the verified daily build.
-  This scope ends with the single arm. See PROGRESS for its status.
+  The single arm is consumed. Andrew saw the phrase once. KoScribe ended
+  uncertain during postcommit verification, and the daily build was restored.
 
 - On November 20 Andrew authorized one read-only check in a freshly opened
   empty Karrot DM of his choice. He opens the conversation and focuses the

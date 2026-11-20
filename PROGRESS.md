@@ -2,6 +2,10 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 real Karrot manual trial
+
+Andrew approved one manual, unsent insertion in a blank Karrot DM. The fixed draft is **테스트 문구입니다.** The reviewed trial build passed all 203 unit tests and lint with zero errors and 56 warnings. Three incompatible Gradle configurations were rejected. The signed candidate in `app/build/karrot-manual-one-20261120/karrot-manual-trial-signed.apk` has SHA-256 `8629A7406ABF832114B9EC225F8852A150D9D7D83268BFF10632B7D44D9FA41A`. Its signing identity matches the verified daily APK and its payload matches the build. The single arm is pending. [Trial procedure](docs/INSTRUMENTATION.md#one-manual-unsent-karrot-dm-trial).
+
 ## November 20 signed-editor safeguards
 
 All three outstanding signed-editor checks passed on the Android 17 A35 with SwiftKey. KoScribe preserved selected text and refused a between-read edit before writing. When the editor acknowledged a request and applied nothing, KoScribe kept the draft and stopped after one request. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).

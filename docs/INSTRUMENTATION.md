@@ -1,5 +1,14 @@
 # Synthetic cross-app instrumentation smoke test
 
+## One manual, unsent Karrot DM trial
+
+Build the debug app with `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotManualTrial=true`. The trial uses the fixed text **테스트 문구입니다.** (“This is a test phrase”). Prepare the signed APK and the verified daily restore. Check the A35, user 0, selected SwiftKey, installed daily hash and idle service. Install in place and check the trial's code-only IDLE status before asking Andrew to open a conversation.
+
+1. Andrew opens a Karrot DM of his choice and taps its already-empty message field to bring up SwiftKey. If it contains a draft, he can choose another conversation. Leave the field untouched and wait for his readiness reply.
+2. Arm once with the package-targeted, DUMP-protected broadcast `com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM`. This consumes the trial before the app shows its panel. Arming binds the focused field and input session. Only Andrew's tap on **Insert once** can request the write.
+3. Andrew taps **Insert once** once, leaves the message unsent, and reports whether the exact phrase appeared once. Record that observation independently of KoScribe's terminal state, reason, confirmation source and commit-call count. A refusal or uncertain result ends the trial. Use the code-only status or log tag `KoScribeKarrotTrial` for passive verification.
+4. Restore the daily APK in place, verify its digest and idle service, and check that SwiftKey remains selected. Leave the draft under Andrew's control.
+
 ## Real Karrot DM with writes disabled
 
 Build the debug app with both `-PkoscribeRelativeEmptyReplay=true` and

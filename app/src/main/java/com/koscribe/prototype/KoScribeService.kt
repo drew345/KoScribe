@@ -62,6 +62,8 @@ class KoScribeService : AccessibilityService() {
         private const val RELATIVE_DECISION_TAG = "KoScribeDecision"
         private const val KARROT_READ_ONLY_ACTION = "com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE"
         private const val KARROT_READ_ONLY_TAG = "KoScribeKarrotDecision"
+        private const val KARROT_TRIAL_ACTION = "com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM"
+        private const val KARROT_TRIAL_TAG = "KoScribeKarrotTrial"
         private var instance = WeakReference<KoScribeService>(null)
         fun active(): KoScribeService? = instance.get()
     }
@@ -127,6 +129,309 @@ class KoScribeService : AccessibilityService() {
             if (method?.currentInputStarted == true && info != null && connection != null)
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
         }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType)
+    }
+    private val karrotTrialInsert by lazy {
+        RelativeEmptyInsert(this, input = {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyInsert.Input(method.generation, info, connection) else null
+        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
+            targetPackage = KarrotManualTrialMode.PACKAGE, requireSignature = false)
+    }
+    private class KarrotTrialSession(
+        val binding: RelativeEmptyInsert.Binding, val host: LinearLayout,
+        val insert: Button, val feedback: TextView, val deadline: Long
+    ) {
+        @Volatile var phase = "HOST_WAIT"
+        var hostToken: IBinder? = null
+        var hostWindowId = -1
+        var hostWindowCandidate: Int? = null
+        var frame: RelativeEmptyInsert.Frame? = null
+        var postPoll = 0
+    }
+    private var karrotTrialSession: KarrotTrialSession? = null
+    private var karrotTrialScreenReceiver: BroadcastReceiver? = null
+    private var karrotTrialMutationGeneration = -1
+    private var karrotTrialCommitCalls = 0
+    private val karrotTrialStatus = AtomicReference(
+        "KARROT_MANUAL_TRIAL_V1 STATE=IDLE REASON=NONE COMMIT_CALLS=0")
+    private val karrotTrialReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == KARROT_TRIAL_ACTION && KarrotManualTrialMode.enabled)
+                Log.i(KARROT_TRIAL_TAG, "REQUEST=${armKarrotTrial()}")
+        }
+    }
+
+    private fun karrotTrialKeyboardShown(): Boolean = runCatching {
+        karrotDecisionSwiftKey() && windows.any { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                window.displayId != Display.DEFAULT_DISPLAY) false else {
+                val bounds = Rect()
+                window.getBoundsInScreen(bounds)
+                !bounds.isEmpty
+            }
+        }
+    }.getOrDefault(false)
+
+    private fun karrotTrialReady(): Boolean = serviceConnected && KarrotManualTrialMode.enabled &&
+        Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) &&
+        karrotEmptyDeviceReady() && karrotTrialKeyboardShown() &&
+        karrotTrialScreenReceiver != null
+
+    private fun karrotTrialReceipt(state: String, reason: String,
+        session: KarrotTrialSession? = karrotTrialSession) {
+        val proof = session?.frame?.proof
+        val line = "KARROT_MANUAL_TRIAL_V1 STATE=$state REASON=$reason" +
+            " COMMIT_CALLS=$karrotTrialCommitCalls" +
+            " ${karrotTrialInsert.readReceipt()}" +
+            " ADMISSION=${proof?.admissionSource ?: "NONE"}" +
+            " CONFIRMATION=${proof?.confirmationSource ?: RelativeEmptyPolicy.ConfirmationSource.NONE}" +
+            " EVENT_WITNESS=${proof?.eventWitness ?: RelativeEmptyPolicy.EventWitness.NONE}" +
+            " PHASE=${session?.phase ?: "NONE"} SCOPE=FIXED_KARROT_MANUAL_ONE_SHOT"
+        karrotTrialStatus.set(line)
+        Log.i(KARROT_TRIAL_TAG, line)
+    }
+
+    private fun karrotTrialFinish(session: KarrotTrialSession, state: String, reason: String) {
+        if (karrotTrialSession !== session || session.phase == "TERMINAL") return
+        val finalState = if (karrotTrialCommitCalls > 0 && state != "CONFIRMED") "UNCERTAIN" else state
+        session.phase = "TERMINAL"
+        session.frame?.proof?.end()
+        session.insert.isEnabled = false
+        session.feedback.text = when (finalState) {
+            "CONFIRMED" -> "Exact text and cursor confirmed."
+            "CANCELLED" -> "Trial cancelled."
+            else -> "Insert unavailable ($reason). Do not retry."
+        }
+        karrotTrialReceipt(finalState, reason, session)
+    }
+
+    /** DUMP-protected broadcast consumes the campaign before binding the focused destination. */
+    private fun armKarrotTrial(): String {
+        if (!KarrotManualTrialMode.enabled) return "OFF"
+        if (karrotTrialSession != null) return "ALREADY_ARMED_OR_FINISHED"
+        if (!KarrotManualTrialMode.claimOneShot(this)) return "ALREADY_CONSUMED_OR_STORE_FAILED"
+        if (!karrotTrialReady()) {
+            karrotTrialReceipt("REFUSED", "DEVICE_OR_SWIFTKEY_NOT_READY")
+            return "REFUSED_DEVICE"
+        }
+        val generation = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+        if (generation < 0 || karrotTrialMutationGeneration == generation) {
+            karrotTrialReceipt("REFUSED", "SESSION_EDITED_OR_UNAVAILABLE")
+            return "REFUSED_SESSION_EDITED"
+        }
+        val binding = karrotTrialInsert.bind()
+        if (binding == null) {
+            karrotTrialReceipt("REFUSED", "FOCUSED_BINDING_UNAVAILABLE")
+            return "REFUSED_BINDING"
+        }
+        val host = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xFFF7FAF8.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        host.addView(TextView(this).apply {
+            text = "Karrot one-time manual Insert\n${KarrotManualTrialMode.SAMPLE}"
+            setTextColor(Color.BLACK)
+            textSize = 16f
+        })
+        val feedback = TextView(this).apply {
+            text = "Check the empty Karrot composer, then tap Insert once."
+            setTextColor(0xFF27443D.toInt())
+            textSize = 13f
+        }
+        host.addView(feedback)
+        val row = LinearLayout(this)
+        val insert = Button(this).apply { text = "Insert once"; isEnabled = false }
+        row.addView(insert, LinearLayout.LayoutParams(0, dp(48), 1f))
+        row.addView(Button(this).apply {
+            text = "Cancel"
+            setOnClickListener {
+                karrotTrialSession?.let { session -> karrotTrialFinish(session, "CANCELLED", "USER_CANCEL") }
+                runCatching { windowManager.removeView(host) }
+            }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        host.addView(row)
+        val params = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(48)
+        }
+        if (runCatching { windowManager.addView(host, params) }.isFailure) {
+            karrotTrialReceipt("REFUSED", "OVERLAY_UNAVAILABLE")
+            return "REFUSED_OVERLAY"
+        }
+        val session = KarrotTrialSession(binding, host, insert, feedback,
+            SystemClock.uptimeMillis() + 120_000L)
+        karrotTrialSession = session
+        insert.setOnClickListener { karrotTrialUserInsert(session) }
+        karrotTrialReceipt("WAITING", "OVERLAY_ATTACH", session)
+        main.post { karrotTrialAwaitHost(session, 0) }
+        main.postDelayed({
+            if (session.phase == "OBSERVING") karrotTrialFinish(session, "UNCERTAIN", "ARM_DEADLINE")
+            else karrotTrialFinish(session, "REFUSED", "ARM_TIMEOUT")
+        }, 120_000L)
+        return "WAITING_FOR_OVERLAY"
+    }
+
+    private fun karrotTrialAwaitHost(session: KarrotTrialSession, check: Int) {
+        if (karrotTrialSession !== session || session.phase != "HOST_WAIT") return
+        if (!karrotTrialReady() ||
+            karrotTrialMutationGeneration == session.binding.input.generation ||
+            !karrotTrialInsert.stable(session.binding)) {
+            karrotTrialFinish(session, "REFUSED", "HOST_WAIT_TARGET_CHANGED")
+            return
+        }
+        val token = session.host.windowToken
+        val id = runCatching { session.host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
+        if (session.host.isAttachedToWindow && session.host.isShown && token != null && id >= 0) {
+            if (session.hostWindowCandidate?.let { it != id } == true) {
+                karrotTrialFinish(session, "REFUSED", "OVERLAY_EVENT_IDENTITY_MISMATCH")
+                return
+            }
+            session.hostToken = token
+            session.hostWindowId = id
+            session.phase = "HOST_SETTLING"
+            main.postDelayed({
+                if (session.phase != "HOST_SETTLING") return@postDelayed
+                if (!karrotTrialStable(session))
+                    karrotTrialFinish(session, "REFUSED", "OVERLAY_OR_TARGET_CHANGED")
+                else {
+                    session.phase = "ARMED"
+                    session.insert.isEnabled = true
+                    karrotTrialReceipt("ARMED", "WAITING_FOR_EXPLICIT_TAP", session)
+                }
+            }, 350L)
+        } else if (check >= 10) karrotTrialFinish(session, "REFUSED", "OVERLAY_ATTACH_TIMEOUT")
+        else main.postDelayed({ karrotTrialAwaitHost(session, check + 1) }, 200L)
+    }
+
+    private fun karrotTrialStable(session: KarrotTrialSession): Boolean =
+        karrotTrialSession === session && SystemClock.uptimeMillis() < session.deadline &&
+            session.host.isAttachedToWindow && session.host.isShown && session.host.isEnabled &&
+            session.host.windowToken == session.hostToken &&
+            runCatching { session.host.createAccessibilityNodeInfo().windowId }
+                .getOrDefault(-1) == session.hostWindowId &&
+            serviceConnected && KarrotManualTrialMode.enabled && karrotEmptyDeviceReady() &&
+            karrotDecisionSwiftKey() &&
+            (session.phase == "OBSERVING" || (karrotTrialKeyboardShown() &&
+                karrotTrialMutationGeneration != session.binding.input.generation)) &&
+            karrotTrialInsert.stable(session.binding, session.phase != "OBSERVING")
+
+    private fun karrotTrialUserInsert(session: KarrotTrialSession) {
+        if (session.phase != "ARMED" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "REFUSED", "ARM_BINDING_OR_DEVICE_CHANGED")
+            return
+        }
+        session.insert.isEnabled = false
+        session.phase = "FIRST_READ"
+        karrotTrialReceipt("RUNNING", "FIRST_STYLED_READ", session)
+        main.postDelayed({
+            if (session.phase in setOf("FIRST_READ", "SECOND_READ"))
+                karrotTrialFinish(session, "REFUSED", "PREDISPATCH_TIMEOUT")
+        }, RelativeEmptyPolicy.PRECOMMIT_MS)
+        Thread({
+            val frame = karrotTrialInsert.capture(KarrotManualTrialMode.SAMPLE, session.binding) {
+                karrotTrialSession === session && session.phase == "FIRST_READ" &&
+                    SystemClock.uptimeMillis() < session.deadline
+            }
+            if (!main.post {
+                    if (session.phase != "FIRST_READ") { frame?.proof?.end(); return@post }
+                    if (frame == null || !karrotTrialStable(session)) {
+                        frame?.proof?.end()
+                        karrotTrialFinish(session, "REFUSED", "FIRST_READ_OR_BINDING")
+                        return@post
+                    }
+                    session.frame = frame
+                    session.phase = "SECOND_READ"
+                    karrotTrialReceipt("RUNNING", "SECOND_STYLED_READ", session)
+                    if (!main.post { karrotTrialSecondRead(session, frame) })
+                        karrotTrialFinish(session, "REFUSED", "SECOND_READ_SCHEDULE")
+                }) frame?.proof?.end()
+        }, "KoScribe-karrot-trial-first").start()
+    }
+
+    private fun karrotTrialSecondRead(session: KarrotTrialSession, frame: RelativeEmptyInsert.Frame) {
+        if (session.phase != "SECOND_READ" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "REFUSED", "BETWEEN_READS_CHANGED")
+            return
+        }
+        Thread({
+            val second = karrotTrialInsert.read(frame, 1, 1, precommit = true) {
+                karrotTrialSession === session && session.phase == "SECOND_READ" &&
+                    SystemClock.uptimeMillis() < session.deadline
+            }
+            if (!main.post {
+                    if (session.phase != "SECOND_READ") return@post
+                    if (!karrotTrialStable(session) ||
+                        !frame.proof.reserve(relativeEmptyEvidence.current(), second, SystemClock.uptimeMillis())) {
+                        karrotTrialFinish(session, "REFUSED", "PRECOMMIT_PROOF")
+                        return@post
+                    }
+                    session.phase = "OBSERVING"
+                    karrotTrialReceipt("ATTEMPTED", "ONE_COMMIT_RESERVED", session)
+                    if (!frame.proof.commitDispatched(SystemClock.uptimeMillis())) {
+                        karrotTrialFinish(session, "REFUSED", "COMMIT_DEADLINE_BEFORE_CALL")
+                        return@post
+                    }
+                    karrotTrialCommitCalls++
+                    karrotTrialReceipt("ATTEMPTED", "COMMIT_CALL_ENTERED", session)
+                    main.postDelayed({
+                        if (session.phase == "OBSERVING")
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_TIMEOUT")
+                    }, RelativeEmptyPolicy.POSTCOMMIT_MS)
+                    try { frame.input.connection.commitText(KarrotManualTrialMode.SAMPLE, 1, null) }
+                    catch (_: Exception) {
+                        karrotTrialFinish(session, "UNCERTAIN", "COMMIT_EXCEPTION")
+                        return@post
+                    }
+                    main.post { karrotTrialVerify(session) }
+                }) frame.proof.end()
+        }, "KoScribe-karrot-trial-second").start()
+    }
+
+    private fun karrotTrialVerify(session: KarrotTrialSession) {
+        val frame = session.frame ?: return
+        if (session.phase != "OBSERVING" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_BINDING_CHANGED")
+            return
+        }
+        val witness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
+        Thread({
+            val sample = karrotTrialInsert.read(frame, KarrotManualTrialMode.SAMPLE.length + 1,
+                1, precommit = false) {
+                karrotTrialSession === session && session.phase == "OBSERVING"
+            }
+            if (!main.post {
+                    if (session.phase != "OBSERVING") return@post
+                    karrotTrialInsert.recordPostRead(KarrotManualTrialMode.SAMPLE, sample)
+                    if (!karrotTrialStable(session)) {
+                        karrotTrialFinish(session, "UNCERTAIN", "POSTREAD_BINDING_CHANGED")
+                        return@post
+                    }
+                    when (frame.proof.verdict(relativeEmptyEvidence.current(), sample,
+                            SystemClock.uptimeMillis(), witness)) {
+                        RelativeEmptyPolicy.Verdict.CONFIRMED ->
+                            karrotTrialFinish(session, "CONFIRMED", "EXACT_TEXT_AND_CURSOR")
+                        RelativeEmptyPolicy.Verdict.UNCERTAIN ->
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_PROOF")
+                        RelativeEmptyPolicy.Verdict.PENDING -> {
+                            val delays = longArrayOf(120L, 180L, 260L, 360L, 500L, 600L, 700L)
+                            if (session.postPoll >= delays.size)
+                                karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_TIMEOUT")
+                            else main.postDelayed({ karrotTrialVerify(session) }, delays[session.postPoll++])
+                        }
+                    }
+                }) frame.proof.end()
+        }, "KoScribe-karrot-trial-postread").start()
     }
     // A single replay-only, read-only pass through the relative writer's shared proof.
     // No draft, bubble host or writer transaction is created by this diagnostic.
@@ -2497,6 +2802,10 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (KarrotManualTrialMode.enabled) {
+            writer.println(karrotTrialStatus.get())
+            return
+        }
         if (args.size == 1 && args[0] == "--karrot-read-only-decision-once") {
             writer.println("KARROT_READ_ONLY_DECISION_V1 REQUEST=${requestKarrotReadOnlyDecision()}")
             return
@@ -3517,6 +3826,17 @@ class KoScribeService : AccessibilityService() {
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            if (KarrotManualTrialMode.enabled) {
+                karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_STARTED") }
+                generation++
+                karrotTrialMutationGeneration = -1
+                if (attribute.packageName == KarrotManualTrialMode.PACKAGE &&
+                    safeInputType(attribute.inputType))
+                    relativeEmptyEvidence.start(generation, attribute.initialSelStart,
+                        attribute.initialSelEnd)
+                else relativeEmptyEvidence.clear()
+                return
+            }
             if (RelativeEmptyReplayMode.enabled) {
                 if (KarrotReadOnlyDecisionMode.enabled) {
                     karrotReadOnlyToken.get()?.let {
@@ -3587,6 +3907,11 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            if (KarrotManualTrialMode.enabled) {
+                karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_FINISHED") }
+                relativeEmptyEvidence.clear()
+                return
+            }
             if (RelativeEmptyReplayMode.enabled) {
                 if (KarrotReadOnlyDecisionMode.enabled) {
                     karrotReadOnlyToken.get()?.let {
@@ -3655,6 +3980,20 @@ class KoScribeService : AccessibilityService() {
             oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
             candidatesStart: Int, candidatesEnd: Int
         ) {
+            if (KarrotManualTrialMode.enabled) {
+                relativeEmptyEvidence.update(generation, newSelStart, newSelEnd,
+                    candidatesStart, candidatesEnd)
+                karrotTrialSession?.let { session ->
+                    if (session.phase == "TERMINAL") return
+                    if (session.phase == "OBSERVING") {
+                        val frame = session.frame
+                        if (frame == null || !frame.proof.selectionChanged(relativeEmptyEvidence.current()))
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_CALLBACK")
+                    } else if (!RelativeEmptyPolicy.admits(relativeEmptyEvidence.current()))
+                        karrotTrialFinish(session, "REFUSED", "PRECOMMIT_CALLBACK")
+                }
+                return
+            }
             if (RelativeEmptyReplayMode.enabled) {
                 if (KarrotReadOnlyDecisionMode.enabled) {
                     karrotReadOnlyToken.get()?.let {
@@ -3909,6 +4248,27 @@ class KoScribeService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (KarrotManualTrialMode.enabled) {
+            instance = WeakReference(null)
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            serviceConnected = true
+            val screenReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_SCREEN_OFF)
+                        karrotTrialSession?.let {
+                            karrotTrialFinish(it, "REFUSED", "SCREEN_OFF")
+                        }
+                }
+            }
+            if (runCatching { registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    Context.RECEIVER_NOT_EXPORTED) }.isSuccess)
+                karrotTrialScreenReceiver = screenReceiver
+            registerReceiver(karrotTrialReceiver, IntentFilter(KARROT_TRIAL_ACTION),
+                android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
+            karrotTrialReceipt("IDLE", if (karrotTrialScreenReceiver != null)
+                "READY_FOR_DUMP_ARM" else "SCREEN_WATCH_UNAVAILABLE")
+            return
+        }
         if (RelativeEmptyReplayMode.enabled) {
             instance = WeakReference(null)
             serviceConnected = true
@@ -3928,7 +4288,79 @@ class KoScribeService : AccessibilityService() {
 
     override fun onCreateInputMethod(): InputMethod = TrackingInputMethod(this)
 
+    private fun karrotTrialEvent(event: AccessibilityEvent) {
+        val fromKarrot = event.packageName?.toString() == KarrotManualTrialMode.PACKAGE
+        val kind = event.eventType
+        if (fromKarrot) {
+            when (kind) {
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                    relativeEmptyEvidence.textChanged()
+                    karrotTrialMutationGeneration = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+                }
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                    relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+            }
+        }
+        val session = karrotTrialSession ?: return
+        if (session.phase == "TERMINAL") return
+        val relation = when (event.windowId) {
+            session.hostWindowId -> "HOST"
+            session.binding.window -> "TARGET"
+            -1 -> "UNKNOWN"
+            else -> "OTHER"
+        }
+        val mask = if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED) event.windowChanges
+            else event.contentChangeTypes
+        val eventCode = "EVENT_${kind}_WINDOW_${relation}_MASK_${mask}"
+        if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            kind == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            kind == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            val owner = event.packageName?.toString()
+            val waitingForHost = session.phase in setOf("HOST_WAIT", "HOST_SETTLING")
+            val appearanceMask = AccessibilityEvent.WINDOWS_CHANGE_ADDED or
+                AccessibilityEvent.WINDOWS_CHANGE_BOUNDS
+            val hostAppearance = waitingForHost && kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                event.windowId >= 0 && event.windowId != session.binding.window &&
+                mask != 0 && mask and appearanceMask == mask &&
+                (owner == null || owner == packageName) &&
+                (session.hostWindowId < 0 || event.windowId == session.hostWindowId) &&
+                (session.hostWindowCandidate == null ||
+                    session.hostWindowCandidate == event.windowId)
+            if (hostAppearance) session.hostWindowCandidate = event.windowId
+            val ownHostEvent = kind != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                event.windowId == session.hostWindowId && owner == packageName
+            if (!hostAppearance && !ownHostEvent)
+                karrotTrialFinish(session, "REFUSED", "WINDOW_OR_FOCUS_CHANGED_$eventCode")
+            return
+        }
+        if (!fromKarrot) return
+        if (session.phase != "OBSERVING") {
+            if (kind == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                kind == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                (kind == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED &&
+                    !RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())))
+                karrotTrialFinish(session, "REFUSED", "TARGET_CHANGED_BEFORE_INSERT_$eventCode")
+            return
+        }
+        val frame = session.frame ?: return
+        if (event.windowId != frame.window || kind !in setOf(
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)) return
+        val receipt = SystemClock.uptimeMillis()
+        val binding = karrotTrialInsert.eventBinding(frame, event)
+        if (session.phase != "OBSERVING") return
+        val valid = if (kind == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            frame.proof.selectionEvent(binding, frame.input.generation, event.eventTime,
+                receipt, SystemClock.uptimeMillis(), event.fromIndex, event.toIndex, event.itemCount)
+        else frame.proof.textEvent(binding)
+        if (!valid) karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_EVENT_${frame.proof.eventWitness}")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialEvent(event)
+            return
+        }
         if (RelativeEmptyReplayMode.enabled) {
             if (KarrotReadOnlyDecisionMode.enabled) {
                 if (event.packageName?.toString() == "com.towneers.www") {
@@ -4448,6 +4880,11 @@ class KoScribeService : AccessibilityService() {
     }.getOrDefault("LOCAL_CONTENT_UNKNOWN")
 
     override fun onInterrupt() {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "SERVICE_INTERRUPTED") }
+            relativeEmptyEvidence.clear()
+            return
+        }
         if (RelativeEmptyReplayMode.enabled) {
             if (KarrotReadOnlyDecisionMode.enabled) {
                 karrotReadOnlyToken.get()?.let {
@@ -4479,6 +4916,21 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialSession?.let { session ->
+                karrotTrialFinish(session, "REFUSED", "SERVICE_DESTROYED")
+                runCatching { windowManager.removeView(session.host) }
+            }
+            karrotTrialSession = null
+            karrotTrialScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
+            karrotTrialScreenReceiver = null
+            runCatching { unregisterReceiver(karrotTrialReceiver) }
+            relativeEmptyEvidence.clear()
+            serviceConnected = false
+            instance = WeakReference(null)
+            super.onDestroy()
+            return
+        }
         if (RelativeEmptyReplayMode.enabled) {
             if (KarrotReadOnlyDecisionMode.enabled) {
                 karrotReadOnlyToken.get()?.let {

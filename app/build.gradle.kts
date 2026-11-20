@@ -75,6 +75,18 @@ val karrotReadOnlyDecision = providers.gradleProperty("koscribeKarrotReadOnlyDec
 require(karrotReadOnlyDecision in setOf("true", "false")) {
     "koscribeKarrotReadOnlyDecision must be true or false"
 }
+val karrotManualTrial = providers.gradleProperty("koscribeKarrotManualTrial").orElse("false").get()
+require(karrotManualTrial in setOf("true", "false")) {
+    "koscribeKarrotManualTrial must be true or false"
+}
+require(karrotManualTrial != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Karrot manual trial requires API-free secure REVIEW with every other experiment disabled"
+}
 require(karrotReadOnlyDecision != "true" || (relativeEmptyReplay == "true" &&
     relativeEmptyCompare == "false" && startupExperimentArm == "OFF" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
@@ -140,6 +152,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", relativeEmptyReplay)
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", relativeEmptyCompare)
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", karrotReadOnlyDecision)
+            buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -156,6 +169,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", "false")
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", "false")
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", "false")
+            buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
         }
     }
 

@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew approved the next Android 17 experiment, one explicit
+  manual insertion of a fixed phrase in a freshly opened empty Karrot DM of
+  his choice. Use the isolated trial build, SwiftKey and the visible Insert
+  once button. Verify the outcome from KoScribe's code-only receipt and his
+  observation, leave the draft unsent and restore the verified daily build.
+  This scope ends with the single arm. See PROGRESS for its status.
+
 - On November 20 Andrew authorized one read-only check in a freshly opened
   empty Karrot DM of his choice. He opens the conversation and focuses the
   untouched composer with SwiftKey selected. After his readiness reply,

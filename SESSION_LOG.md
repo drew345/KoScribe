@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — Prepared one manual Karrot DM trial
+
+The isolated debug build lets Andrew tap Insert once for a fixed Korean phrase in the bound, untouched Karrot field with SwiftKey. It keeps both destination reads and the same-session confirmation check. Source review, all 203 unit tests, lint and signing verification passed. The [trial procedure](docs/INSTRUMENTATION.md#one-manual-unsent-karrot-dm-trial) records the human action and restore.
+
 ## 2026-11-20 — Three Android 17 insertion safeguards passed
 
 Selected text survived with zero write requests. The between-read edit was refused with zero writes. Its first run left result retention unresolved. Andrew approved a fresh check, which verified the exact saved preview and a usable Cancel together. The final editor acknowledged one request, applied zero and stayed empty. KoScribe retained the draft and never retried. The daily APK, idle service, helper removal and SwiftKey were verified. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).

@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Daily build confirmed one Instagram comment insertion after refocus
+
+After confirming English in KoScribe, Andrew tapped the same top-level Instagram comment field again and then tapped Insert once. He saw the phrase exactly once and left the comment unsent. On the verified daily build with SwiftKey, destination captures and commit requests each advanced from 0 to 1. KoScribe reported `CONFIRMED`. SwiftKey reappearing after the field tap is the visible cue for this workflow. [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).
+
 ## 2026-11-21 — Instagram post-comment focus returned after a deliberate tap
 
 The DM passed both no-write return checks. Two post-comment returns had no focused input node. One deliberate tap in the same comment composer restored empty-field recognition and a zero caret. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).

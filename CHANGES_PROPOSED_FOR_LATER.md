@@ -68,7 +68,7 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    input-session generation changed only in the switch case. A proposed
    passive timing check could establish when the writer sees that change.
    Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
-   Instagram comments remain open. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
+   The November 21 Instagram comment result is recorded below. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 
    On November 20 Wispr delivered one phrase through the same text-commit
@@ -131,8 +131,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    and the effect of refocusing in this attempt were not measured. In a subsequent
    no-write comparison, the DM remained recognizable after review, while the
    comment field lacked input focus in both return samples. A deliberate tap
-   restored its empty-field and cursor checks. A manual unsent insertion after
-   refocus remains untested in this comparison. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).
+   restored its empty-field and cursor checks. In a subsequent daily-build trial,
+   Andrew tapped that field to bring SwiftKey back, tapped Insert once, and saw
+   the phrase exactly once in the unsent comment. KoScribe confirmed one commit.
+   [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).
 
    Wispr's public Android documentation says its own insertion can fail and
    then falls back to clipboard. Compare Wispr's actual behavior in Karrot with

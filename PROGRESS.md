@@ -2,6 +2,10 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
+## November 21 Instagram post-comment workaround
+
+**Tested on the daily build.** After English review, tap the intended comment field again so SwiftKey is visible, then tap KoScribe’s Insert once. Andrew saw the phrase exactly once and left the comment unsent. KoScribe confirmed one commit. [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).
+
 ## November 21 Instagram review-return comparison
 
 The DM stayed recognizable after English review. The post-comment composer was recognizable before review, then exposed no input-focused field at the Activity stop callback or 250 ms later in two runs. After Andrew tapped the same comment field once and saw SwiftKey, it passed the empty-field check with the caret at zero and a fresh input session. This isolates a pre-insertion focus problem on the tested surface. No destination captures, commits or posts occurred. The daily APK was restored and verified with SwiftKey selected. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).

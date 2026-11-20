@@ -1,5 +1,11 @@
 # Phase 1 device acceptance record
 
+## November 21 — Unsent Instagram comment after refocus
+
+After confirming English in KoScribe, Andrew tapped the same top-level Instagram comment field again and then tapped Insert once. He saw the phrase exactly once and left the comment unsent. On the verified daily build with SwiftKey, destination captures and commit requests each advanced from 0 to 1. KoScribe reported `CONFIRMED`. SwiftKey reappearing after the field tap is the visible cue for this workflow.
+
+The A35’s installed daily APK matched its reference hash before and after the test. SwiftKey was selected, automatic insertion was off, and the final draft phase was `NONE`. This was a single manual Insert in an initially empty comment field. The earlier no-write comparison below explains why the extra field tap was tested.
+
 ## November 21 — Instagram DM and post-comment after review
 
 Andrew chose an empty Instagram DM and an empty top-level comment field on someone else's post on the A35. With SwiftKey selected, KoScribe opened its genuine English review with a fixed sample. After **Confirm English** it observed the focused Instagram field at the ReviewActivity stop callback and 250 ms later. Keystrokes, message history and post contents were outside the observation.

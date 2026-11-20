@@ -56,11 +56,12 @@ internal class RelativeEmptyReplay(private val evidence: RelativeEmptyPolicy.Evi
         append("INPUT_FINISH", "EVIDENCE_CLEARED", before, null, "UNKNOWN")
     }
 
-    @Synchronized fun update(start: Int, end: Int, candidatesStart: Int, candidatesEnd: Int) {
+    @Synchronized fun update(start: Int, end: Int, candidatesStart: Int, candidatesEnd: Int,
+        receipt: Long = clock()) {
         val before = evidence.current()
         // External callbacks have no replay evidence and are neither retained nor traced.
         if (before == null) return
-        latestCallbackReceipt = clock()
+        latestCallbackReceipt = receipt
         evidence.update(generation, start, end, candidatesStart, candidatesEnd)
         val after = evidence.current()
         val reason = when {
@@ -71,7 +72,7 @@ internal class RelativeEmptyReplay(private val evidence: RelativeEmptyPolicy.Evi
         }
         if (before.unresolvedMutation && after?.unresolvedMutation == false)
             lastClearer = "INPUT_UPDATE"
-        append("INPUT_UPDATE", reason, before, after, "UNKNOWN")
+        append("INPUT_UPDATE", reason, before, after, "UNKNOWN", receipt)
     }
 
     /** Mirrors the production package-only event filter; event source is never requested here. */
@@ -141,9 +142,9 @@ internal class RelativeEmptyReplay(private val evidence: RelativeEmptyPolicy.Evi
     }
 
     private fun append(kind: String, reason: String, before: RelativeEmptyPolicy.Selection?,
-        after: RelativeEmptyPolicy.Selection?, eventRelation: String) {
+        after: RelativeEmptyPolicy.Selection?, eventRelation: String, receipt: Long = clock()) {
         sequence++
-        val row = "ROW SEQ=$sequence KIND=$kind REASON=$reason GEN=$generation" +
+        val row = "ROW SEQ=$sequence KIND=$kind REASON=$reason GEN=$generation AT_MS=$receipt" +
             " SOURCE=${after?.source?.name ?: "NONE"}" +
             " SHAPE=${shape(after)} POSITION=${position(after)}" +
             " COMPOSITION=${after?.composition?.name ?: "NONE"}" +

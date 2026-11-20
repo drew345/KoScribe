@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal object RelativeEmptyCompareMode {
     const val ARM_COMMAND = "--relative-empty-compare-arm"
+    const val TAP_ARM_COMMAND = "--relative-empty-tap-arm"
+    const val TAP_CHECK_COMMAND = "--relative-empty-tap-check"
     val enabled: Boolean get() = RelativeEmptyReplayMode.enabled && BuildConfig.RELATIVE_EMPTY_COMPARE
 }
 
@@ -66,6 +68,7 @@ internal class RelativeEmptyComparison(
         val beforeSeq: Long, val contextEpoch: Long)
     private data class Read(val end: Long, val result: RelativeEmptyComparisonResult,
         val reason: String)
+    private data class TapLease(val original: Arm, val frame: Frame)
 
     companion object {
         private const val PACKAGE = RelativeEmptyInsertMode.PACKAGE
@@ -78,6 +81,8 @@ internal class RelativeEmptyComparison(
 
     // Only the UI thread mutates diagnostic state. The dump thread reads a published snapshot.
     private val armQueued = AtomicBoolean(false)
+    private val tapQueued = AtomicBoolean(false)
+    private val tapCheckQueued = AtomicBoolean(false)
     private val workerBusy = AtomicBoolean(false)
     private var arm: Arm? = null
     private var pending: Pending? = null
@@ -89,8 +94,126 @@ internal class RelativeEmptyComparison(
     private var skips = 0
     private val rows = sortedMapOf<Long, String>()
     @Volatile private var published = header()
+    private var tapLease: TapLease? = null
+    private var tapArmConsumed = false
+    private var tapState = "IDLE"
+    private var tapCheck = "UNOBSERVED"
+    private var tapCallbacks = 0
+    private var tapArmSeq = 0L
+    private var tapArmUpdates = 0L
+    private var tapGeneration = -1
+    private val tapRows = ArrayList<String>()
+    @Volatile private var publishedTap = tapHeader()
 
-    fun status(): String = published
+    fun status(): String = published + "\n" + publishedTap
+
+    fun requestTapArm(): String {
+        if (!tapQueued.compareAndSet(false, true)) return "ALREADY_QUEUED"
+        if (!main.post {
+                try { startTap() } finally { tapQueued.set(false) }
+            }) {
+            tapQueued.set(false)
+            return "SERVICE_UNAVAILABLE"
+        }
+        return "QUEUED"
+    }
+
+    fun requestTapCheck(): String {
+        if (!tapCheckQueued.compareAndSet(false, true)) return "ALREADY_QUEUED"
+        if (!main.post {
+                try { checkTap() } finally { tapCheckQueued.set(false) }
+            }) {
+            tapCheckQueued.set(false)
+            return "SERVICE_UNAVAILABLE"
+        }
+        return "QUEUED"
+    }
+
+    private fun checkTap() {
+        val lease = tapLease ?: return
+        val current = SystemClock.uptimeMillis()
+        val match = arm === lease.original && current < lease.original.expires &&
+            runCatching {
+                stillBound(lease.frame, minOf(lease.original.expires, current + PROBE_MS))
+            }.getOrDefault(false)
+        tapCheck = if (match) "MATCH" else "CHANGED"
+        if (!match) endTap("TARGET_OR_SESSION_CHANGED") else publishTap()
+    }
+
+    private fun startTap() {
+        val original = arm
+        if (tapArmConsumed) return // One observation per comparison arm.
+        if (original == null || SystemClock.uptimeMillis() >= original.expires) {
+            tapState = "COMPARE_NOT_ACTIVE"
+            publishTap()
+            return
+        }
+        val frame = runCatching {
+            if (!deviceReady() || !signedFixture()) return@runCatching null
+            capture(original.field, minOf(original.expires, SystemClock.uptimeMillis() + PROBE_MS))
+                ?.takeIf(original::matches)
+        }.getOrNull()
+        val cached = evidence()
+        if (frame == null || cached == null || cached.generation != original.generation ||
+            cached.source != RelativeEmptyPolicy.Source.CALLBACK_CURRENT_GEN ||
+            cached.start != 0 || cached.end != 0 ||
+            cached.composition != RelativeEmptyPolicy.Composition.NONE_REPORTED ||
+            !cached.unresolvedMutation) {
+            tapState = "BLOCKED_TARGET_UNVERIFIED"
+            publishTap()
+            return
+        }
+        tapArmSeq = replaySequence()
+        tapArmUpdates = cached.updates
+        tapGeneration = original.generation
+        tapCallbacks = 0
+        tapCheck = "UNOBSERVED"
+        tapRows.clear()
+        tapLease = TapLease(original, frame)
+        tapArmConsumed = true
+        tapState = "ARMED"
+        publishTap()
+    }
+
+    /** Called only after replay receives a real input-method callback. No editor text is read. */
+    fun tapSelectionCallback(receipt: Long, start: Int, end: Int,
+        candidatesStart: Int, candidatesEnd: Int) {
+        val lease = tapLease ?: return
+        val identity = if (arm !== lease.original || receipt >= lease.original.expires) false
+            else runCatching {
+                stillBound(lease.frame, minOf(lease.original.expires, receipt + PROBE_MS))
+            }.getOrDefault(false)
+        val after = evidence()
+        tapCallbacks++
+        tapRows.add("TAP_CB RECEIPT_UPTIME=$receipt REPLAY_SEQ=${replaySequence()}" +
+            " GEN=${after?.generation ?: -1} UPDATES=${after?.updates ?: -1}" +
+            " SHAPE=${if (start == end && start >= 0) "COLLAPSED" else "OTHER"}" +
+            " POSITION=${if (start == 0 && end == 0) "ZERO" else "OTHER"}" +
+            " COMPOSITION=${after?.composition?.name ?: "UNKNOWN"}" +
+            " CANDIDATES=${if (candidatesStart == -1 && candidatesEnd == -1) "NONE_REPORTED" else "OTHER"}" +
+            " IDENTITY=${if (identity) "MATCH" else "CHANGED"}" +
+            " UNRESOLVED=${if (after?.unresolvedMutation == true) "YES" else "NO"}")
+        if (!identity) endTap("TARGET_OR_SESSION_CHANGED")
+        else if (tapCallbacks >= 16) endTap("CALLBACK_LIMIT")
+        else publishTap()
+    }
+
+    private fun endTap(reason: String) {
+        if (tapLease == null) return
+        tapLease = null
+        tapState = reason
+        publishTap()
+    }
+
+    private fun tapHeader(): String =
+        "TAP_V1 TAP_STATE=$tapState TAP_GEN=${if (tapGeneration < 0) "NA" else tapGeneration}" +
+            " TAP_ARM_SEQ=$tapArmSeq TAP_ARM_UPDATES=$tapArmUpdates TAP_CALLBACKS=$tapCallbacks" +
+            " TAP_CHECK=$tapCheck"
+
+    private fun publishTap() {
+        publishedTap = if (tapRows.isEmpty()) tapHeader()
+            else tapHeader() + "\n" + tapRows.joinToString("\n")
+    }
 
     fun requestArm(): String {
         if (!armQueued.compareAndSet(false, true)) return "ALREADY_QUEUED"
@@ -123,6 +246,16 @@ internal class RelativeEmptyComparison(
             return
         }
         if (frame.input.generation == lastArmedGeneration) return
+        tapArmConsumed = false
+        tapLease = null
+        tapState = "IDLE"
+        tapCheck = "UNOBSERVED"
+        tapCallbacks = 0
+        tapArmSeq = 0
+        tapArmUpdates = 0
+        tapGeneration = -1
+        tapRows.clear()
+        publishTap()
         val lease = Arm(frame.input.generation, frame.field, frame.window, frame.root, frame.node,
             SystemClock.uptimeMillis() + ACTIVE_MS)
         arm = lease
@@ -139,6 +272,7 @@ internal class RelativeEmptyComparison(
     }
 
     fun end(reason: String) {
+        endTap(reason)
         if (arm == null) return
         arm = null
         pending?.let {
@@ -154,7 +288,15 @@ internal class RelativeEmptyComparison(
     fun contextEvent(event: AccessibilityEvent) {
         val lease = arm ?: return
         when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_FOCUSED -> end("FOCUS_CHANGED")
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+                // A focus notification from the exact tapped field is compatible with this
+                // diagnostic; callback receipt still requires fresh root/node/session proof.
+                val sameTapField = tapLease?.let {
+                    event.packageName?.toString() == PACKAGE && event.windowId == lease.window &&
+                        event.getSource(0) == it.frame.node
+                } == true
+                if (!sameTapField) end("FOCUS_CHANGED")
+            }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> contextEpoch++
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 contextEpoch++

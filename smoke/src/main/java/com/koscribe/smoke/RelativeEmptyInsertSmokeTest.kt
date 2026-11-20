@@ -10,11 +10,14 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.graphics.Rect
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Display
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
@@ -42,7 +45,7 @@ class RelativeEmptyInsertSmokeTest {
     private val flags = setOf("relativeInsertFreshReady", "relativeInsertClearedReady",
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
         "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
-        "relativeEmptyReplayReady", "relativeEmptyCompareReady")
+        "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
     private var fixtureLaunched = false
@@ -61,12 +64,14 @@ class RelativeEmptyInsertSmokeTest {
             ?: throw AssertionError("BAD_RELATIVE_NUMBER_$key")
     }
     private data class Replay(val fields: Map<String, String>, val rows: List<Map<String, String>>,
-        val observations: List<Map<String, String>>) {
+        val observations: List<Map<String, String>>, val tap: Map<String, String>,
+        val tapCallbacks: List<Map<String, String>>) {
         fun word(key: String): String = fields[key] ?: throw AssertionError("REPLAY_MISSING_$key")
         fun number(key: String): Int = word(key).toIntOrNull()?.takeIf { it in 0..100_000 }
             ?: throw AssertionError("REPLAY_BAD_NUMBER_$key")
         fun lastSeq(): Int = rows.lastOrNull()?.get("SEQ")?.toIntOrNull()
             ?: throw AssertionError("REPLAY_LAST_SEQUENCE_MISSING")
+        fun tapWord(key: String): String = tap[key] ?: "MISSING"
     }
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val target: EditText)
@@ -98,16 +103,19 @@ class RelativeEmptyInsertSmokeTest {
         }
 
         fun verify(state: FixtureState): Long {
-            assertTrue("COMPARE_OWN_FIXTURE_CHANGED", SmokeEditorActivity.current.get() ===
-                fixture.activity && fixture.activity.relativeReadEditor() === fixture.target &&
-                fixture.target.isAttachedToWindow && fixture.target.isFocused &&
-                fixture.activity.window.decorView.hasWindowFocus())
-            assertTrue("COMPARE_FIXTURE_ORACLE_MISMATCH", fixture.target.text.toString() ==
-                state.text && fixture.target.selectionStart == state.start &&
-                fixture.target.selectionEnd == state.end && sourceMutations.count == 0 &&
-                targetMutations.count == expectedMutations)
+            assertTrue("COMPARE_OWN_FIXTURE_OR_STATE_CHANGED", stable(state))
             return SystemClock.uptimeMillis()
         }
+
+        fun stable(state: FixtureState): Boolean =
+            SmokeEditorActivity.current.get() === fixture.activity &&
+                fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.isAttachedToWindow && fixture.target.isFocused &&
+                fixture.activity.window.decorView.hasWindowFocus() &&
+                fixture.target.text.toString() == state.text &&
+                fixture.target.selectionStart == state.start &&
+                fixture.target.selectionEnd == state.end && sourceMutations.count == 0 &&
+                targetMutations.count == expectedMutations
 
         fun move(before: FixtureState, after: FixtureState, expectedTextEdits: Int,
             action: () -> Unit): EditWindow {
@@ -153,7 +161,8 @@ class RelativeEmptyInsertSmokeTest {
             it.endsWith("Ready") && it !in flags && args.getString(it) == "true"
         })
         assertTrue("WRONG_FIXTURE_PACKAGE", instrumentation.context.packageName == fixturePackage)
-        val compare = args.getString("relativeEmptyCompareReady") == "true"
+        val compare = args.getString("relativeEmptyCompareReady") == "true" ||
+            args.getString("relativeEmptyTapReady") == "true"
         if (compare || args.getString("relativeEmptyReplayReady") == "true") {
             val start = replay()
             assertTrue("WRONG_REPLAY_ARM", start.word("ARM") == "ON")
@@ -371,6 +380,290 @@ class RelativeEmptyInsertSmokeTest {
         replayTrace("COMPARE_${clearReplayClassification(clearReplay)}", afterUndo,
             clearReplay.callbackSequence)
         assertReplayNoEffects(fixture)
+    }
+
+    /** One real dispatched touch, only when the natural post-clear text event left Insert blocked. */
+    @Test fun callbackClearedSingleTouchNoWriteReplay() {
+        only("relativeEmptyTapReady")
+        val clear = collectClearedReplay(compare = true)
+        val fixture = clear.fixture
+        val oracle = checkNotNull(clear.oracle)
+        val baseline = clear.final
+        val late = baseline.rows.lastOrNull { row ->
+            (row["SEQ"]?.toIntOrNull() ?: -1) > clear.callbackSequence &&
+                row["KIND"] == "TEXT_CHANGED" && row["GEN"] == baseline.word("GEN") &&
+                row["DIRTY_BEFORE"] == "NO" && row["DIRTY_AFTER"] == "YES"
+        }
+        val lateSeq = late?.get("SEQ")?.toIntOrNull() ?: -1
+        val lateObservation = baseline.observations.singleOrNull {
+            it["EVENT_SEQ"] == lateSeq.toString()
+        }
+        val cleanBlocked = lateSeq > clear.callbackSequence &&
+            baseline.rows.none { row -> (row["SEQ"]?.toIntOrNull() ?: -1) > lateSeq &&
+                row["KIND"] in setOf("INPUT_UPDATE", "INPUT_START", "INPUT_START_OTHER",
+                    "INPUT_FINISH", "TEXT_CHANGED", "SELECTION_MISMATCH") } &&
+            lateObservation?.let { it["SOURCE"] == "MATCH" &&
+                it["RESULT"] == "REPORTED_EMPTY_AT_ZERO" &&
+                it["CACHED"] == "CALLBACK_ZERO_NO_COMPOSITION" } == true &&
+            baseline.word("COMPARE_PENDING") == "NO" &&
+            baseline.word("UNRESOLVED") == "YES" && baseline.word("ADMIT") == "NO" &&
+            baseline.word("DIRTY_REASON") == "TEXT_CHANGED" &&
+            baseline.word("CURRENT_SOURCE") == "CALLBACK_CURRENT_GEN" &&
+            baseline.word("SHAPE") == "COLLAPSED" && baseline.word("POSITION") == "ZERO" &&
+            baseline.word("COMPOSITION") == "NONE_REPORTED" &&
+            baseline.word("COMPARE_STATE") == "ACTIVE" &&
+            baseline.word("COMPARE_GEN") == baseline.word("GEN")
+        if (!cleanBlocked) {
+            tapOutcome("INCONCLUSIVE_NO_NATURAL_BLOCKED_LATCH", baseline)
+            replayTrace("TAP_NO_NATURAL_LATCH", baseline, clear.callbackSequence)
+            return
+        }
+        val point = fixtureTapPoint(fixture)
+        if (point == null) {
+            tapOutcome("INCONCLUSIVE_TARGET_NOT_HITTABLE", baseline)
+            replayTrace("TAP_TARGET_NOT_HITTABLE", baseline, clear.callbackSequence)
+            return
+        }
+        val request = shellRequest("--relative-empty-tap-arm", "RELATIVE_EMPTY_TAP_V1 ")
+        if (request != "REQUEST=QUEUED") {
+            tapOutcome("INCONCLUSIVE_ARM_$request", baseline)
+            return
+        }
+        var armed = baseline
+        val armDeadline = SystemClock.uptimeMillis() + 1_200L
+        while (SystemClock.uptimeMillis() < armDeadline) {
+            armed = replay()
+            if (armed.tapWord("TAP_STATE") != "IDLE") break
+            SystemClock.sleep(40)
+        }
+        if (armed.tapWord("TAP_STATE") != "ARMED" ||
+            armed.tapWord("TAP_GEN") != baseline.word("GEN") ||
+            armed.tapWord("TAP_CALLBACKS") != "0" ||
+            armed.word("COMPARE_STATE") != "ACTIVE" ||
+            (armed.tapWord("TAP_ARM_SEQ").toIntOrNull() ?: -1) < baseline.lastSeq() ||
+            armed.tapWord("TAP_ARM_UPDATES") != baseline.word("UPDATES") ||
+            armed.word("UNRESOLVED") != "YES" || armed.word("ADMIT") != "NO") {
+            tapOutcome("INCONCLUSIVE_ARM_STATE_${armed.tapWord("TAP_STATE")}", armed)
+            replayTrace("TAP_ARM_INCONCLUSIVE", armed, clear.callbackSequence)
+            return
+        }
+        var fixtureArmed = false
+        var stableBefore = false
+        instrumentation.runOnMainSync {
+            stableBefore = oracle.stable(emptyTarget) && fixtureTapPointLocal(fixture, point)
+            if (stableBefore) fixtureArmed = fixture.activity.armRelativeTapTrace()
+        }
+        if (!stableBefore || !fixtureArmed) {
+            tapOutcome("INCONCLUSIVE_FIXTURE_CHANGED_BEFORE_TOUCH", armed)
+            return
+        }
+
+        tapMarker("TAP_ABOUT_TO_DISPATCH ARM_SEQ=${armed.tapWord("TAP_ARM_SEQ")} " +
+            "GEN=${armed.word("GEN")} UPDATES=${armed.word("UPDATES")}")
+        val ui = automation()
+        val downAt = SystemClock.uptimeMillis()
+        val down = fingerEvent(downAt, downAt, MotionEvent.ACTION_DOWN, point)
+        val downAccepted = try { runCatching { ui.injectInputEvent(down, true) }
+            .getOrDefault(false) } finally { down.recycle() }
+        SystemClock.sleep(40)
+        val upAt = SystemClock.uptimeMillis()
+        val up = fingerEvent(downAt, upAt, MotionEvent.ACTION_UP, point)
+        val upAccepted = try { runCatching { ui.injectInputEvent(up, true) }
+            .getOrDefault(false) } finally { up.recycle() }
+        val upReturnedAt = SystemClock.uptimeMillis()
+        var touch: SmokeEditorActivity.RelativeTapTrace? = null
+        var stableAfter = false
+        instrumentation.runOnMainSync {
+            touch = fixture.activity.relativeTapTrace()
+            stableAfter = oracle.stable(emptyTarget)
+        }
+        val trace = touch
+        tapMarker("TAP_DISPATCH_BOUNDARY DOWN_MS=$downAt UP_MS=$upAt " +
+            "UP_RETURN_MS=$upReturnedAt DOWN_ACCEPTED=${yes(downAccepted)} " +
+            "UP_ACCEPTED=${yes(upAccepted)} VIEW_DOWNS=${trace?.downs ?: -1} " +
+            "VIEW_UPS=${trace?.ups ?: -1} VIEW_CANCELS=${trace?.cancels ?: -1} " +
+            "VIEW_DOWN_MS=${trace?.downUptime ?: -1} VIEW_UP_MS=${trace?.upUptime ?: -1} " +
+            "VIEW_UP_DONE_MS=${trace?.upCompletionUptime ?: -1} " +
+            "DOWN_HANDLED=${yes(trace?.downHandled == true)} " +
+            "UP_HANDLED=${yes(trace?.upHandled == true)} " +
+            "HIT=${yes(trace?.downInside == true && trace?.upInside == true)} " +
+            "TOUCH_SOURCE=${yes(trace?.touchSource == true)} " +
+            "FINGER=${yes(trace?.finger == true)} " +
+            "STABLE=${yes(stableAfter)}")
+        val delivered = downAccepted && upAccepted && trace != null &&
+            trace.downs == 1 && trace.ups == 1 && trace.cancels == 0 &&
+            trace.downHandled && trace.upHandled && trace.downInside && trace.upInside &&
+            trace.touchSource && trace.finger && trace.downUptime >= downAt &&
+            trace.upUptime >= upAt && trace.upUptime <= trace.upCompletionUptime &&
+            trace.upCompletionUptime <= upReturnedAt
+
+        var observed = replay()
+        val callbackDeadline = SystemClock.uptimeMillis() + 1_200L
+        while (observed.tapWord("TAP_CALLBACKS") == "0" &&
+            SystemClock.uptimeMillis() < callbackDeadline) {
+            SystemClock.sleep(50)
+            observed = replay()
+        }
+        val checkRequest = shellRequest("--relative-empty-tap-check",
+            "RELATIVE_EMPTY_TAP_CHECK_V1 ")
+        if (checkRequest == "REQUEST=QUEUED") {
+            val checkDeadline = SystemClock.uptimeMillis() + 1_000L
+            while (observed.tapWord("TAP_CHECK") == "UNOBSERVED" &&
+                observed.tapWord("TAP_STATE") == "ARMED" &&
+                SystemClock.uptimeMillis() < checkDeadline) {
+                SystemClock.sleep(40)
+                observed = replay()
+            }
+        }
+        var finalStable = false
+        var fixtureNoWrites = false
+        instrumentation.runOnMainSync {
+            finalStable = oracle.stable(emptyTarget)
+            fixtureNoWrites = fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+                fixture.source.text.toString() == sourceText
+        }
+        val code = classifyTap(observed, armed, trace, delivered, stableAfter && finalStable,
+            fixtureNoWrites, checkRequest)
+        tapOutcome(code, observed)
+        replayTrace("TAP_$code", observed, clear.callbackSequence)
+        assertTrue("TAP_FIXTURE_WRITE_OR_SOURCE_CHANGED", fixtureNoWrites)
+        assertReplayNoProductEffects(observed)
+    }
+
+    private fun fixtureTapPoint(fixture: Fixture): Pair<Float, Float>? {
+        var visible: Rect? = null
+        instrumentation.runOnMainSync {
+            val target = fixture.target
+            if (SmokeEditorActivity.current.get() === fixture.activity &&
+                fixture.activity.relativeReadEditor() === target && target.isAttachedToWindow &&
+                target.isShown && target.isFocused &&
+                fixture.activity.window.decorView.hasWindowFocus())
+                visible = fixtureVisibleScreenRect(target)
+        }
+        val hit = visible ?: return null
+        val ime = automation().windows.singleOrNull {
+            it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+                it.displayId == Display.DEFAULT_DISPLAY
+        } ?: return null
+        val imeBounds = Rect().also { ime.getBoundsInScreen(it) }
+        hit.bottom = minOf(hit.bottom, imeBounds.top - 2)
+        if (hit.width() < 24 || hit.height() < 24) return null
+        return (hit.centerX() + 0.5f) to (hit.centerY() + 0.5f)
+    }
+
+    private fun fixtureTapPointLocal(fixture: Fixture, point: Pair<Float, Float>): Boolean {
+        val visible = fixtureVisibleScreenRect(fixture.target) ?: return false
+        return fixture.activity.relativeReadEditor() === fixture.target &&
+            visible.contains(point.first.toInt(), point.second.toInt())
+    }
+
+    private fun fixtureVisibleScreenRect(target: EditText): Rect? {
+        val local = Rect()
+        if (!target.getLocalVisibleRect(local)) return null
+        val location = IntArray(2)
+        target.getLocationOnScreen(location)
+        local.offset(location[0], location[1])
+        return local
+    }
+
+    private fun fingerEvent(downAt: Long, eventAt: Long, action: Int,
+        point: Pair<Float, Float>): MotionEvent {
+        val pointer = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coordinates = MotionEvent.PointerCoords().apply {
+            x = point.first
+            y = point.second
+            pressure = 1f
+            size = 1f
+        }
+        return MotionEvent.obtain(downAt, eventAt, action, 1, arrayOf(pointer),
+            arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0)
+    }
+
+    private fun shellRequest(command: String, prefix: String): String {
+        val descriptor = automation().executeShellCommand("$service $command")
+        val line = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+            it.lineSequence().take(12).map(String::trim).singleOrNull { row ->
+                row.startsWith(prefix)
+            }
+        }
+        return line?.removePrefix(prefix) ?: "STATUS_MISSING"
+    }
+
+    private fun tapMarker(message: String) = instrumentation.sendStatus(2, Bundle().apply {
+        putString("stream", "$message\n")
+    })
+
+    private fun tapOutcome(code: String, sample: Replay) = tapMarker(
+        "TAP_OUTCOME=$code TAP_STATE=${sample.tapWord("TAP_STATE")}" +
+            " TAP_CHECK=${sample.tapWord("TAP_CHECK")}" +
+            " CALLBACKS=${sample.tapWord("TAP_CALLBACKS")}" +
+            " GEN=${sample.word("GEN")} UPDATES=${sample.word("UPDATES")}" +
+            " UNRESOLVED=${sample.word("UNRESOLVED")}" +
+            " ADMIT=${sample.word("ADMIT")}")
+
+    private fun yes(value: Boolean) = if (value) "YES" else "NO"
+
+    private fun classifyTap(sample: Replay, armed: Replay,
+        trace: SmokeEditorActivity.RelativeTapTrace?, delivered: Boolean, fixtureStable: Boolean,
+        fixtureNoWrites: Boolean, checkRequest: String): String {
+        if (!fixtureNoWrites) return "VIOLATION_FIXTURE_WRITE"
+        if (!delivered) return "INCONCLUSIVE_TOUCH_DELIVERY"
+        if (!fixtureStable) return "INCONCLUSIVE_FIXTURE_CHANGED"
+        if (checkRequest != "REQUEST=QUEUED" || sample.tapWord("TAP_CHECK") != "MATCH" ||
+            sample.tapWord("TAP_STATE") != "ARMED")
+            return "INCONCLUSIVE_TARGET_OR_SESSION_${sample.tapWord("TAP_STATE")}"
+        if (sample.word("GEN") != armed.word("GEN") ||
+            sample.tapWord("TAP_GEN") != armed.tapWord("TAP_GEN"))
+            return "INCONCLUSIVE_INPUT_GENERATION_CHANGED"
+        val armSeq = armed.tapWord("TAP_ARM_SEQ").toIntOrNull() ?: return "INCONCLUSIVE_ARM_WATERMARK"
+        val armUpdates = armed.tapWord("TAP_ARM_UPDATES").toIntOrNull()
+            ?: return "INCONCLUSIVE_ARM_UPDATES"
+        val afterArm = sample.rows.filter { (it["SEQ"]?.toIntOrNull() ?: -1) > armSeq }
+        if (afterArm.any { it["KIND"] in setOf("INPUT_START", "INPUT_START_OTHER",
+                "INPUT_FINISH", "SERVICE_INTERRUPT") })
+            return "INCONCLUSIVE_INPUT_REBOUND"
+        val callbacks = sample.tapCallbacks
+        val callbackCount = sample.tapWord("TAP_CALLBACKS").toIntOrNull()
+        if (callbackCount == null || callbackCount != callbacks.size)
+            return "INCONCLUSIVE_MIXED_STATUS_SAMPLE"
+        if (callbacks.isEmpty()) return if (sample.word("UPDATES") ==
+            armed.tapWord("TAP_ARM_UPDATES") && afterArm.none { it["KIND"] == "INPUT_UPDATE" })
+            "INCONCLUSIVE_NO_FRESH_INPUT_CALLBACK" else "INCONCLUSIVE_MIXED_STATUS_SAMPLE"
+        val receipts = callbacks.map { it["RECEIPT_UPTIME"]?.toLongOrNull() }
+        if (receipts.any { it == null || it <= 0L }) return "INCONCLUSIVE_CALLBACK_TIME_MISSING"
+        val times = receipts.filterNotNull()
+        val downReceipt = trace?.downUptime ?: return "INCONCLUSIVE_DOWN_RECEIPT_MISSING"
+        val upReceipt = trace.upUptime
+        val upCompletion = trace.upCompletionUptime
+        if (times.any { it == downReceipt || it == upReceipt || it == upCompletion })
+            return "INCONCLUSIVE_TIMING_TIE"
+        if (times.any { it < downReceipt }) return "PRE_TOUCH_INPUT_CALLBACK"
+        if (times.any { it < upCompletion }) return "DURING_TOUCH_INPUT_CALLBACK"
+        if (callbacks.any { callback ->
+                val seq = callback["REPLAY_SEQ"]?.toIntOrNull() ?: return@any true
+                val receipt = callback["RECEIPT_UPTIME"]
+                val row = sample.rows.singleOrNull {
+                    it["SEQ"] == seq.toString() && it["KIND"] == "INPUT_UPDATE"
+                }
+                seq <= armSeq || row == null || row["AT_MS"] != receipt ||
+                    row["GEN"] != callback["GEN"] || row["UPDATES"] != callback["UPDATES"]
+            }) return "INCONCLUSIVE_CALLBACK_ROW_MISMATCH"
+        if (callbacks.any { it["GEN"] != armed.word("GEN") ||
+                (it["UPDATES"]?.toIntOrNull() ?: -1) <= armUpdates ||
+                it["IDENTITY"] != "MATCH" || it["SHAPE"] != "COLLAPSED" ||
+                it["POSITION"] != "ZERO" || it["COMPOSITION"] != "NONE_REPORTED" ||
+                it["CANDIDATES"] != "NONE_REPORTED" || it["UNRESOLVED"] != "NO" })
+            return "INCONCLUSIVE_CALLBACK_OR_IDENTITY_MIXED"
+        if (sample.word("CURRENT_SOURCE") != "CALLBACK_CURRENT_GEN" ||
+            sample.word("SHAPE") != "COLLAPSED" || sample.word("POSITION") != "ZERO" ||
+            sample.word("COMPOSITION") != "NONE_REPORTED" ||
+            sample.word("UNRESOLVED") != "NO" || sample.word("ADMIT") != "YES")
+            return "INCONCLUSIVE_FINAL_EVIDENCE"
+        return "POST_UP_INPUT_CALLBACK_CLEARED_LATCH"
     }
 
     private fun collectClearedReplay(compare: Boolean): ClearReplay {
@@ -948,7 +1241,16 @@ class RelativeEmptyInsertSmokeTest {
         val observations = lines.filter { it.startsWith("OBS ") }.map {
             parseReplayFields(it.removePrefix("OBS "))
         }
-        val sample = Replay(header, rows, observations)
+        val tapHeaders = lines.filter { it.startsWith("TAP_V1 ") }
+        if (header["COMPARE_MODE"] == "ON" && tapHeaders.size != 1)
+            throw AssertionError("TAP_STATUS_MISSING_OR_DUPLICATE")
+        val tap = tapHeaders.singleOrNull()?.let {
+            parseReplayFields(it.removePrefix("TAP_V1 "))
+        } ?: emptyMap()
+        val tapCallbacks = lines.filter { it.startsWith("TAP_CB ") }.map {
+            parseReplayFields(it.removePrefix("TAP_CB "))
+        }
+        val sample = Replay(header, rows, observations, tap, tapCallbacks)
         assertTrue("REPLAY_TRACE_ROW_COUNT_MISMATCH", sample.number("TRACE_ROWS") == rows.size)
         assertTrue("REPLAY_TRACE_OVERFLOW", sample.number("DROPPED") == 0)
         assertTrue("REPLAY_TRACE_ORDER_BAD", rows.map { row ->
@@ -1079,6 +1381,16 @@ class RelativeEmptyInsertSmokeTest {
                     putString("stream", "COMPARE_TRACE_CHUNK_${chunk + 1}\n$stream\n")
                 })
             }
+        if (sample.tap.isNotEmpty()) {
+            val tapHeader = sample.tap.entries.joinToString(" ") { (key, value) -> "$key=$value" }
+            tapMarker("TAP_TRACE_HEADER $tapHeader")
+        }
+        sample.tapCallbacks.chunked(6).forEachIndexed { chunk, rows ->
+            val stream = rows.joinToString("\n") { row ->
+                "TAP_CB " + row.entries.joinToString(" ") { (key, value) -> "$key=$value" }
+            }
+            tapMarker("TAP_TRACE_CHUNK_${chunk + 1}\n$stream")
+        }
     }
 
     private fun replayFail(code: String, sample: Replay?): Nothing {

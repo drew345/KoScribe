@@ -1,10 +1,23 @@
 # Current progress
 
-Updated: 2026-11-19 (Asia/Seoul).
+Updated: 2026-11-20 (Asia/Seoul).
+
+## November 20 tap result
+
+One tap reached the same empty signed-fixture field after the late text
+notification had kept it blocked for 3.143 s. The helper then lost the
+observer's status report. A fresh same-session keyboard callback, its caret
+and its composition remain unverified. This is an inconclusive measurement.
+The one tap is complete and the daily build is restored. The five manual
+writer checks remain one passed, one blocked before Insert and three unrun.
+The proposed next step is to record callback entry and the outcome of the
+identity check independently of the full service dump, and verify that
+reporting path in the fixture before planning another tap.
+[Device evidence](docs/DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).
 
 ## November 20 morning handoff
 
-Paused for the night at Andrew's request. The last tested experiment is
+At the overnight pause, the last tested experiment was
 `ffd6d2e` on `codex/karrot-android17`. The A35 has the verified November 17
 daily build, SwiftKey selected and the test helper removed. Of the five writer
 checks, the hidden-suffix case passed, the cleared-field case stopped before

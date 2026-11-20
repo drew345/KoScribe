@@ -1,5 +1,40 @@
 # Phase 1 device acceptance record
 
+## November 20 — One tap in the blocked empty field
+
+**Inconclusive.** The Android 17 A35 test editor received and handled exactly
+one touchscreen tap. KoScribe's post-tap callback trace was unavailable. The
+run cannot establish whether a fresh input-method selection callback arrived,
+whether its field and input session matched, or what caret and composition
+it reported.
+
+| Observation | Device evidence |
+| --- | --- |
+| Waiting baseline, November 19 | Callback 17 reported a collapsed zero caret. Text notification 18 blocked Insert. Matching accessibility selection 19 left the flag set through 3.111 s. |
+| Immediately before the November 20 tap | The signed fixture reproduced the late text notification. After 3.143 s the original empty target was still blocked, generation 5, sequence 29, five selection updates, collapsed zero caret and no composition reported. The observer armed against that field and session. |
+| Touch delivery | The intended view received DOWN at uptime 361776719 ms and UP at 361776785 ms. Its UP handler completed at 361776869 ms. It handled one DOWN and one UP, with no cancellation. The fixture verified the same focused empty target at the touch boundary. |
+| After the tap | The helper received no status header on three passive requests. Instrumentation failed on the first post-tap snapshot. Subsequent service dumps timed out, and a read limited to the test observer's published diagnostics could not attach. No callback count or final identity check was recovered. |
+
+The first fixture launch stopped before the test tap because SwiftKey was
+selected but its window had not appeared. The second launch consumed the
+single tap. Insert was disabled throughout and Karrot stayed closed. The
+blocked manual writer check remains open. The local evidence is
+`app/build/no-write-tap-20261120/tap-2.log`.
+
+Both comparison and ordinary debug configurations passed 194 unit tests,
+including the callback receipt-time regression test. App and helper lint
+reported zero errors (49 and 6 warnings). Ordinary debug and release
+assembled with replay, comparison and the experimental writer disabled.
+Both signed test APKs matched their reviewed payloads and the installed
+signing identity. The observer APK SHA-256 was
+`9ACB3F7CD4EB95C42D281F2CD5AC87F2D8620C810980280E5381626EF3296F04`.
+The helper SHA-256 was
+`2CE7908C8B7FECFC28C705624662A80EF8468E11F9A977757799BC1FA9EC7DE0`.
+The original daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The restored service was idle, with speech and translation enabled, automatic
+Insert disabled, SwiftKey selected, and the helper absent from user 0.
+
 ## November 19 — Cleared field compared with a genuine later edit
 
 **The Android 17 A35 observer distinguished a retained edit from an empty

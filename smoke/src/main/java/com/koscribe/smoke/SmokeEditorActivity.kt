@@ -6,11 +6,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.UnderlineSpan
 import android.view.View
+import android.view.MotionEvent
+import android.view.InputDevice
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -76,6 +79,15 @@ class SmokeEditorActivity : Activity() {
     fun stableAutoAlternateEditor(): EditText? = findViewById(R.id.stable_auto_alternate_editor)
     fun manualResultTargetEditor(): EditText? = findViewById(R.id.local_result_target_editor)
     fun relativeReadEditor(): EditText? = findViewById(R.id.local_relative_read_editor)
+    data class RelativeTapTrace(val downs: Int, val ups: Int, val cancels: Int,
+        val downHandled: Boolean, val upHandled: Boolean, val downInside: Boolean,
+        val upInside: Boolean, val downUptime: Long, val upUptime: Long,
+        val upCompletionUptime: Long, val touchSource: Boolean, val finger: Boolean)
+    /** The test reads this fixture-local oracle; KoScribe never receives it. */
+    fun armRelativeTapTrace(): Boolean =
+        (relativeReadEditor() as? RelativeReadEditor)?.armTapTrace() == true
+    fun relativeTapTrace(): RelativeTapTrace? =
+        (relativeReadEditor() as? RelativeReadEditor)?.tapTrace()
     /** Fixture-process oracle only; never exposed to KoScribe's eligibility policy. */
     fun relativeInsertCommitCounts(): Pair<Int, Int>? =
         (relativeReadEditor() as? RelativeReadEditor)?.takeIf { it.observeCommits }
@@ -414,6 +426,66 @@ class SmokeEditorActivity : Activity() {
 /** Test-only served editor with deliberately incomplete public destination metadata. */
 private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean) : EditText(context) {
+    private var tapArmed = false
+    private var tapDowns = 0
+    private var tapUps = 0
+    private var tapCancels = 0
+    private var tapDownHandled = false
+    private var tapUpHandled = false
+    private var tapDownInside = false
+    private var tapUpInside = false
+    private var tapDownUptime = -1L
+    private var tapUpUptime = -1L
+    private var tapUpCompletionUptime = -1L
+    private var tapTouchSource = true
+    private var tapFinger = true
+
+    fun armTapTrace(): Boolean {
+        val owner = context as? SmokeEditorActivity
+        if (tapArmed || owner == null || SmokeEditorActivity.current.get() !== owner ||
+            owner.relativeReadEditor() !== this || !isAttachedToWindow || !isShown ||
+            !isFocused || !owner.window.decorView.hasWindowFocus() || text.isNotEmpty() ||
+            selectionStart != 0 || selectionEnd != 0) return false
+        tapArmed = true
+        return true
+    }
+
+    fun tapTrace(): SmokeEditorActivity.RelativeTapTrace? = if (!tapArmed) null else
+        SmokeEditorActivity.RelativeTapTrace(tapDowns, tapUps, tapCancels,
+            tapDownHandled, tapUpHandled, tapDownInside, tapUpInside,
+            tapDownUptime, tapUpUptime, tapUpCompletionUptime, tapTouchSource, tapFinger)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val track = tapArmed && event.actionMasked in setOf(
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)
+        val inside = event.pointerCount == 1 && event.x >= 0f && event.x < width &&
+            event.y >= 0f && event.y < height
+        val receipt = if (track) SystemClock.uptimeMillis() else -1L
+        val handled = super.dispatchTouchEvent(event)
+        val completion = if (track) SystemClock.uptimeMillis() else -1L
+        if (track) {
+            tapTouchSource = tapTouchSource && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
+            tapFinger = tapFinger && event.pointerCount == 1 &&
+                event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    tapDowns++
+                    tapDownHandled = handled
+                    tapDownInside = inside
+                    tapDownUptime = receipt
+                }
+                MotionEvent.ACTION_UP -> {
+                    tapUps++
+                    tapUpHandled = handled
+                    tapUpInside = inside
+                    tapUpUptime = receipt
+                    tapUpCompletionUptime = completion
+                }
+                MotionEvent.ACTION_CANCEL -> tapCancels++
+            }
+        }
+        return handled
+    }
     private class BatchCounters {
         var begins = 0
         var beginReturnedTrue = 0

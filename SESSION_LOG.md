@@ -1,5 +1,16 @@
 # Session log
 
+## 2026-11-20 — Single tap delivered, callback outcome inconclusive
+
+After a keyboard setup interruption, the signed fixture reproduced the
+blocked clear and handled one tap in the original empty field. KoScribe's
+last verified state before the tap was generation 5, five keyboard selection
+updates, zero caret and no composition reported. The post-tap diagnostic
+timed out and passive recovery could not establish a callback count or final
+field identity. Insert stayed disabled throughout. Restored and verified the
+daily APK, SwiftKey and normal service settings, then verified helper removal.
+[Trace and proposed follow-up](PROGRESS.md#november-20-tap-result).
+
 ## 2026-11-19 — Cleared-field comparison and overnight handoff
 
 Completed the signed-fixture comparison on the Android 17 A35. The read

@@ -12,6 +12,20 @@ class RelativeEmptyReplayTest {
     private val replay = RelativeEmptyReplay(evidence, { true }, { true }, { now })
     private fun status() = replay.status(" CAPTURES=0 COMMITS=0")
 
+    @Test fun callbackEntryReceiptOverridesObserverClockForRowAndEventOrder() {
+        replay.startOwned(0, 0)
+        now = 500L
+        replay.update(0, 0, -1, -1, receipt = 400L)
+        replay.textEvent(450L)
+
+        val rows = status().lineSequence().filter { it.startsWith("ROW ") }.toList()
+        val update = rows.single { it.contains("KIND=INPUT_UPDATE") }
+        val text = rows.single { it.contains("KIND=TEXT_CHANGED") }
+        assertTrue(update.contains("AT_MS=400"))
+        assertTrue(text.contains("AT_MS=500"))
+        assertTrue(text.contains("EVENT_VS_CALLBACK=AFTER"))
+    }
+
     @Test fun textAfterCallbackAndCompatibleSelectionLeaveExactEvidenceDirty() {
         replay.startOwned(0, 0)
         replay.update(0, 0, -1, -1)

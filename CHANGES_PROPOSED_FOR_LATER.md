@@ -64,6 +64,12 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    evidence for the intended field and selection after the notification.
    [Comparison and edit-then-undo control](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
 
+   The November 20 test delivered one tap to the blocked empty field, but
+   the post-tap status report timed out. Before a future trial, verify a
+   bounded diagnostic that records callback receipt, same-target validation
+   and observation-window completion independently of the full service dump.
+   [One-tap result](docs/DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).
+
    Andrew reported OpenAI dot as another failing destination on November4; no
    focused-editor diagnosis has yet established its cause. This remains a
    separate follow-up to the selected automatic-flow goal. The

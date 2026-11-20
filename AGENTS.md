@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew authorized one deliberate tap in the signed empty
+  fixture after a late text notification leaves Insert blocked. Compare it
+  with the saved waiting trace. Observe the keyboard selection callback,
+  original field and input session, zero caret and reported composition.
+  A missing callback or changed session is inconclusive. Keep Insert disabled
+  and restore the daily build after this comparison.
+
 - On November 19 Andrew authorized comparing the delayed text-change
   notification with a real edit after clear in the signed, owned test
   editor. The comparison may take bounded read-only observations of the

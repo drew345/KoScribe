@@ -1,5 +1,27 @@
 # Synthetic cross-app instrumentation smoke test
 
+## November 20 single tap after a blocked clear
+
+The waiting baseline is row 17 (zero-caret callback), row 18 (text change),
+and row 19 (matching accessibility selection) in the
+[November 19 comparison](DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+The change was still unresolved 3.111 seconds after clear.
+
+On the signed no-write comparison build, run the isolated method
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedSingleTouchNoWriteReplay`
+with the sole readiness argument `-e relativeEmptyTapReady true`. The runner
+is `com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner` in user 0.
+Confirm the late notification left the same empty field blocked before
+dispatching the single tap. Record the handled touch and the service's
+input-method callback receipt against the same uptime clock. Compare the
+field, input session, selection and reported composition. An accessibility
+selection event alone cannot establish a new input-method callback.
+[Android InputMethod.onUpdateSelection](https://developer.android.com/reference/android/accessibilityservice/InputMethod#onUpdateSelection(int,%20int,%20int,%20int,%20int,%20int))
+
+The authorized tap was delivered. The post-tap status request failed and the
+callback outcome remains inconclusive. The retained log contains the touch
+boundary. [November 20 device result](DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).
+
 ## Android 17 cleared field and later edit comparison
 
 The signed test editor supplies the

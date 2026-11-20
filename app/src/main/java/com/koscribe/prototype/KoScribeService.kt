@@ -2349,6 +2349,16 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.TAP_CHECK_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestTapCheck() else "OFF"
+            writer.println("RELATIVE_EMPTY_TAP_CHECK_V1 REQUEST=$request")
+            return
+        }
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.TAP_ARM_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestTapArm() else "OFF"
+            writer.println("RELATIVE_EMPTY_TAP_V1 REQUEST=$request")
+            return
+        }
         if (args.size == 1 && args[0] == RelativeEmptyCompareMode.ARM_COMMAND) {
             val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestArm() else "OFF"
             writer.println("RELATIVE_EMPTY_COMPARE_V1 REQUEST=$request")
@@ -3205,7 +3215,11 @@ class KoScribeService : AccessibilityService() {
             candidatesStart: Int, candidatesEnd: Int
         ) {
             if (RelativeEmptyReplayMode.enabled) {
-                relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                val receipt = SystemClock.uptimeMillis()
+                relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd, receipt)
+                if (RelativeEmptyCompareMode.enabled)
+                    relativeEmptyComparison.tapSelectionCallback(receipt, newSelStart, newSelEnd,
+                        candidatesStart, candidatesEnd)
                 return
             }
             if (RelativeEmptyInsertMode.enabled) {

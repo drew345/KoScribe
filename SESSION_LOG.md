@@ -1,5 +1,12 @@
 # Session log
 
+## 2026-11-20 — First manual launch stopped before Insert
+
+The fresh editor got through source focus but SwiftKey was not visible.
+The target remained empty, fixture commit counters were 0/0 and the Insert
+action was never reached. Prepared a signed source-keyboard startup fix.
+[Current phone session](PROGRESS.md#november-20-manual-insert-phone-session).
+
 ## 2026-11-20 — Prepared the single guarded Insert and paused before installation
 
 The A35 was authorized and unlocked, SwiftKey was selected and the daily

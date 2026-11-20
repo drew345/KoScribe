@@ -2,6 +2,25 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 manual Insert phone session
+
+The first launch ended in source-field setup. SwiftKey was selected and the
+source had local focus, but the keyboard window was absent. The target was
+empty and received zero commits. The test stopped before preparing a draft
+or pressing Insert. The receipt is
+`app/build/manual-untouched-20261120/manual-insert.log`.
+
+The revised helper waits for the owned source to have window focus and an
+active input connection before requesting the keyboard, then checks the IME
+insets in the fixture window. It assembled and passed lint with zero errors
+and 20 warnings. Its signed file is
+`app/build/manual-untouched-20261120/manual-fixture-source-ready.apk`,
+SHA-256 `475E8CDE7E011E990E1B121A2807DCD1C2AA9A8FF358AEB5C329D6C4B20961A2`.
+Independent review and the signing/payload checks passed. The one Insert
+remains available. The daily APK restoration requested after the setup
+failure is waiting on a Google Play Protect dialog. Verify installation and
+helper removal before resuming.
+
 ## November 20 manual Insert ready for the next phone session
 
 Andrew authorized one guarded Insert in the untouched signed test editor

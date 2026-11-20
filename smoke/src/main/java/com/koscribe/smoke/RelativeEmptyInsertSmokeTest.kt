@@ -18,6 +18,7 @@ import android.text.TextWatcher
 import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
@@ -1120,14 +1121,72 @@ class RelativeEmptyInsertSmokeTest {
                     activity.relativeInsertCommitCounts() == (0 to 0))
             assertTrue("SOURCE_FOCUS_FAILED", source.requestFocus() && source.isFocused &&
                 activity.window.decorView.hasWindowFocus())
-            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .showSoftInput(source, InputMethodManager.SHOW_IMPLICIT)
+            if (!freshlyConstructed)
+                (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(source, InputMethodManager.SHOW_IMPLICIT)
             result = Fixture(activity, source, target)
         }
-        await("SOURCE_FIELD_OR_SWIFTKEY_NOT_READY") { true.takeIf {
+        if (freshlyConstructed) awaitFreshSourceKeyboard(result)
+        else await("SOURCE_FIELD_OR_SWIFTKEY_NOT_READY") { true.takeIf {
             sourceFocused(result) && defaultImeVisible() && selectedSwiftKey()
         } }
         return result
+    }
+
+    /** Finish all keyboard retries before review or destination selection can begin. */
+    private fun awaitFreshSourceKeyboard(fixture: Fixture) {
+        var ownerValid = false
+        var windowReady = false
+        var sourceServed = false
+        var ownImeVisible = false
+        var accessibilityFocus = false
+        var requests = 0
+        var lastShowAccepted = false
+        var nextRequestAt = 0L
+        val deadline = SystemClock.elapsedRealtime() + 12_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync {
+                val activity = fixture.activity
+                val source = fixture.source
+                val decor = activity.window.decorView
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as
+                    InputMethodManager
+                ownerValid = SmokeEditorActivity.current.get() === activity &&
+                    activity.probeOriginalEditor() === source
+                windowReady = ownerValid &&
+                    decor.isAttachedToWindow && decor.hasWindowFocus() &&
+                    decor.display?.displayId == Display.DEFAULT_DISPLAY &&
+                    source.isAttachedToWindow && source.windowToken != null &&
+                    source.isFocused
+                sourceServed = windowReady && imm.isActive(source)
+                ownImeVisible = sourceServed &&
+                    (decor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)
+                val now = SystemClock.elapsedRealtime()
+                if (sourceServed && !ownImeVisible && now >= nextRequestAt) {
+                    source.windowInsetsController?.show(WindowInsets.Type.ime())
+                    lastShowAccepted = imm.showSoftInput(source,
+                        InputMethodManager.SHOW_IMPLICIT)
+                    requests++
+                    nextRequestAt = now + 600L
+                }
+            }
+            if (!ownerValid) break
+            if (windowReady && sourceServed && ownImeVisible && selectedSwiftKey()) {
+                accessibilityFocus = sourceFocused(fixture)
+                if (accessibilityFocus) return
+            }
+            SystemClock.sleep(80)
+        }
+        val evidence = "SOURCE_FIELD_OR_SWIFTKEY_NOT_READY" +
+            "_OWNER_${bit(ownerValid)}_WINDOW_${bit(windowReady)}" +
+            "_SERVED_${bit(sourceServed)}" +
+            "_OWN_IME_${bit(ownImeVisible)}_ACCESSIBILITY_${bit(accessibilityFocus)}" +
+            "_REQUESTS_${requests}_LAST_SHOW_ACCEPTED_${bit(lastShowAccepted)}" +
+            "_SWIFTKEY_${bit(selectedSwiftKey())}"
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "RELATIVE_EMPTY_GATE_FAILURE_$evidence\n")
+        })
+        throw AssertionError(evidence)
     }
 
     private fun prepareEditedResult(before: Product) {

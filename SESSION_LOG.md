@@ -1,5 +1,13 @@
 # Session log
 
+## 2026-11-20 — Karrot delivered the phrase once and exposed the failed confirmation check
+
+Andrew saw the fixed phrase once in the unsent DM. KoScribe made one write. A read returned at 46 ms, and the focused accessibility node failed the identity check at 62 ms, before the app classified that read. The daily build was restored and SwiftKey verified. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).
+
+## 2026-11-20 — Installed the diagnostic for one fresh, unsent Karrot trial
+
+Andrew authorized one new trial. The signed build from `0040545` was installed in place after the signing, payload, test and release checks. The first diagnostic receipt was idle with zero reads or writes. [Current progress](PROGRESS.md#november-20-fresh-karrot-confirmation-trial).
+
 ## 2026-11-20 — Signed editor identified the first failing check after one insert
 
 The exact draft appeared once. KoScribe identified the fixture's class change 55 ms after dispatch, before the first postcommit text-read call. It retained the result, made no second write, and the daily build was restored and verified. The cause of the historical real Karrot confirmation failure remains open. [Device record](docs/DEVICE_TESTS.md#november-20--postcommit-class-change-in-the-signed-editor).

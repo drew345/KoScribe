@@ -61,8 +61,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    draft available and stopped after one attempt. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
    Andrew observed the first fixed phrase appear once in a real Karrot DM after
    one manual Insert. The signed editor has now verified the diagnostic for a
-   known class change. One separately authorized, unsent real-DM trial would
-   measure which check fails in Karrot if uncertainty recurs. [Device record](docs/DEVICE_TESTS.md#november-20--postcommit-class-change-in-the-signed-editor).
+   known class change. In the second unsent real DM, the phrase appeared once
+   and the focused accessibility node failed its identity check at 62 ms.
+   Proposed: use the signed editor to compare a node change on the original
+   served field with a genuine focus switch. Preserve all precommit checks
+   and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).
    Instagram comments remain open. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 

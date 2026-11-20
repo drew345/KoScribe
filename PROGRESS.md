@@ -2,11 +2,19 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 fresh Karrot confirmation trial
+
+**The fixed phrase appeared exactly once in the unsent DM.** Andrew observed the result after one tap. KoScribe made one commit after two empty reads. Android returned the first postcommit read at 46 ms. At 62 ms, while handling a text-change event, KoScribe found that the focused accessibility node no longer matched the captured one. The input-session, window and root checks had passed. The app stopped before it classified the read or confirmed the caret. Both real trials are consumed. The daily APK was restored and hash-verified with SwiftKey selected. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).
+
+Proposed next check in the signed editor: compare a changed accessibility node for the same served editor against an actual switch to another field. Record which evidence distinguishes them while preserving all field checks and the one-write limit.
+
+Andrew authorized one new unsent trial with the fixed Korean sample. The signed diagnostic APK from `0040545` was installed in place on the Android 17 A35. At installation KoScribe reported zero reads, commits and diagnostic events. The prior trial's claim is preserved. The build and ordinary configuration each passed 208 tests. Lint found zero errors and 56 warnings, the release assembled with the trial disabled, and the signing certificate and APK payload verified. The APK SHA-256 is `22831735DBD7636BAFEE16C9C427EA313038EBCBFD1CC84A82F2BA665CBFE169`. Artifacts and code-only receipts are under `app/build/karrot-manual-confirmation-20261120/`.
+
 ## November 20 signed-editor confirmation diagnosis
 
 **Passed on the Android 17 A35.** The signed editor applied the exact saved draft once, with the caret at the end and the source field intact. It then changed its reported accessibility class while retaining the same focused node, root and window. KoScribe recorded `NODE_CLASS` 55 ms after dispatch, before the first postcommit text-read call reached Android. It kept the result available and stopped after one commit. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-20--postcommit-class-change-in-the-signed-editor).
 
-In the earlier Karrot DM, the postcommit read call had already started when the transaction ended at 88 ms. The exact failed check in that run remains unknown. The next proposed test is one separately authorized, unsent Karrot insertion using the validated diagnostic. The original real trial remains consumed.
+In the earlier Karrot DM, the postcommit read call had already started when the transaction ended at 88 ms. The exact failed check in that run remains unknown. The subsequent unsent Karrot trial above identified a focused-node mismatch in that run. The original real trial remains consumed.
 
 The signed test pair is stored under `app/build/karrot-confirmation-editor-20261120/`. The writer SHA-256 is `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA` and the helper is `B3D5EBE2A29D2B1BB6BFEEDFFC091E5637AEE27AC03E6A4A0B0DBE9E2DB4345F`. Signing identity and payload comparisons passed. The fixture and ordinary configurations each passed 207 unit tests. Lint reported zero errors (56 app and 20 helper warnings), release assembled, and the trial flags stayed off in ordinary builds. Source review cleared the diagnostic and the fixture.
 

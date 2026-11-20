@@ -13,7 +13,9 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
   with the improved postcommit diagnostic. Use the fixed Korean phrase, an
   untouched empty field he chooses, SwiftKey and one explicit Insert tap.
   Keep both precommit reads, capture the terminal diagnostic, and restore the
-  daily APK. The earlier trial's durable claim stays consumed.
+  daily APK. This trial is complete. Andrew saw the phrase once, KoScribe
+  stopped on a postcommit focused-node mismatch, and the daily APK was
+  restored. Both real insertion claims are consumed.
 
 - On November 20 Andrew approved the next Android 17 experiment, one explicit
   manual insertion of a fixed phrase in a freshly opened empty Karrot DM of

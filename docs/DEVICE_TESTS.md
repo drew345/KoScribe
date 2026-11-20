@@ -1,5 +1,19 @@
 # Phase 1 device acceptance record
 
+## November 20 — Focused node mismatch after Karrot Insert
+
+Andrew observed **테스트 문구입니다.** exactly once in an already-empty Karrot DM after his single Insert tap, with SwiftKey selected on the Android 17 A35. The fixed-phrase trial remained unsent.
+
+| Observation | Result |
+| --- | --- |
+| Before the write | Two bounded empty reads passed. The input session supplied the initial cursor evidence (`INITIAL_ONLY`). KoScribe reserved one commit and entered the write call once. |
+| First postcommit read | Android returned a non-null result 46 ms after dispatch (`POSTREAD_POLL=1`, `POSTREAD_IPC=RETURNED`). The main thread had not classified it at termination (`POSTREAD_MAIN=NONE`, `LAST_POSTREAD=NONE`). |
+| First failed check | `EVENT_AFTER_SOURCE / NODE_IDENTITY / TEXT_CHANGED` at 62 ms. The first check on the event passed. After retrieving its source, KoScribe checked again. The input metadata, window and root checks passed, then the focused node returned by `findFocus(FOCUS_INPUT)` compared unequal to the node captured before the write. The event source itself had not yet been compared with the captured node. |
+| Outcome | `UNCERTAIN / POSTCOMMIT_EVENT_IDENTITY_CHANGED`, `EVENT_WITNESS=IDENTITY_CHANGED`, `CONFIRMATION=NONE`. One commit total. Andrew verified visible delivery. The app did not establish the final text and caret or the cause of the node change. |
+| Restoration | Daily APK restored in place and verified against its reference digest. SwiftKey selected, test helper absent, service idle, speech and translation enabled, automatic Insert off. |
+
+Build `0040545`. The terminal receipt, timestamped code-only trace and restoration receipt are `terminal.log`, `device-result.log` and `daily-restored.log` in `app/build/karrot-manual-confirmation-20261120/`. The first Karrot trial had a less detailed receipt and its specific failed comparison remains unknown.
+
 ## November 20 — Postcommit class change in the signed editor
 
 The A35 ran one guarded manual Insert through the signed fixture at `623d149` with SwiftKey selected and the real Karrot writer disabled. The fixture changed its reported accessibility class after applying the commit.

@@ -239,9 +239,13 @@ class RelativeEmptyInsertSmokeTest {
 
     @Test fun freshUntouchedEmptyAfterEditedKoreanInsertsOnce() {
         only("relativeInsertFreshReady")
-        val fixture = launchFixture(false)
+        val fixture = launchFixture(false, freshlyConstructed = true)
+        assertTrue("FRESH_TARGET_CHANGED_DURING_SETUP",
+            fixture.activity.relativeInsertTargetTextChanges() == 0)
         val before = productState()
         prepareEditedResult(before)
+        assertTrue("FRESH_TARGET_CHANGED_BEFORE_FOCUS",
+            fixture.activity.relativeInsertTargetTextChanges() == 0)
         chooseMaskedTarget(fixture)
         val prior = relative()
         assertTrue("FRESH_INITIAL_SELECTION_NOT_PRESENT", prior.word("CURRENT_SOURCE") ==
@@ -249,20 +253,49 @@ class RelativeEmptyInsertSmokeTest {
             prior.word("CURRENT_POSITION") == "ORIGIN" && prior.word("UPDATES") == "0" &&
             prior.word("UNRESOLVED") == "NO")
         assertNoWrites(before, fixture)
+        assertTrue("FRESH_TARGET_CHANGED_BEFORE_INSERT",
+            fixture.activity.relativeInsertTargetTextChanges() == 0)
         instrumentation.runOnMainSync {
             firstInsertFixture = fixture
             firstInsertBaseline = fixture.activity.relativeInsertDiagnostic()
         }
         firstInsertRelative = prior
-        clickOwnId("ready_insert")
-        awaitConfirmed(before, fixture, prior, "INITIAL_ONLY")
+        val insert = await("OWN_CONTROL_NOT_READY_ready_insert") {
+            ownId("ready_insert")?.takeIf(::usable)
+        }
+        instrumentation.runOnMainSync {
+            assertTrue("FRESH_TARGET_CHANGED_WHILE_WAITING_FOR_INSERT_CONTROL",
+                SmokeEditorActivity.current.get() === fixture.activity &&
+                    fixture.activity.relativeReadEditor() === fixture.target &&
+                    fixture.target.isAttachedToWindow && fixture.target.isFocused &&
+                    fixture.activity.window.decorView.hasWindowFocus() &&
+                    fixture.target.text.isEmpty() && fixture.target.selectionStart == 0 &&
+                    fixture.target.selectionEnd == 0 &&
+                    fixture.activity.relativeInsertTargetTextChanges() == 0 &&
+                    fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+                    fixture.source.text.toString() == sourceText)
+        }
+        freshStage("BEFORE_ONE_INSERT", fixture, before, prior)
+        // One deliberate tap. A false or ambiguous return is terminal for this run.
+        val clicked = runCatching {
+            insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrNull()
+        freshStage(if (clicked == null) "ACTION_RETURN_UNKNOWN" else
+            "ACTION_RETURNED_${bit(clicked)}", fixture)
+        val localApplied = waitForFreshLocalWrite(fixture)
+        freshStage(if (localApplied) "EXPECTED_LOCAL_WRITE_OBSERVED" else
+            "LOCAL_EXPECTED_OUTCOME_NOT_OBSERVED", fixture)
+        if (clicked != true) fail("FRESH_INSERT_CLICK_RETURN_AMBIGUOUS_NO_RETRY")
+        if (!localApplied) fail("FRESH_EXPECTED_INSERTION_NOT_OBSERVED")
+        awaitConfirmed(before, fixture, prior, "INITIAL_ONLY", allowFreshCallback = true)
         val witnessed = relative()
-        if (witnessed.word("CONFIRMATION_SOURCE") != "SELECTION_EVENT" ||
-            witnessed.word("EVENT_WITNESS") != "EXPECTED" ||
-            witnessed.word("CURRENT_SOURCE") != "INITIAL_ONLY" ||
-            witnessed.word("GENERATION") != prior.word("GENERATION") ||
-            witnessed.word("UPDATES") != prior.word("UPDATES"))
-            fail("FRESH_CONFIRMATION_DID_NOT_USE_NATURAL_SELECTION_EVENT")
+        freshStage("PRODUCT_CONFIRMED", fixture, productState(), witnessed)
+        val historicalSelectionEvent = witnessed.word("CONFIRMATION_SOURCE") == "SELECTION_EVENT" &&
+            witnessed.word("EVENT_WITNESS") == "EXPECTED" &&
+            witnessed.word("CURRENT_SOURCE") == "INITIAL_ONLY" &&
+            witnessed.word("GENERATION") == prior.word("GENERATION") &&
+            witnessed.word("UPDATES") == prior.word("UPDATES")
+        freshStage("HISTORICAL_SELECTION_EVENT_${bit(historicalSelectionEvent)}", fixture)
         report("FRESH_INITIAL_CONFIRMED")
     }
 
@@ -1039,10 +1072,13 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     private fun launchFixture(acknowledgeWithoutChange: Boolean,
-        hiddenSuffix: Boolean = false): Fixture {
+        hiddenSuffix: Boolean = false, freshlyConstructed: Boolean = false): Fixture {
+        val previous = SmokeEditorActivity.current.get()
+        val previousCreates = SmokeEditorActivity.createCount
         instrumentation.context.startActivity(Intent(instrumentation.context,
             SmokeEditorActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (freshlyConstructed)
+                Intent.FLAG_ACTIVITY_CLEAR_TASK else Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_INSERT_FIXTURE, true)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_ACK_WITHOUT_CHANGE,
                 acknowledgeWithoutChange)
@@ -1051,7 +1087,10 @@ class RelativeEmptyInsertSmokeTest {
         })
         fixtureLaunched = true
         val activity = await("OWN_RELATIVE_FIXTURE_NOT_AVAILABLE") {
-            SmokeEditorActivity.current.get()?.takeIf { it.relativeReadEditor() != null }
+            SmokeEditorActivity.current.get()?.takeIf {
+                it.relativeReadEditor() != null && (!freshlyConstructed ||
+                    (it !== previous && SmokeEditorActivity.createCount > previousCreates))
+            }
         }
         await("OWN_FIXTURE_WINDOW_NOT_FOCUSED") {
             var ready = false
@@ -1072,8 +1111,13 @@ class RelativeEmptyInsertSmokeTest {
             val target = activity.relativeReadEditor() ?: throw AssertionError("TARGET_MISSING")
             source.setText(sourceText)
             source.setSelection(sourceText.length)
-            target.setText("")
-            target.setSelection(0)
+            if (!freshlyConstructed) {
+                target.setText("")
+                target.setSelection(0)
+            } else assertTrue("FRESH_TARGET_NOT_BORN_EMPTY_AT_ZERO",
+                target.text.isEmpty() && target.selectionStart == 0 &&
+                    target.selectionEnd == 0 && activity.relativeInsertTargetTextChanges() == 0 &&
+                    activity.relativeInsertCommitCounts() == (0 to 0))
             assertTrue("SOURCE_FOCUS_FAILED", source.requestFocus() && source.isFocused &&
                 activity.window.decorView.hasWindowFocus())
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
@@ -1399,15 +1443,19 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     private fun awaitConfirmed(before: Product, fixture: Fixture, prior: Relative,
-        requiredOrigin: String) {
+        requiredOrigin: String, allowFreshCallback: Boolean = false) {
         val requiredSource = if (requiredOrigin == "INITIAL_ONLY") "SELECTION_EVENT" else "CALLBACK"
         await("RELATIVE_INSERT_NOT_CONFIRMED", 8_000) { productState().takeIf {
             it.phase == "NONE" && it.confirmation == "CONFIRMED" && !it.cleanup &&
                 it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
-                relative().let { status -> status.word("STATE") == "CONFIRMED" &&
-                    status.word("REASON") == "EXACT_RELATIVE_AND_$requiredSource" &&
-                    status.word("CONFIRMATION_SOURCE") == requiredSource &&
-                    status.word("ORIGIN") == requiredOrigin &&
+                relative().let { status ->
+                    val source = status.word("CONFIRMATION_SOURCE")
+                    val accepted = source == requiredSource ||
+                        (allowFreshCallback && source == "CALLBACK")
+                    status.word("STATE") == "CONFIRMED" && accepted &&
+                    status.word("REASON") == "EXACT_RELATIVE_AND_$source" &&
+                    (status.word("ORIGIN") == requiredOrigin ||
+                        (allowFreshCallback && status.word("ORIGIN") == "CALLBACK_CURRENT_GEN")) &&
                     status.number("READS") >= prior.number("READS") + 3 }
         } }
         sessionStarted = false
@@ -1446,6 +1494,53 @@ class RelativeEmptyInsertSmokeTest {
         assertTrue("WRITER_RAN_BEFORE_EXPLICIT_INSERT", productState().let {
             it.captures == before.captures && it.commits == before.commits
         } && fixture.activity.relativeInsertCommitCounts() == (0 to 0))
+    }
+
+    /** Fixture truth is emitted before any post-Insert service query can stall. */
+    private fun freshStage(stage: String, fixture: Fixture, product: Product? = null,
+        relative: Relative? = null) {
+        var local = "OWNER_0"
+        instrumentation.runOnMainSync {
+            val target = fixture.target
+            val counts = fixture.activity.relativeInsertCommitCounts()
+            val changes = fixture.activity.relativeInsertTargetTextChanges()
+            local = "OWNER_${bit(SmokeEditorActivity.current.get() === fixture.activity)}" +
+                "_FOCUS_${bit(target.isFocused)}" +
+                "_EMPTY_${bit(target.text.isEmpty())}" +
+                "_EXACT_${bit(target.text.toString() == saved)}" +
+                "_ZERO_CARET_${bit(target.selectionStart == 0 && target.selectionEnd == 0)}" +
+                "_END_CARET_${bit(target.selectionStart == saved.length &&
+                    target.selectionEnd == saved.length)}" +
+                "_SOURCE_SAME_${bit(fixture.source.text.toString() == sourceText)}" +
+                "_TEXT_CHANGES_${changes ?: -1}" +
+                "_COMMIT_CALLS_${counts?.first ?: -1}" +
+                "_APPLIED_${counts?.second ?: -1}"
+        }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "FRESH_MANUAL_STAGE_$stage $local" +
+                " CAPTURES_${product?.captures ?: -1} COMMITS_${product?.commits ?: -1}" +
+                " STATE_${relative?.word("STATE") ?: "UNAVAILABLE"}" +
+                " SOURCE_${relative?.word("CURRENT_SOURCE") ?: "UNAVAILABLE"}" +
+                " WITNESS_${relative?.word("CONFIRMATION_SOURCE") ?: "UNAVAILABLE"}\n")
+        })
+    }
+
+    private fun waitForFreshLocalWrite(fixture: Fixture): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var exact = false
+            instrumentation.runOnMainSync {
+                exact = fixture.target.text.toString() == saved &&
+                    fixture.target.selectionStart == saved.length &&
+                    fixture.target.selectionEnd == saved.length &&
+                    fixture.source.text.toString() == sourceText &&
+                    fixture.activity.relativeInsertCommitCounts() == (1 to 1) &&
+                    fixture.activity.relativeInsertTargetTextChanges() == 1
+            }
+            if (exact) return true
+            SystemClock.sleep(80)
+        }
+        return false
     }
 
     private fun ownSessionClean(): Boolean = productState().let { state ->

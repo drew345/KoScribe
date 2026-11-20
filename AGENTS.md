@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew authorized one guarded manual Insert into the
+  freshly opened, untouched signed test editor on Android 17. Use the
+  prepared synthetic result, one explicit Insert with SwiftKey selected,
+  and the existing guarded writer. Verify the destination, caret, commit
+  counts and confirmation, then restore the daily build. Andrew paused before
+  installation to charge the laptop. Wait for his readiness before phone work.
+
 - On November 20 Andrew approved comparing KoScribe's decision in a newly
   opened, untouched empty test editor with the recorded post-clear refusal.
   Use the signed masked editor with SwiftKey and disable writes. The cleared

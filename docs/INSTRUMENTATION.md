@@ -1,5 +1,23 @@
 # Synthetic cross-app instrumentation smoke test
 
+## One guarded manual Insert in a fresh empty field
+
+Use the signed Android 17 REVIEW writer and the signed smoke helper. Select
+only `RelativeEmptyInsertSmokeTest#freshUntouchedEmptyAfterEditedKoreanInsertsOnce`
+with `-e relativeInsertFreshReady true`. The helper saves a fixed edited
+Korean draft in KoScribe, focuses the newly constructed signed destination
+and checks its initial caret. It leaves the destination text and selection
+alone during setup. One action on the result panel's Insert control consumes
+the trial.
+
+Compare the destination's independent evidence (draft, final caret, applied
+commit count and unchanged source) with KoScribe's transaction counts and
+confirmation. Record which event confirmed the write. The historical
+November 6 check specifically observed a selection event without a later
+keyboard callback. Keep that observation separate when reporting a manual
+insert confirmed by a keyboard callback. Restore the verified daily APK
+and remove the helper after collecting the outcome.
+
 ## Untouched empty field decision with writes disabled
 
 Use the masked `WisprProbeActivity` from the signed fixture and the debug

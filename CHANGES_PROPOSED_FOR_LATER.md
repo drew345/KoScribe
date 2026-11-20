@@ -61,8 +61,9 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    operation KoScribe already uses. The signed receiver exposed Karrot-like
    metadata and SwiftKey served the field. KoScribe subsequently passed its
    shared destination checks in an untouched empty field with writes disabled.
-   The saved post-clear case blocked earlier. A proposed next step is one
-   guarded manual Insert in the untouched signed fixture on Android 17.
+   The saved post-clear case blocked earlier. Andrew authorized one guarded
+   manual Insert in the untouched signed fixture on Android 17. It is
+   pending while the laptop charges.
    [Decision comparison](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
    [Wispr observation](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
 

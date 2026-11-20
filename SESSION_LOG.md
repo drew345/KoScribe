@@ -1,5 +1,16 @@
 # Session log
 
+## 2026-11-20 — Prepared the single guarded Insert and paused before installation
+
+The A35 was authorized and unlocked, SwiftKey was selected and the daily
+APK matched its restore copy. The test helper was absent. Andrew paused
+phone work to charge the laptop before any test APK installation or Insert.
+The revised helper creates a new destination, observes it from construction
+and checks zero prior changes just before issuing the one Insert action.
+It records the independent field outcome before querying KoScribe for
+confirmation. The signed writer is the November 19 candidate. Resume from
+the package details in [current progress](PROGRESS.md#november-20-manual-insert-ready-for-the-next-phone-session).
+
 ## 2026-11-20 — Untouched empty field admitted with writes disabled
 
 On the A35, an untouched masked field passed the selection rule that blocked

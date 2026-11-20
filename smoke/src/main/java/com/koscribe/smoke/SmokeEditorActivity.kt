@@ -8,7 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.text.Editable
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.TextUtils
 import android.text.style.UnderlineSpan
 import android.view.View
@@ -92,6 +94,10 @@ class SmokeEditorActivity : Activity() {
     fun relativeInsertCommitCounts(): Pair<Int, Int>? =
         (relativeReadEditor() as? RelativeReadEditor)?.takeIf { it.observeCommits }
             ?.let { it.commitCallCount to it.appliedCommitCount }
+    /** Fixture-local edit count starts when the masked editor is constructed. */
+    fun relativeInsertTargetTextChanges(): Int? =
+        (relativeReadEditor() as? RelativeReadEditor)?.takeIf { it.observeCommits }
+            ?.textChangeCount
     fun armRelativeInsertFirstReadMutation(): Boolean =
         (relativeReadEditor() as? RelativeReadEditor)?.armFirstReadMutation() == true
     fun relativeInsertFirstReadMutationState(): String =
@@ -426,6 +432,17 @@ class SmokeEditorActivity : Activity() {
 /** Test-only served editor with deliberately incomplete public destination metadata. */
 private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean) : EditText(context) {
+    @Volatile var textChangeCount = 0
+        private set
+    init {
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int,
+                after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int,
+                count: Int) { textChangeCount++ }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+    }
     private var tapArmed = false
     private var tapDowns = 0
     private var tapUps = 0

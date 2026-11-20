@@ -2,6 +2,28 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 manual Insert ready for the next phone session
+
+Andrew authorized one guarded Insert in the untouched signed test editor
+and then paused device work to charge the laptop. The A35 was on the
+verified daily build with SwiftKey selected and the helper absent. Neither
+test APK was installed and the single Insert is still available.
+
+The signed helper is `app/build/manual-untouched-20261120/manual-fixture.apk`,
+SHA-256 `6C6E721EF034D3935A4B2DD03033EC3A98448A660A39C6883C47E03B27E4DD72`.
+The final helper assembled offline and passed lint with zero errors and 20
+warnings. Independent review covered its one-action path. The signer and all
+20 payload entries were verified. The product file is
+`app/build/karrot-android17-20261119/android17-relative-review-signed.apk`,
+SHA-256 `5ECFF3F11D6A24EB6E5C3CBC715C0AE191F0C22A65EB0392074C5EEED7D7F242`.
+
+Wait for Andrew to say the phone is available again. Then check ADB,
+unlock, SwiftKey and the installed daily build. Use the November 19 signed
+REVIEW writer with the newly prepared helper. Run only the
+[untouched-field method](docs/INSTRUMENTATION.md#one-guarded-manual-insert-in-a-fresh-empty-field).
+Save the independent field outcome and KoScribe's confirmation, then restore
+the daily build. The recorded cleared-field refusal is a separate case.
+
 ## November 20 untouched empty field passed the destination checks
 
 With SwiftKey on the A35 and writes disabled, KoScribe accepted the initial
@@ -13,10 +35,7 @@ case stopped earlier. The late event is a demonstrated issue for a cleared
 field. It did not block this ordinary empty-field run. The daily build was
 restored and verified, the helper was removed and SwiftKey remained selected.
 
-**Next proposed check.** Use the existing owned-fixture manual test for a
-fresh untouched field on Android 17. It exercises the saved draft, result
-panel, one explicit Insert and confirmation of the exact draft and caret.
-That would be a separately authorized write. The five other writer checks
+The follow-up manual Insert is now authorized and pending. The five other writer checks
 still stand at one passed, one blocked before Insert and three unrun.
 [Side-by-side measurements](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
 

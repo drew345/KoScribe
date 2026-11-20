@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — Overnight handoff for November 21
+
+Stopped with two user-observed, single-insertion successes in unsent Karrot DMs and the daily build restored. The second receipt isolated the focused-node mismatch after the write. The next experiment is a paired comparison in the signed editor, with independent evidence of the destination in each case. Preparation and testing are pending. [Morning plan and restart prompt](PROGRESS.md#november-21-morning-handoff).
+
 ## 2026-11-20 — Karrot delivered the phrase once and exposed the failed confirmation check
 
 Andrew saw the fixed phrase once in the unsent DM. KoScribe made one write. A read returned at 46 ms, and the focused accessibility node failed the identity check at 62 ms, before the app classified that read. The daily build was restored and SwiftKey verified. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).

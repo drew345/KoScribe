@@ -2,6 +2,18 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 21 morning handoff
+
+Paused on November 20 with the daily build restored and verified on the A35, SwiftKey selected and the test helper removed. Both unsent Karrot trials delivered the phrase exactly once. In the second, Android returned a read at 46 ms and the focused accessibility node no longer matched at 62 ms. The app stopped before classifying the read or confirming the caret. The tested APK came from `0040545`. The [device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert) was saved at `784bf91`. Both real-DM trials are complete.
+
+**Morning prompt**
+
+> Resume KoScribe in `C:\AI\Codex\Worktrees\KoScribe-karrot-android17` on `codex/karrot-android17`. Read the November 21 handoff in `PROGRESS.md` and the device record at `784bf91`.
+>
+> Use only the signed test editor. After one fixed-phrase Insert, compare two cases: (1) the original editor keeps its text, caret and input connection while its accessibility node identity changes; (2) focus moves to a different field that looks the same. Have the test editor independently record which field received the write and where the caret ended. Compare that with what KoScribe could observe. If an earlier check stops the test or the editor cannot establish which field was active, report the node-identity comparison as inconclusive.
+>
+> Keep the field checks and one-write limit in each case. Keep real Karrot closed. Prepare and review the tests offline first, then check for the A35 before asking me to plug it in. Use SwiftKey, restore the daily build afterward, and tell me whether KoScribe could distinguish the two cases.
+
 ## November 20 fresh Karrot confirmation trial
 
 **The fixed phrase appeared exactly once in the unsent DM.** Andrew observed the result after one tap. KoScribe made one commit after two empty reads. Android returned the first postcommit read at 46 ms. At 62 ms, while handling a text-change event, KoScribe found that the focused accessibility node no longer matched the captured one. The input-session, window and root checks had passed. The app stopped before it classified the read or confirmed the caret. Both real trials are consumed. The daily APK was restored and hash-verified with SwiftKey selected. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).

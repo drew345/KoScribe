@@ -1,5 +1,21 @@
 # Phase 1 device acceptance record
 
+## November 21 — Same editor and lookalike field after Insert
+
+On the Android 17 A35 with SwiftKey, the signed test editor independently checked the receiving field, complete fixed phrase and caret. In each case the original field accepted exactly one commit, with the caret at the end. Both cases reached the focused-node check.
+
+| Evidence | Original editor changes its virtual node | Focus moves to a lookalike editor |
+| --- | --- | --- |
+| Fixture observation | Same EditText and Editable, same active input connection, one connection created and zero closed. Only the exposed virtual descendant ID changed. | Original field received the only commit and its connection closed. The separate, newly focused field became active. It had already been seeded with the same phrase and end caret and received zero commits. Both fields occupied the same bounds. |
+| Independent accessibility observation | Focused node changed. Package, window, root, class, view ID and unique ID matched. | Focused node changed. The same metadata matched. |
+| KoScribe’s first failed check | `READ_BEFORE_IPC / NODE_IDENTITY` | `READ_BEFORE_IPC / NODE_IDENTITY` |
+| Decision after the write | One capture, one commit, terminal `UNCERTAIN / RELATIVE_EVENT_IDENTITY_CHANGED`. The failing postcommit read stopped before its Android call. No second write. | Same. |
+| Input-session generation in the service snapshot, before Insert and after settling | 11 → 11 | 11 → 12 |
+
+The first failed check and current confirmation decision were identical. The later input-session change separated these two controlled runs retrospectively. A stable generation alone cannot prove a particular logical field retained focus. The service snapshot does not timestamp the start of the new session relative to the failed check. The real Karrot receipt reached its mismatch later in the verification path, after its text read returned. These tests establish two explanations for a focused-node mismatch and leave Karrot's actual cause open.
+
+The helper at `be3c2e2` ran the same-editor case. The first lookalike setup stopped before Insert because the bounds differed. The corrected helper at `ba8a4fc` put both fields in one frame. Only the outstanding lookalike case was run with that helper. Both helpers built, passed lint with zero errors (20 warnings) and matched the verified signer and unsigned payload. The same signed writer (`8BDD9496…`) ran both cases. Code-only device receipts are `same-editor.log` and `switch-layout/switch-field.log` under `app/build/karrot-node-pair-20261121/`. The earlier setup-only receipt is `switch-field.log` in the parent directory. Both restorations verified the daily APK hash, helper removal and SwiftKey. Real Karrot was outside these tests.
+
 ## November 20 — Focused node mismatch after Karrot Insert
 
 Andrew observed **테스트 문구입니다.** exactly once in an already-empty Karrot DM after his single Insert tap, with SwiftKey selected on the Android 17 A35. The fixed-phrase trial remained unsent.

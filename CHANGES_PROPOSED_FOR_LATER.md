@@ -63,9 +63,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    one manual Insert. The signed editor has now verified the diagnostic for a
    known class change. In the second unsent real DM, the phrase appeared once
    and the focused accessibility node failed its identity check at 62 ms.
-   Proposed: use the signed editor to compare a node change on the original
-   served field with a genuine focus switch. Preserve all precommit checks
-   and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-20--focused-node-mismatch-after-karrot-insert).
+   The signed editor reproduced the same node-identity refusal for both a
+   changed virtual node and a real switch to a lookalike field. The later
+   input-session generation changed only in the switch case. A proposed
+   passive timing check could establish when the writer sees that change.
+   Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
    Instagram comments remain open. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
 

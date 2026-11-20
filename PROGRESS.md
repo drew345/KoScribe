@@ -1,6 +1,12 @@
 # Current progress
 
-Updated: 2026-11-20 (Asia/Seoul).
+Updated: 2026-11-21 (Asia/Seoul).
+
+## November 21 signed-editor comparison
+
+**KoScribe reported the same failed check whether focus stayed in the original editor or moved to a lookalike.** In one case the original editor retained the phrase, end caret and active connection while its accessibility node changed. In the other, the original received the phrase and focus moved to a separate field preloaded with matching text and caret. That second field received zero commits. Both runs stopped at `READ_BEFORE_IPC / NODE_IDENTITY` with one write and terminal uncertainty. The later service snapshot showed an unchanged input-session generation in the first case and a new generation in the second. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
+
+The signed-editor comparison is complete. The daily build and SwiftKey were verified after restoration. A possible follow-up is to timestamp input-session changes alongside the stop using a passive observer in the signed editor. This would test whether the difference arrives in time to explain a stop. Keep the one-write rule and preserve the uncertain result.
 
 ## November 21 morning handoff
 

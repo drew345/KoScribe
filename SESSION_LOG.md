@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Signed editor compared a node change with a real focus switch
+
+Both cases delivered the phrase to the original field exactly once with the caret at the end. Each stopped on the same focused-node identity check. Only the lookalike switch showed a newer input-session generation when sampled afterward. Its first setup stopped before Insert on unequal bounds. The corrected fixture ran the outstanding case, and the daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
+
 ## 2026-11-20 — Overnight handoff for November 21
 
 Stopped with two user-observed, single-insertion successes in unsent Karrot DMs and the daily build restored. The second receipt isolated the focused-node mismatch after the write. The next experiment is a paired comparison in the signed editor, with independent evidence of the destination in each case. Preparation and testing are pending. [Morning plan and restart prompt](PROGRESS.md#november-21-morning-handoff).

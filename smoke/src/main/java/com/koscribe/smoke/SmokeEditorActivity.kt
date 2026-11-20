@@ -29,6 +29,7 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.lang.ref.WeakReference
@@ -81,6 +82,7 @@ class SmokeEditorActivity : Activity() {
     private lateinit var fixtureRoot: LinearLayout
     private lateinit var heading: TextView
     private lateinit var messageEditor: EditText
+    private var relativeNodePairFrame: FrameLayout? = null
     private var probeLogicalEpoch = 0
 
     /** Fixture-only oracle; the product cannot read this logical target marker. */
@@ -239,10 +241,10 @@ class SmokeEditorActivity : Activity() {
         }
         if (intent.getBooleanExtra(EXTRA_MANUAL_RESULT_FIXTURE, false))
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
-        if (relativeFixtureRequested())
-            root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
         if (relativeNodePairMode() == "LOOKALIKE_SWITCH")
-            root.addView(relativeNodePairAlternateField(), LinearLayout.LayoutParams(-1, -2))
+            root.addView(createRelativeNodePairFrame(), relativeNodePairLayoutParams())
+        else if (relativeFixtureRequested())
+            root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
         if (composedFixtures()) {
             root.addView(composedEditor(R.id.local_composed_match_editor, false),
                 LinearLayout.LayoutParams(-1, -2))
@@ -302,26 +304,37 @@ class SmokeEditorActivity : Activity() {
             if (manualTarget == null) fixtureRoot.addView(manualResultTargetField(),
                 LinearLayout.LayoutParams(-1, -2))
         } else if (manualTarget != null) fixtureRoot.removeView(manualTarget)
-        val relativeRead = relativeReadEditor()
-        if (relativeFixtureRequested()) {
-            val configured = relativeRead as? RelativeReadEditor
-            if (configured == null || configured.observeCommits != relativeInsertFixture() ||
-                configured.acknowledgeWithoutChange != relativeAckWithoutChange() ||
-                configured.hiddenSelectedSuffix != relativeHiddenSuffix() ||
-                configured.postcommitClassDrift != relativePostcommitClassDrift() ||
-                configured.nodePairMode != relativeNodePairMode()) {
-                val index = if (relativeRead == null) fixtureRoot.childCount else
-                    fixtureRoot.indexOfChild(relativeRead)
-                if (relativeRead != null) fixtureRoot.removeView(relativeRead)
-                fixtureRoot.addView(relativeReadField(), index,
-                    LinearLayout.LayoutParams(-1, -2))
-            }
-        } else if (relativeRead != null) fixtureRoot.removeView(relativeRead)
-        val nodePairAlternate = relativeNodePairAlternateEditor()
         if (relativeNodePairMode() == "LOOKALIKE_SWITCH") {
-            if (nodePairAlternate == null) fixtureRoot.addView(relativeNodePairAlternateField(),
-                LinearLayout.LayoutParams(-1, -2))
-        } else if (nodePairAlternate != null) fixtureRoot.removeView(nodePairAlternate)
+            if (relativeNodePairFrame?.parent !== fixtureRoot) {
+                val direct = relativeReadEditor()?.takeIf { it.parent === fixtureRoot }
+                val index = if (direct == null) fixtureRoot.childCount else
+                    fixtureRoot.indexOfChild(direct)
+                if (direct != null) fixtureRoot.removeView(direct)
+                fixtureRoot.addView(createRelativeNodePairFrame(), index,
+                    relativeNodePairLayoutParams())
+            }
+        } else {
+            relativeNodePairFrame?.takeIf { it.parent === fixtureRoot }
+                ?.let(fixtureRoot::removeView)
+            relativeNodePairFrame = null
+            val relativeRead = relativeReadEditor()
+            if (relativeFixtureRequested()) {
+                val configured = relativeRead as? RelativeReadEditor
+                if (configured == null || configured.observeCommits != relativeInsertFixture() ||
+                    configured.acknowledgeWithoutChange != relativeAckWithoutChange() ||
+                    configured.hiddenSelectedSuffix != relativeHiddenSuffix() ||
+                    configured.postcommitClassDrift != relativePostcommitClassDrift() ||
+                    configured.nodePairMode != relativeNodePairMode()) {
+                    val index = if (relativeRead == null) fixtureRoot.childCount else
+                        fixtureRoot.indexOfChild(relativeRead)
+                    if (relativeRead != null) fixtureRoot.removeView(relativeRead)
+                    fixtureRoot.addView(relativeReadField(), index,
+                        LinearLayout.LayoutParams(-1, -2))
+                }
+            } else if (relativeRead != null) fixtureRoot.removeView(relativeRead)
+            relativeNodePairAlternateEditor()?.takeIf { it.parent === fixtureRoot }
+                ?.let(fixtureRoot::removeView)
+        }
         val protectedField = fixtureRoot.findViewById<EditText>(R.id.local_protected_editor)
         if (manual || intent.getBooleanExtra(EXTRA_OMIT_PROTECTED_EDITOR, false)) {
             if (protectedField != null) fixtureRoot.removeView(protectedField)
@@ -408,6 +421,17 @@ class SmokeEditorActivity : Activity() {
 
     private fun relativeFixtureRequested(): Boolean = relativeInsertFixture() ||
         intent.getBooleanExtra(EXTRA_RELATIVE_READ_FIXTURE, false)
+
+    private fun relativeNodePairLayoutParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(-1, (96 * resources.displayMetrics.density + 0.5f).toInt())
+
+    private fun createRelativeNodePairFrame(): FrameLayout = FrameLayout(this).apply {
+        isFocusable = false
+        isFocusableInTouchMode = false
+        addView(relativeReadField(), FrameLayout.LayoutParams(-1, -1))
+        addView(relativeNodePairAlternateField(), FrameLayout.LayoutParams(-1, -1))
+        relativeNodePairFrame = this
+    }
 
     private fun relativeReadField(): EditText = RelativeReadEditor(this, relativeInsertFixture(),
         relativeAckWithoutChange(), relativeHiddenSuffix(), relativePostcommitClassDrift(),
@@ -537,15 +561,6 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
             position[0], position[1], position[0] + width, position[1] + height)
     }
 
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        if (!nodePairAlternate) return
-        val original = (context as? SmokeEditorActivity)?.relativeReadEditor() ?: return
-        // Both views remain real, separate editors, but occupy the same on-screen rectangle.
-        translationX = (original.left - left).toFloat()
-        translationY = (original.top - top).toFloat()
-    }
-
     /** Prepare the hidden second EditText before the one-write trial starts. */
     fun seedNodePairAlternate(expected: String): Boolean {
         if (!nodePairAlternate || nodePairMode != "LOOKALIKE_SWITCH" ||
@@ -631,8 +646,9 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                     nodePairTransition = "UNAPPLIED"
                 } else {
                     alternate.visibility = View.VISIBLE
-                    nodePairTransition = if (alternate.requestFocus() && alternate.isFocused &&
-                        !isFocused) "APPLIED" else "UNAPPLIED"
+                    val switched = alternate.requestFocus() && alternate.isFocused && !isFocused
+                    if (switched) visibility = View.INVISIBLE
+                    nodePairTransition = if (switched) "APPLIED" else "UNAPPLIED"
                 }
             }
         } }

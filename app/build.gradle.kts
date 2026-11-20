@@ -79,6 +79,19 @@ val karrotManualTrial = providers.gradleProperty("koscribeKarrotManualTrial").or
 require(karrotManualTrial in setOf("true", "false")) {
     "koscribeKarrotManualTrial must be true or false"
 }
+val instagramReviewNoWrite = providers.gradleProperty("koscribeInstagramReviewNoWrite").orElse("false").get()
+require(instagramReviewNoWrite in setOf("true", "false")) {
+    "koscribeInstagramReviewNoWrite must be true or false"
+}
+require(instagramReviewNoWrite != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    karrotManualTrial == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Instagram review observation requires API-free REVIEW with every other experiment and destination writer disabled"
+}
 require(karrotManualTrial != "true" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
     relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
@@ -153,6 +166,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", relativeEmptyCompare)
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", karrotReadOnlyDecision)
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
+            buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", instagramReviewNoWrite)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -170,6 +184,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", "false")
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", "false")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
+            buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", "false")
         }
     }
 

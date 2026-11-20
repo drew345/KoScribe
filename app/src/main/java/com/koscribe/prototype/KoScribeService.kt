@@ -71,6 +71,170 @@ class KoScribeService : AccessibilityService() {
     private val guard = SessionGuard()
     private val startupExperiment = StartupExperiment.configured
     private val main = Handler(Looper.getMainLooper())
+    private val instagramObserver = InstagramReviewObserver()
+    private val instagramPackage = "com.instagram.android"
+
+    /** DUMP arm declares the selected surface and an empty Instagram composer. */
+    private fun armInstagramReview(surface: InstagramReviewObserver.Surface): String {
+        if (!InstagramReviewNoWriteMode.enabled || !serviceConnected ||
+            startupExperiment != StartupExperiment.REVIEW) return "OFF"
+        if (!main.post {
+                if (instagramObserver.phase() != "IDLE" || unboundRecording.current() != null ||
+                    unboundDraft.current() != null || draftReviewOwner != null ||
+                    (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+                    instagramObserver.failed("BUSY_OR_LOCKED")
+                    return@post
+                }
+                val foregroundPackage = runCatching {
+                    windows.filter {
+                        it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+                    }.singleOrNull()?.getRoot(0)?.packageName?.toString()
+                }.getOrNull()
+                if (foregroundPackage != instagramPackage) {
+                    instagramObserver.failed("FOREGROUND_NOT_INSTAGRAM")
+                    return@post
+                }
+                val baseline = safeInstagramSample()
+                instagramObserver.arm(surface, baseline)
+                if (baseline.code == "SWIFTKEY_NOT_SELECTED") {
+                    instagramObserver.failed("SWIFTKEY_NOT_SELECTED")
+                    return@post
+                }
+                if (baseline.code == "NODE_NONEMPTY_NO_CONNECTION_READ" ||
+                    baseline.code == "CONTEXT_NOT_EMPTY" ||
+                    baseline.code == "OBS_EXPECTED_NONEMPTY") {
+                    instagramObserver.failed("DECLARED_FIELD_NONEMPTY")
+                    return@post
+                }
+                val recording = unboundRecording.begin(OutputMode.ENGLISH)
+                if (recording == null) {
+                    instagramObserver.failed("DRAFT_SETUP")
+                    return@post
+                }
+                // No microphone or recording UI: the existing draft/review return runs normally.
+                beginDraftReview(recording.id, OutputMode.ENGLISH)
+                val draft = unboundDraft.current()
+                if (draft?.phase == UnboundDraftState.Phase.REVIEW)
+                    instagramObserver.opened(draft.id)
+                else instagramObserver.failed("REVIEW_LAUNCH")
+            }) return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
+
+    /** Reuses normal manual editor checks with a reduced 1/1 content read. */
+    private fun sampleInstagramEditor(restrictToBaseline: Boolean = false): InstagramReviewObserver.Sample {
+        if (!serviceConnected ||
+            (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked ||
+            !(getSystemService(POWER_SERVICE) as PowerManager).isInteractive)
+            return InstagramReviewObserver.Sample("SERVICE_OR_SCREEN_UNAVAILABLE")
+        if (!karrotDecisionSwiftKey())
+            return InstagramReviewObserver.Sample("SWIFTKEY_NOT_SELECTED")
+        val method = inputMethod as? TrackingInputMethod
+        val generation = if (method?.currentInputStarted == true) method.generation else -1
+        val focused = windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }.singleOrNull() ?: return InstagramReviewObserver.Sample("FOCUSED_WINDOW_UNKNOWN",
+            generation = generation)
+        val root = focused.getRoot(0)
+            ?: return InstagramReviewObserver.Sample("ROOT_UNKNOWN", generation = generation)
+        if (root.packageName?.toString() != instagramPackage)
+            return InstagramReviewObserver.Sample("FOREGROUND_OTHER", generation = generation)
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return InstagramReviewObserver.Sample("FOCUS_UNKNOWN", generation = generation)
+        val info = method?.currentInputEditorInfo
+        val key = InstagramReviewObserver.Key(focused.id, node.hashCode(),
+            node.viewIdResourceName, node.className?.toString() ?: "UNKNOWN",
+            info?.fieldId ?: -1, info?.inputType ?: -1)
+        val caret = when {
+            node.textSelectionStart < 0 || node.textSelectionEnd < 0 -> "UNKNOWN"
+            node.textSelectionStart != node.textSelectionEnd -> "RANGE"
+            node.textSelectionStart == 0 -> "ZERO"
+            else -> "NONZERO"
+        }
+        if (restrictToBaseline) {
+            val original = instagramObserver.baselineKey()
+            if (original == null)
+                return InstagramReviewObserver.Sample("BASELINE_FIELD_UNKNOWN_NO_READ",
+                    key, generation, caret)
+            if (key != original)
+                return InstagramReviewObserver.Sample("FIELD_KEY_CHANGED_NO_READ",
+                    key, generation, caret)
+        }
+        if (node.packageName?.toString() != instagramPackage || !node.isEditable ||
+            !node.isFocused || !node.isEnabled || node.isPassword ||
+            info == null || info.packageName != instagramPackage || !safeInputType(info.inputType)) {
+            val bits = (if (node.isFocused) 1 else 0) +
+                (if (node.isEditable) 2 else 0) +
+                (if (node.isEnabled) 4 else 0) +
+                (if (info?.packageName == instagramPackage) 8 else 0) +
+                (if (method?.currentInputStarted == true) 16 else 0)
+            return InstagramReviewObserver.Sample("FOCUS_UNSAFE_BITS_" + bits,
+                key, generation, caret)
+        }
+        val currentWindow = windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }.singleOrNull()
+        val currentRoot = currentWindow?.getRoot(0)
+        if (method == null || !method.currentInputStarted || method.generation != generation ||
+            method.currentInputEditorInfo !== info || method.currentInputConnection == null ||
+            currentWindow?.id != focused.id || currentRoot != root ||
+            currentRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != node)
+            return InstagramReviewObserver.Sample("SOURCE_CHANGED_BEFORE_READ",
+                key, generation, caret)
+        // Stop before the connection read if the user-confirmed empty node is populated.
+        if (!node.isShowingHintText && (node.text?.length ?: 0) != 0)
+            return InstagramReviewObserver.Sample("NODE_NONEMPTY_NO_CONNECTION_READ",
+                key, generation, caret, "NONEMPTY")
+        val observed = observeEditor(beforeCount = 1, afterCount = 1,
+            requiredPackage = instagramPackage,
+            expectedInstagram = InstagramExpected(root, node, generation, info))
+            ?: return InstagramReviewObserver.Sample("OBS_" + observationCode.name,
+                key, generation, caret,
+                if (observationCode == ObservationCode.EXPECTED_NONEMPTY) "NONEMPTY" else "UNREAD")
+        val snapshot = observed.snapshot
+        val observedKey = InstagramReviewObserver.Key(snapshot.windowId,
+            observed.node.hashCode(), snapshot.viewId, snapshot.className,
+            snapshot.editorFieldId, snapshot.inputType)
+        if (observedKey != key || observed.generation != generation)
+            return InstagramReviewObserver.Sample("SOURCE_CHANGED_AFTER_READ",
+                observedKey, observed.generation, caret)
+        val empty = snapshot.surroundingText.isEmpty() && snapshot.offset == 0 &&
+            snapshot.selectionStart == 0 && snapshot.selectionEnd == 0
+        return InstagramReviewObserver.Sample(if (empty) "EMPTY_READY" else "CONTEXT_NOT_EMPTY",
+            key, observed.generation, if (snapshot.selectionStart == 0) "ZERO" else "NONZERO",
+            if (empty) "EMPTY" else "NONEMPTY")
+    }
+
+    private fun safeInstagramSample(restrictToBaseline: Boolean = false): InstagramReviewObserver.Sample =
+        runCatching { sampleInstagramEditor(restrictToBaseline) }
+            .getOrElse { InstagramReviewObserver.Sample("PROVIDER_QUERY_FAILED") }
+
+    private fun checkInstagramRefocus(): String {
+        if (!InstagramReviewNoWriteMode.enabled) return "OFF"
+        if (!main.post {
+                val id = instagramObserver.draftId()
+                if (instagramObserver.phase() == "SETTLED" &&
+                    instagramObserver.selectedSurface() == InstagramReviewObserver.Surface.COMMENT &&
+                    id != null && unboundDraft.current()?.let {
+                        it.id == id && it.phase == UnboundDraftState.Phase.READY
+                    } == true && serviceConnected &&
+                    !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked)
+                    instagramObserver.refocus(safeInstagramSample(restrictToBaseline = true))
+            })
+            return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
+
+    private fun clearInstagramReview(): String {
+        if (!InstagramReviewNoWriteMode.enabled) return "OFF"
+        if (!main.post {
+                instagramObserver.draftId()?.let { id ->
+                    if (unboundDraft.current()?.id == id) endDraft(id, "OBSERVER_CLEAR")
+                }
+                instagramObserver.clear()
+            }) return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
     private var probeInputRestarting = false
     private fun captureSurfaceProbeTarget(): ReviewSurfaceProbe.Target? = runCatching {
         observeEditor(requiredPackage = ReviewSurfaceProbe.FIXTURE)?.let {
@@ -2575,7 +2739,8 @@ class KoScribeService : AccessibilityService() {
         PROTECTED_OR_NON_TEXT_NODE, SURROUNDING_UNAVAILABLE, UNKNOWN_TEXT_OFFSET,
         SELECTION_NOT_COLLAPSED, NODE_CARET_MISMATCH, POSTCOMMIT_REFRESH_FAILED,
         POSTCOMMIT_TARGET_CHANGED, ACTIVE_COMPOSITION,
-        CALLBACK_CARET_MISMATCH, NODE_CLASS_UNKNOWN, SNAPSHOT_INVALID, READY
+        CALLBACK_CARET_MISMATCH, NODE_CLASS_UNKNOWN, SNAPSHOT_INVALID,
+        EXPECTED_SOURCE_CHANGED, EXPECTED_NONEMPTY, READY
     }
     @Volatile
     private var observationCode = ObservationCode.NOT_CHECKED
@@ -2803,6 +2968,31 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == "--instagram-observe-dm-arm") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" +
+                armInstagramReview(InstagramReviewObserver.Surface.DM))
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-comment-arm") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" +
+                armInstagramReview(InstagramReviewObserver.Surface.COMMENT))
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-refocus-check") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" + checkInstagramRefocus())
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-clear") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" + clearInstagramReview())
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-status") {
+            writer.println(if (InstagramReviewNoWriteMode.enabled)
+                instagramObserver.status() +
+                    " SERVICE_CAPTURES=$destinationCaptureCount SERVICE_COMMITS=$commitRequestCount"
+                else "INSTAGRAM_REVIEW_OBSERVER_V1 DISABLED")
+            return
+        }
         if (KarrotManualTrialMode.enabled) {
             writer.println(karrotTrialStatus.get())
             return
@@ -5055,6 +5245,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     fun requestInsert(id: String, owner: Any, output: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (pendingId != id) return
         if (startupExperiment != StartupExperiment.OFF) {
             invalidate(id, "EXPERIMENT_INSERT_BLOCKED")
@@ -5119,6 +5310,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startMode(mode: OutputMode) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (BuildConfig.STABLE_OVERLAY_AUTO) { startStableSample(mode); return }
         if (ReviewSurfaceProbeMode.enabled) {
             if (surfaceProbe.active) return
@@ -5252,6 +5444,7 @@ class KoScribeService : AccessibilityService() {
 
     /** Debug-only destination-free session. No target APIs are called until a later explicit action. */
     private fun startUnboundRecording(mode: OutputMode) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (BuildConfig.SPEECH_INPUT) {
@@ -6030,6 +6223,15 @@ class KoScribeService : AccessibilityService() {
             endDraft(id, "REVIEW_EXIT_WITHOUT_CONFIRMATION")
             return
         }
+        if (InstagramReviewNoWriteMode.enabled && instagramObserver.draftId() == id &&
+            instagramObserver.phase() == "REVIEW") {
+            instagramObserver.returnedImmediate(id, safeInstagramSample(restrictToBaseline = true))
+            main.postDelayed({
+                if (instagramObserver.draftId() == id &&
+                    instagramObserver.phase() == "RETURN_IMMEDIATE")
+                    instagramObserver.returnedSettled(id, safeInstagramSample(restrictToBaseline = true))
+            }, 250L)
+        }
         if (originalIntent != null &&
             originalIntent.policy.phase != OriginalDestinationIntent.Phase.RETURNING)
             clearAutoIntent("REVIEW_RETURN_NOT_ARMED")
@@ -6050,7 +6252,9 @@ class KoScribeService : AccessibilityService() {
         }
         experimentPhase = "REVIEW_READY"
         val automaticFallback = autoFallbackDraftId == id
-        status = if (automaticFallback)
+        status = if (InstagramReviewNoWriteMode.enabled)
+            "Read-only observation complete. Cancel to clear."
+        else if (automaticFallback)
             "Automatic insertion unavailable. Choose the field, then tap Insert."
         else if (originalIntent != null) "Checking original destination…"
         else "Tap the intended field, then Insert, or Copy & close."
@@ -6156,6 +6360,8 @@ class KoScribeService : AccessibilityService() {
 
     private fun endDraft(id: String, reason: String, completed: Boolean = false) {
         if (!unboundDraft.end(id)) return
+        if (InstagramReviewNoWriteMode.enabled && instagramObserver.draftId() == id)
+            instagramObserver.ended(reason)
         if (autoFallbackDraftId == id) autoFallbackDraftId = null
         if (autoForDraft(id) != null) clearAutoIntent(if (completed) "DRAFT_COMPLETED" else "DRAFT_ENDED")
         cancelTranslationJob()
@@ -6180,6 +6386,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyDraft(id: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination != null || resultEdit != null) return
@@ -6328,6 +6535,7 @@ class KoScribeService : AccessibilityService() {
 
     /** A click owns one short transaction; no prior recording/review target is inherited. */
     private fun insertDraft(draftId: String, automatic: OriginalWriteBinding? = null) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (resultEdit != null) return
@@ -6487,6 +6695,7 @@ class KoScribeService : AccessibilityService() {
 
     private fun requestFreshCommit(transaction: FreshDestination, result: String,
         connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.let { it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
@@ -6518,6 +6727,7 @@ class KoScribeService : AccessibilityService() {
             commitRequestCount++
             note("FRESH_COMMIT_REQUESTED_ONCE")
             if (RelativeEmptyReplayMode.enabled) return
+            if (InstagramReviewNoWriteMode.enabled) return
             connection.commitText(result, 1, null)
         } catch (_: Exception) {
             finishUncertain(transaction, "COMMIT_EXCEPTION")
@@ -7027,6 +7237,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun attemptInsertion(id: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != id) return
@@ -7087,6 +7298,7 @@ class KoScribeService : AccessibilityService() {
             try {
                 note("COMMIT_REQUESTED_ONCE")
                 if (RelativeEmptyReplayMode.enabled) return
+                if (InstagramReviewNoWriteMode.enabled) return
                 connection.commitText(session.result!!, 1, null)
                 status = if (observed?.compositionState == CompositionState.UNKNOWN)
                     "Commit requested once; composition state was unreported. Check the editor before further input. KoScribe never sends."
@@ -7114,9 +7326,17 @@ class KoScribeService : AccessibilityService() {
         val windowChildren: ChildWindowSnapshot?
     )
 
+    private data class InstagramExpected(
+        val root: AccessibilityNodeInfo,
+        val node: AccessibilityNodeInfo,
+        val generation: Int,
+        val info: EditorInfo
+    )
+
     private fun observeEditor(beforeCount: Int = 64, afterCount: Int = 64,
         postCommit: Boolean = false, requiredPackage: String? = if (BuildConfig.STABLE_OVERLAY_AUTO)
-            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false): Observation? {
+            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false,
+        expectedInstagram: InstagramExpected? = null): Observation? {
         if (startupExperiment == StartupExperiment.RESELECT) destinationCaptureCount++
         observationCode = ObservationCode.NOT_CHECKED
         editorMismatchDetail = "NONE"
@@ -7202,10 +7422,21 @@ class KoScribeService : AccessibilityService() {
             root.packageName?.toString() != requiredPackage ||
             focus.packageName?.toString() != requiredPackage))
             return mismatch("REQUIRED_SESSION_BEFORE_READ")
+        if (expectedInstagram != null) {
+            if (root != expectedInstagram.root || focus != expectedInstagram.node ||
+                method.generation != expectedInstagram.generation ||
+                info !== expectedInstagram.info || !method.currentInputStarted ||
+                !focus.isFocused || !focus.isEditable || focus.isPassword)
+                return refuse(ObservationCode.EXPECTED_SOURCE_CHANGED)
+            if (!focus.isShowingHintText && !focus.text.isNullOrEmpty())
+                return refuse(ObservationCode.EXPECTED_NONEMPTY)
+        }
         val surrounding = try {
             connection.getSurroundingText(beforeCount, afterCount,
                 InputConnection.GET_TEXT_WITH_STYLES)
         } catch (_: Exception) { null } ?: return refuse(ObservationCode.SURROUNDING_UNAVAILABLE)
+        if (expectedInstagram != null && surrounding.text.isNotEmpty())
+            return refuse(ObservationCode.EXPECTED_NONEMPTY)
         if (requiredPackage != null) {
             // The accessor creates new connection wrappers: compare the served session, not wrappers.
             if (!method.currentInputStarted || method.generation != observedGeneration ||
@@ -7356,6 +7587,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyRecovery() {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (startupExperiment != StartupExperiment.OFF) return
@@ -7807,7 +8039,9 @@ class KoScribeService : AccessibilityService() {
                 gravity = Gravity.CENTER_VERTICAL
             }, LinearLayout.LayoutParams(-1, dp(25)))
             body.addView(TextView(this).apply {
-                text = if (resultDraft.phase == UnboundDraftState.Phase.READY)
+                text = if (InstagramReviewNoWriteMode.enabled)
+                    "Read-only observation. Cancel after collecting status."
+                else if (resultDraft.phase == UnboundDraftState.Phase.READY)
                     "Check field and cursor before Insert."
                     else "Insert is unavailable. Use Copy & close or Cancel."
                 textSize = 11f
@@ -7834,7 +8068,8 @@ class KoScribeService : AccessibilityService() {
                         LinearLayout.LayoutParams(-1, 0, 1f))
                 else resultControls.addView(body)
             }
-            if (resultDraft.phase == UnboundDraftState.Phase.READY)
+            if (resultDraft.phase == UnboundDraftState.Phase.READY &&
+                !InstagramReviewNoWriteMode.enabled)
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
                     Color.WHITE, size = 14f) {
                     if (!manualResult || currentPanel()) insertDraft(resultDraft.id)
@@ -7842,7 +8077,8 @@ class KoScribeService : AccessibilityService() {
                     id = R.id.ready_insert
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
             val secondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
+            if (!InstagramReviewNoWriteMode.enabled)
+                secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
                 0xFF245D55.toInt(), size = 12f) {
                 if (!manualResult || currentPanel()) copyDraft(resultDraft.id)
             }.apply {

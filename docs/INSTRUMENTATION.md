@@ -1,5 +1,14 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Instagram DM and post-comment review return, writes disabled
+
+Use the isolated debug configuration `-PkoscribeStartupArm=REVIEW -PkoscribeInstagramReviewNoWrite=true`. The observer uses the real English review screen and its Confirm English action with a fixed sample. Each surface is identified by the user's choice. Keep SwiftKey selected. Check the installed daily APK and prepare its verified restore before installing the observer in place.
+
+1. Ask the user to focus an already-empty Instagram DM with SwiftKey visible. After confirmation, request `--instagram-observe-dm-arm` through the KoScribe service dump. The arm samples the baseline and opens KoScribe review. Have the user tap **Confirm English** and leave the Instagram field untouched.
+2. Save the code-only `--instagram-observe-status` receipt after `SETTLED`. Compare the baseline with the review Activity stop callback and the delayed return sample. Clear the observer's own result with `--instagram-observe-clear` and verify `IDLE` before changing surfaces.
+3. Repeat with `--instagram-observe-comment-arm` in an already-empty top-level comment composer under a post. After saving the untouched return receipt, ask for one tap in the same field. Request `--instagram-observe-refocus-check` once and save the result. Record missing field identity or a changed destination explicitly.
+4. Verify the actual destination capture and write request counters, clear the diagnostic and restore the daily APK in place. These observations cover initial field recognition. Successful recognition alone does not establish full precommit or postcommit behavior.
+
 ## Paired postcommit node-identity check in the signed editor
 
 Use the verified signed relative-insert writer from the November 20 signed-editor test (`identity-writer-signed.apk`, SHA-256 `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA`). Build and sign `:smoke:assembleDebug` from the paired fixture. Verify both signing identities, the helper payload and the daily restore APK before installing in place on the A35 with SwiftKey selected.

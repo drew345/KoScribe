@@ -47,6 +47,7 @@ class RelativeEmptyInsertSmokeTest {
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
         "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
         "relativeInsertPostcommitMetadataReady",
+        "relativeInsertNodeDriftReady", "relativeInsertLookalikeReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -172,6 +173,14 @@ class RelativeEmptyInsertSmokeTest {
                 args.getString("class") ==
                     "com.koscribe.smoke.RelativeEmptyInsertSmokeTest#" +
                     "appliedCommitWithPostcommitClassDriftStaysTerminal")
+        for ((flag, method) in listOf(
+            "relativeInsertNodeDriftReady" to "sameServedEditorChangesFocusedNodeAfterOneInsert",
+            "relativeInsertLookalikeReady" to "lookalikeFieldTakesFocusAfterOneInsert")) {
+            if (args.getString(flag) == "true")
+                assertTrue("NODE_PAIR_REQUIRES_SOLE_METHOD_$flag",
+                    args.getString("class") ==
+                        "com.koscribe.smoke.RelativeEmptyInsertSmokeTest#$method")
+        }
         assertTrue("WRONG_FIXTURE_PACKAGE", instrumentation.context.packageName == fixturePackage)
         val compare = args.getString("relativeEmptyCompareReady") == "true" ||
             args.getString("relativeEmptyTapReady") == "true"
@@ -1146,6 +1155,208 @@ class RelativeEmptyInsertSmokeTest {
         report("POSTCOMMIT_CLASS_DRIFT_TERMINAL")
     }
 
+    /** Same served EditText/Editable/InputConnection, but a new focused virtual node. */
+    @Test fun sameServedEditorChangesFocusedNodeAfterOneInsert() {
+        only("relativeInsertNodeDriftReady")
+        comparePostcommitNodePair("NODE_DRIFT")
+    }
+
+    /** The original receives the write, then a distinct matching field becomes active. */
+    @Test fun lookalikeFieldTakesFocusAfterOneInsert() {
+        only("relativeInsertLookalikeReady")
+        comparePostcommitNodePair("LOOKALIKE_SWITCH")
+    }
+
+    private fun comparePostcommitNodePair(mode: String) {
+        val fixture = launchFixture(false, freshlyConstructed = true,
+            nodeDrift = mode == "NODE_DRIFT", lookalikeSwitch = mode == "LOOKALIKE_SWITCH")
+        val before = productState()
+        prepareEditedResult(before)
+        if (mode == "LOOKALIKE_SWITCH") instrumentation.runOnMainSync {
+            assertTrue("NODE_PAIR_ALTERNATE_SEED_FAILED",
+                fixture.activity.seedRelativeNodePairAlternate(saved))
+        }
+        chooseMaskedTarget(fixture)
+        assertNoWrites(before, fixture)
+        val prior = relative()
+        var baseline: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var originalEditable: Editable? = null
+        var alternateView: EditText? = null
+        instrumentation.runOnMainSync {
+            baseline = fixture.activity.relativeNodePairSnapshot()
+            originalEditable = fixture.target.text
+            alternateView = fixture.activity.relativeNodePairAlternateEditor()
+            assertTrue("NODE_PAIR_SOURCE_CHANGED_BEFORE_INSERT",
+                fixture.source.text.toString() == sourceText)
+        }
+        val initial = baseline ?: throw AssertionError("NODE_PAIR_FIXTURE_BASELINE_MISSING")
+        assertTrue("NODE_PAIR_BASELINE_WRONG", initial.mode == mode &&
+            initial.transition == "WAITING" && initial.original.text.isEmpty() &&
+            initial.original.selectionStart == 0 && initial.original.selectionEnd == 0 &&
+            initial.original.focused && initial.original.inputActive &&
+            initial.original.attached && initial.original.commitCalls == 0 &&
+            initial.original.appliedCommits == 0 &&
+            initial.original.currentConnectionId > 0 &&
+            initial.original.connectionCreates > initial.original.connectionCloses &&
+            (mode != "LOOKALIKE_SWITCH" || initial.alternate?.let {
+                it.text == saved && it.selectionStart == saved.length &&
+                    it.selectionEnd == saved.length && !it.focused && !it.inputActive &&
+                    it.fixtureSeedCount == 1 && it.commitCalls == 0 && it.appliedCommits == 0
+            } == true))
+        val nodeBefore = sampleNodePairAccessibility()
+        val initialGeometrySame = mode != "LOOKALIKE_SWITCH" || initial.alternate?.let {
+            sameNodePairBounds(initial.original, it)
+        } == true
+        nodePairReceipt(mode, "BASELINE", initial, before, prior, nodeBefore, null)
+        if (nodeBefore == null || !initialGeometrySame) {
+            nodePairOutcome(mode, if (nodeBefore == null)
+                "INCONCLUSIVE_ACCESSIBILITY_BASELINE" else "INCONCLUSIVE_GEOMETRY_BASELINE")
+            return
+        }
+        val insert = await("NODE_PAIR_INSERT_CONTROL_NOT_READY") {
+            ownId("ready_insert")?.takeIf(::usable)
+        }
+        assertTrue("NODE_PAIR_TARGET_CHANGED_BEFORE_INSERT", maskedTargetReady(fixture) &&
+            fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+            productState().commits == before.commits)
+        nodePairReceipt(mode, "BEFORE_ONE_INSERT", initial, before, prior, nodeBefore, null)
+        // This is the only guarded Insert action in this independently armed case.
+        val clicked = runCatching {
+            insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrNull()
+        var latest: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        instrumentation.runOnMainSync { latest = fixture.activity.relativeNodePairSnapshot() }
+        nodePairReceipt(mode, "ACTION_RETURNED_${if (clicked == true) "TRUE" else "AMBIGUOUS"}",
+            latest, null, null, nodeBefore, null)
+        val localDeadline = SystemClock.elapsedRealtime() + 1_000L
+        while (latest?.transition == "WAITING" &&
+            SystemClock.elapsedRealtime() < localDeadline) {
+            SystemClock.sleep(40)
+            instrumentation.runOnMainSync { latest = fixture.activity.relativeNodePairSnapshot() }
+        }
+        // The receiver's truth leaves the fixture before any service dump can block.
+        nodePairReceipt(mode, "LOCAL_TRANSITION", latest, null, null,
+            nodeBefore, sampleNodePairAccessibility())
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        var productAfter: Product? = null
+        var statusAfter: Relative? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            productAfter = runCatching { productState() }.getOrNull()
+            statusAfter = runCatching { relative() }.getOrNull()
+            if (productAfter != null && statusAfter != null &&
+                statusAfter.word("STATE") in setOf("REFUSED", "UNCERTAIN", "CONFIRMED") &&
+                (productAfter.captures > before.captures ||
+                    productAfter.commits > before.commits)) break
+            SystemClock.sleep(80)
+        }
+        // Let a posted fixture transition and terminal UI settle; never click Insert again.
+        SystemClock.sleep(400)
+        instrumentation.runOnMainSync { latest = fixture.activity.relativeNodePairSnapshot() }
+        nodePairReceipt(mode, "LOCAL_FINAL", latest, null, null,
+            nodeBefore, sampleNodePairAccessibility())
+        productAfter = runCatching { productState() }.getOrNull()
+        statusAfter = runCatching { relative() }.getOrNull()
+        val truth = latest
+        val observed = sampleNodePairAccessibility()
+        nodePairReceipt(mode, "AFTER_ONE_INSERT", truth, productAfter, statusAfter,
+            nodeBefore, observed)
+        val finalProduct = productAfter
+        val finalStatus = statusAfter
+        if (truth == null || finalProduct == null || finalStatus == null) {
+            nodePairOutcome(mode, "INCONCLUSIVE_MISSING_RECEIPT")
+            return
+        }
+        val alternate = truth.alternate
+        val calls = truth.original.commitCalls + (alternate?.commitCalls ?: 0)
+        val applied = truth.original.appliedCommits + (alternate?.appliedCommits ?: 0)
+        assertTrue("NODE_PAIR_MORE_THAN_ONE_WRITE", calls in 0..1 && applied in 0..1 &&
+            finalProduct.commits in before.commits..(before.commits + 1) &&
+            finalProduct.captures in before.captures..(before.captures + 1))
+        if (calls == 1 || finalProduct.commits == before.commits + 1) {
+            val controls = sampleTerminalResultUi()
+            assertTrue("NODE_PAIR_ATTEMPT_REEXPOSED_WRITE_CONTROL_${controls.flags()}",
+                !controls.insertUsable && !controls.editUsable)
+        }
+        if (calls != 1 || applied != 1 || clicked != true) {
+            nodePairOutcome(mode, "INCONCLUSIVE_EARLIER_STOP_OR_ACTION_RETURN")
+            return
+        }
+        assertTrue("NODE_PAIR_WRONG_COMMIT_RECIPIENT", truth.original.commitCalls == 1 &&
+            truth.original.appliedCommits == 1 && (alternate?.commitCalls ?: 0) == 0 &&
+            (alternate?.appliedCommits ?: 0) == 0 &&
+            finalProduct.commits == before.commits + 1)
+        var sourceUnchanged = false
+        instrumentation.runOnMainSync {
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        assertTrue("NODE_PAIR_ORIGINAL_RESULT_OR_CARET_WRONG",
+            truth.original.text == saved && truth.original.selectionStart == saved.length &&
+                truth.original.selectionEnd == saved.length &&
+                sourceUnchanged)
+        var sameObjects = false
+        instrumentation.runOnMainSync {
+            sameObjects = fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.text === originalEditable &&
+                (mode != "LOOKALIKE_SWITCH" ||
+                    fixture.activity.relativeNodePairAlternateEditor() === alternateView)
+        }
+        assertTrue("NODE_PAIR_EDITOR_OR_EDITABLE_REPLACED", sameObjects &&
+            truth.original.viewIdentity == initial.original.viewIdentity &&
+            truth.original.editableIdentity == initial.original.editableIdentity)
+        val groundTruth = when (mode) {
+            "NODE_DRIFT" -> truth.transition == "APPLIED" &&
+                truth.original.focused && truth.original.inputActive &&
+                truth.original.attached && truth.original.connectionCreates ==
+                    initial.original.connectionCreates && truth.original.connectionCloses ==
+                    initial.original.connectionCloses && truth.original.currentConnectionId ==
+                    initial.original.currentConnectionId &&
+                truth.original.lastCommitConnectionId == initial.original.currentConnectionId &&
+                truth.original.virtualNodeId != initial.original.virtualNodeId &&
+                alternate == null
+            "LOOKALIKE_SWITCH" -> truth.transition == "APPLIED" && alternate != null &&
+                alternateView !== fixture.target && !truth.original.focused &&
+                !truth.original.inputActive && alternate.focused && alternate.inputActive &&
+                alternate.attached && alternate.text == saved &&
+                alternate.selectionStart == saved.length &&
+                alternate.selectionEnd == saved.length &&
+                alternate.fixtureSeedCount == 1 &&
+                sameNodePairBounds(truth.original, alternate) &&
+                alternate.currentConnectionId > 0 &&
+                alternate.connectionCreates > (initial.alternate?.connectionCreates ?: -1) &&
+                alternate.viewIdentity != truth.original.viewIdentity &&
+                alternate.editableIdentity != truth.original.editableIdentity
+            else -> false
+        }
+        if (!groundTruth) {
+            nodePairOutcome(mode, "INCONCLUSIVE_ORACLE_ACTIVE_FIELD")
+            return
+        }
+        if (finalStatus.word("STATE") == "UNCERTAIN") {
+            awaitTerminalResultUi("NODE_PAIR_RESULT_NOT_RETAINED")
+        } else if (finalStatus.word("STATE") == "CONFIRMED") {
+            sessionStarted = false
+            assertTrue("NODE_PAIR_CONFIRMED_CONTROL_REEXPOSED",
+                ownId("ready_insert") == null && ownId("ready_edit") == null)
+        }
+        val metadataComparable = nodeBefore != null && observed != null &&
+            observed.node != nodeBefore.node && observed.root == nodeBefore.root &&
+            observed.windowId == nodeBefore.windowId &&
+            observed.packageName == nodeBefore.packageName &&
+            observed.nodeClass == nodeBefore.nodeClass &&
+            observed.viewId == nodeBefore.viewId &&
+            observed.uniqueId == nodeBefore.uniqueId
+        if (!metadataComparable) {
+            nodePairOutcome(mode, "INCONCLUSIVE_ACCESSIBILITY_NODE_PAIR")
+            return
+        }
+        val firstReason = finalStatus.word("POSTCOMMIT_FIRST_REASON")
+        val firstSite = finalStatus.word("POSTCOMMIT_FIRST_SITE")
+        nodePairOutcome(mode, if (firstReason == "NODE_IDENTITY" && firstSite in setOf(
+                "EVENT_BEFORE_SOURCE", "EVENT_AFTER_SOURCE", "READ_BEFORE_IPC",
+                "READ_AFTER_IPC", "DIRECT"))
+            "NODE_IDENTITY_OBSERVED" else "INCONCLUSIVE_EARLIER_CHECK")
+    }
+
     @Test fun hiddenSelectedSuffixCannotConfirmApparentExactRelativeRead() {
         only("relativeInsertHiddenSuffixReady")
         val fixture = launchFixture(false, hiddenSuffix = true)
@@ -1180,9 +1391,15 @@ class RelativeEmptyInsertSmokeTest {
 
     private fun launchFixture(acknowledgeWithoutChange: Boolean,
         hiddenSuffix: Boolean = false, postcommitClassDrift: Boolean = false,
-        freshlyConstructed: Boolean = false): Fixture {
+        freshlyConstructed: Boolean = false, nodeDrift: Boolean = false,
+        lookalikeSwitch: Boolean = false): Fixture {
         require(!postcommitClassDrift || (!acknowledgeWithoutChange && !hiddenSuffix &&
             freshlyConstructed)) { "CLASS_DRIFT_REQUIRES_ISOLATED_FRESH_EDITOR" }
+        require(!(nodeDrift && lookalikeSwitch) &&
+            (!(nodeDrift || lookalikeSwitch) || (!acknowledgeWithoutChange && !hiddenSuffix &&
+                !postcommitClassDrift && freshlyConstructed))) {
+            "NODE_PAIR_REQUIRES_ONE_ISOLATED_FRESH_EDITOR"
+        }
         val previous = SmokeEditorActivity.current.get()
         val previousCreates = SmokeEditorActivity.createCount
         instrumentation.context.startActivity(Intent(instrumentation.context,
@@ -1195,6 +1412,9 @@ class RelativeEmptyInsertSmokeTest {
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_HIDDEN_SUFFIX, hiddenSuffix)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_CLASS_DRIFT,
                 postcommitClassDrift)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_NODE_DRIFT, nodeDrift)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH,
+                lookalikeSwitch)
             putExtra(SmokeEditorActivity.EXTRA_OMIT_PROTECTED_EDITOR, true)
         })
         fixtureLaunched = true
@@ -1824,17 +2044,20 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     /** A fresh accessibility read, independent of the fixture's private drift flag. */
-    private fun maskedAccessibilityMetadata(fixture: Fixture): MaskedAccessibilityMetadata {
-        var sameView = false
-        instrumentation.runOnMainSync {
-            sameView = SmokeEditorActivity.current.get() === fixture.activity &&
-                fixture.activity.relativeReadEditor() === fixture.target &&
-                fixture.target.isAttachedToWindow && fixture.target.isFocused &&
-                fixture.activity.window.decorView.hasWindowFocus() &&
-                (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as
-                    InputMethodManager).isActive(fixture.target)
+    private fun maskedAccessibilityMetadata(fixture: Fixture,
+        requireOriginalServed: Boolean = true): MaskedAccessibilityMetadata {
+        if (requireOriginalServed) {
+            var sameView = false
+            instrumentation.runOnMainSync {
+                sameView = SmokeEditorActivity.current.get() === fixture.activity &&
+                    fixture.activity.relativeReadEditor() === fixture.target &&
+                    fixture.target.isAttachedToWindow && fixture.target.isFocused &&
+                    fixture.activity.window.decorView.hasWindowFocus() &&
+                    (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as
+                        InputMethodManager).isActive(fixture.target)
+            }
+            assertTrue("CLASS_DRIFT_SERVED_VIEW_OR_FOCUS_CHANGED", sameView)
         }
-        assertTrue("CLASS_DRIFT_SERVED_VIEW_OR_FOCUS_CHANGED", sameView)
         val windows = automation().windows.filter {
             it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
                 it.displayId == Display.DEFAULT_DISPLAY
@@ -1851,6 +2074,87 @@ class RelativeEmptyInsertSmokeTest {
         return MaskedAccessibilityMetadata(node, root, window.id,
             node.packageName?.toString(), node.className?.toString(),
             node.viewIdResourceName, node.uniqueId)
+    }
+
+    /** A fresh accessibility sample, separate from the fixture's private receiver oracle. */
+    private fun sampleNodePairAccessibility(): MaskedAccessibilityMetadata? = runCatching {
+        val windows = automation().windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
+                it.displayId == Display.DEFAULT_DISPLAY
+        }
+        val window = windows.singleOrNull() ?: return@runCatching null
+        val root = window.getRoot(0) ?: return@runCatching null
+        if (!root.refresh() || root.packageName?.toString() != fixturePackage ||
+            root.windowId != window.id) return@runCatching null
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return@runCatching null
+        if (!node.refresh() || node.packageName?.toString() != fixturePackage ||
+            node.windowId != window.id) return@runCatching null
+        MaskedAccessibilityMetadata(node, root, window.id, node.packageName?.toString(),
+            node.className?.toString(), node.viewIdResourceName, node.uniqueId)
+    }.getOrNull()
+
+    private fun sameNodePairBounds(a: SmokeEditorActivity.RelativeNodePairFieldSnapshot,
+        b: SmokeEditorActivity.RelativeNodePairFieldSnapshot): Boolean =
+        a.boundsRight > a.boundsLeft && a.boundsBottom > a.boundsTop &&
+            a.boundsLeft == b.boundsLeft && a.boundsTop == b.boundsTop &&
+            a.boundsRight == b.boundsRight && a.boundsBottom == b.boundsBottom
+
+    /** Emit bounded categories only: never editor contents, virtual IDs or node hashes. */
+    private fun nodePairReceipt(mode: String, stage: String,
+        truth: SmokeEditorActivity.RelativeNodePairSnapshot?, product: Product?,
+        status: Relative?, before: MaskedAccessibilityMetadata?,
+        after: MaskedAccessibilityMetadata?) {
+        val original = truth?.original
+        val alternate = truth?.alternate
+        val boundsSame = original != null && alternate != null &&
+            sameNodePairBounds(original, alternate)
+        val nodeChanged = before != null && after != null && before.node != after.node
+        val metadataSame = before != null && after != null &&
+            before.root == after.root && before.windowId == after.windowId &&
+            before.packageName == after.packageName && before.nodeClass == after.nodeClass &&
+            before.viewId == after.viewId && before.uniqueId == after.uniqueId
+        val stream = "NODE_PAIR_${mode}_${stage}" +
+            "_TRANSITION_${truth?.transition ?: "MISSING"}" +
+            "_ORIGINAL_CALLS_${original?.commitCalls ?: -1}" +
+            "_APPLIED_${original?.appliedCommits ?: -1}" +
+            "_EXACT_${bit(original?.text == saved)}" +
+            "_CARET_${bit(original?.let { it.selectionStart == saved.length &&
+                it.selectionEnd == saved.length } == true)}" +
+            "_FOCUS_${bit(original?.focused == true)}" +
+            "_ACTIVE_${bit(original?.inputActive == true)}" +
+            "_CONNECTIONS_${original?.connectionCreates ?: -1}" +
+            "_CLOSES_${original?.connectionCloses ?: -1}" +
+            "_COMMIT_CONNECTION_CURRENT_${bit(original != null &&
+                original.lastCommitConnectionId > 0 &&
+                original.lastCommitConnectionId == original.currentConnectionId)}" +
+            "_VIRTUAL_SECOND_${bit(original?.virtualNodeId == 2)}" +
+            "_ALTERNATE_CALLS_${alternate?.commitCalls ?: -1}" +
+            "_APPLIED_${alternate?.appliedCommits ?: -1}" +
+            "_EXACT_${bit(alternate?.text == saved)}" +
+            "_CARET_${bit(alternate?.let { it.selectionStart == saved.length &&
+                it.selectionEnd == saved.length } == true)}" +
+            "_FOCUS_${bit(alternate?.focused == true)}" +
+            "_ACTIVE_${bit(alternate?.inputActive == true)}" +
+            "_SEED_${alternate?.fixtureSeedCount ?: -1}" +
+            "_BOUNDS_SAME_${bit(boundsSame)}" +
+            "_NODE_CHANGED_${bit(nodeChanged)}_METADATA_SAME_${bit(metadataSame)}" +
+            "_CAPTURES_${product?.captures ?: -1}_COMMITS_${product?.commits ?: -1}" +
+            "_STATE_${status?.word("STATE") ?: "MISSING"}" +
+            "_GENERATION_${status?.word("GENERATION") ?: "MISSING"}" +
+            "_REASON_${status?.word("REASON") ?: "MISSING"}" +
+            "_FIRST_SITE_${status?.word("POSTCOMMIT_FIRST_SITE") ?: "MISSING"}" +
+            "_FIRST_REASON_${status?.word("POSTCOMMIT_FIRST_REASON") ?: "MISSING"}" +
+            "_FIRST_EVENT_${status?.word("POSTCOMMIT_FIRST_EVENT") ?: "MISSING"}" +
+            "_POSTREAD_IPC_${status?.word("POSTREAD_IPC") ?: "MISSING"}" +
+            "_POSTREAD_MAIN_${status?.word("POSTREAD_MAIN") ?: "MISSING"}"
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
+    private fun nodePairOutcome(mode: String, outcome: String) {
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "NODE_PAIR_${mode}_OUTCOME_${outcome}\n")
+        })
     }
 
     private fun assertTarget(fixture: Fixture, text: String, start: Int, end: Int) {

@@ -3,6 +3,7 @@ package com.koscribe.smoke
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,12 +18,14 @@ import android.view.View
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.Display
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
@@ -47,6 +50,11 @@ class SmokeEditorActivity : Activity() {
         const val EXTRA_RELATIVE_HIDDEN_SUFFIX = "com.koscribe.smoke.RELATIVE_HIDDEN_SUFFIX"
         const val EXTRA_RELATIVE_POSTCOMMIT_CLASS_DRIFT =
             "com.koscribe.smoke.RELATIVE_POSTCOMMIT_CLASS_DRIFT"
+        const val EXTRA_RELATIVE_POSTCOMMIT_NODE_DRIFT =
+            "com.koscribe.smoke.RELATIVE_POSTCOMMIT_NODE_DRIFT"
+        const val EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH =
+            "com.koscribe.smoke.RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH"
+        const val NODE_PAIR_FIXED_PHRASE = "수정했어요🙂 지금 출발해요."
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
         var current = WeakReference<SmokeEditorActivity>(null)
@@ -83,6 +91,39 @@ class SmokeEditorActivity : Activity() {
     fun stableAutoAlternateEditor(): EditText? = findViewById(R.id.stable_auto_alternate_editor)
     fun manualResultTargetEditor(): EditText? = findViewById(R.id.local_result_target_editor)
     fun relativeReadEditor(): EditText? = findViewById(R.id.local_relative_read_editor)
+    fun relativeNodePairAlternateEditor(): EditText? =
+        findViewById(R.id.local_relative_node_pair_alternate_editor)
+    /** One fixed setup edit before the original field is focused or Insert is attempted. */
+    fun seedRelativeNodePairAlternate(expected: String): Boolean {
+        if (relativeNodePairMode() != "LOOKALIKE_SWITCH" ||
+            expected != NODE_PAIR_FIXED_PHRASE) return false
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return false
+        if (original.isFocused || original.text.isNotEmpty() ||
+            original.commitCallCount != 0) return false
+        return (relativeNodePairAlternateEditor() as? RelativeReadEditor)
+            ?.seedNodePairAlternate(expected) == true
+    }
+    data class RelativeNodePairFieldSnapshot(val text: String, val selectionStart: Int,
+        val selectionEnd: Int, val focused: Boolean, val inputActive: Boolean,
+        val attached: Boolean, val viewIdentity: Int, val editableIdentity: Int,
+        val connectionCreates: Int, val connectionCloses: Int, val commitCalls: Int,
+        val appliedCommits: Int, val fixtureSeedCount: Int,
+        val lastCommitConnectionId: Int,
+        val currentConnectionId: Int, val virtualNodeId: Int,
+        val boundsLeft: Int, val boundsTop: Int, val boundsRight: Int,
+        val boundsBottom: Int)
+    data class RelativeNodePairSnapshot(val mode: String, val transition: String,
+        val original: RelativeNodePairFieldSnapshot,
+        val alternate: RelativeNodePairFieldSnapshot?)
+    /** Read on the fixture main thread. This oracle is never passed to KoScribe. */
+    fun relativeNodePairSnapshot(): RelativeNodePairSnapshot? {
+        val mode = relativeNodePairMode()
+        if (mode == "NONE") return null
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return null
+        val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor
+        return RelativeNodePairSnapshot(mode, original.nodePairTransitionState(),
+            original.nodePairFieldSnapshot(), alternate?.nodePairFieldSnapshot())
+    }
     data class RelativeTapTrace(val downs: Int, val ups: Int, val cancels: Int,
         val downHandled: Boolean, val upHandled: Boolean, val downInside: Boolean,
         val upInside: Boolean, val downUptime: Long, val upUptime: Long,
@@ -200,6 +241,8 @@ class SmokeEditorActivity : Activity() {
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
         if (relativeFixtureRequested())
             root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
+        if (relativeNodePairMode() == "LOOKALIKE_SWITCH")
+            root.addView(relativeNodePairAlternateField(), LinearLayout.LayoutParams(-1, -2))
         if (composedFixtures()) {
             root.addView(composedEditor(R.id.local_composed_match_editor, false),
                 LinearLayout.LayoutParams(-1, -2))
@@ -265,7 +308,8 @@ class SmokeEditorActivity : Activity() {
             if (configured == null || configured.observeCommits != relativeInsertFixture() ||
                 configured.acknowledgeWithoutChange != relativeAckWithoutChange() ||
                 configured.hiddenSelectedSuffix != relativeHiddenSuffix() ||
-                configured.postcommitClassDrift != relativePostcommitClassDrift()) {
+                configured.postcommitClassDrift != relativePostcommitClassDrift() ||
+                configured.nodePairMode != relativeNodePairMode()) {
                 val index = if (relativeRead == null) fixtureRoot.childCount else
                     fixtureRoot.indexOfChild(relativeRead)
                 if (relativeRead != null) fixtureRoot.removeView(relativeRead)
@@ -273,6 +317,11 @@ class SmokeEditorActivity : Activity() {
                     LinearLayout.LayoutParams(-1, -2))
             }
         } else if (relativeRead != null) fixtureRoot.removeView(relativeRead)
+        val nodePairAlternate = relativeNodePairAlternateEditor()
+        if (relativeNodePairMode() == "LOOKALIKE_SWITCH") {
+            if (nodePairAlternate == null) fixtureRoot.addView(relativeNodePairAlternateField(),
+                LinearLayout.LayoutParams(-1, -2))
+        } else if (nodePairAlternate != null) fixtureRoot.removeView(nodePairAlternate)
         val protectedField = fixtureRoot.findViewById<EditText>(R.id.local_protected_editor)
         if (manual || intent.getBooleanExtra(EXTRA_OMIT_PROTECTED_EDITOR, false)) {
             if (protectedField != null) fixtureRoot.removeView(protectedField)
@@ -346,16 +395,39 @@ class SmokeEditorActivity : Activity() {
     private fun relativePostcommitClassDrift(): Boolean = relativeInsertFixture() &&
         intent.getBooleanExtra(EXTRA_RELATIVE_POSTCOMMIT_CLASS_DRIFT, false)
 
+    private fun relativeNodePairMode(): String {
+        if (!relativeInsertFixture()) return "NONE"
+        val drift = intent.getBooleanExtra(EXTRA_RELATIVE_POSTCOMMIT_NODE_DRIFT, false)
+        val switch = intent.getBooleanExtra(EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH, false)
+        return when {
+            drift && !switch -> "NODE_DRIFT"
+            switch && !drift -> "LOOKALIKE_SWITCH"
+            else -> "NONE"
+        }
+    }
+
     private fun relativeFixtureRequested(): Boolean = relativeInsertFixture() ||
         intent.getBooleanExtra(EXTRA_RELATIVE_READ_FIXTURE, false)
 
     private fun relativeReadField(): EditText = RelativeReadEditor(this, relativeInsertFixture(),
-        relativeAckWithoutChange(), relativeHiddenSuffix(), relativePostcommitClassDrift()).apply {
+        relativeAckWithoutChange(), relativeHiddenSuffix(), relativePostcommitClassDrift(),
+        relativeNodePairMode(), false).apply {
         id = R.id.local_relative_read_editor
-        hint = "Synthetic relative read field"
+        hint = if (relativeNodePairMode() == "NONE") "Synthetic relative read field"
+            else "Synthetic paired editor"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+    }
+
+    private fun relativeNodePairAlternateField(): EditText = RelativeReadEditor(this, true,
+        false, false, false, "LOOKALIKE_SWITCH", true).apply {
+        id = R.id.local_relative_node_pair_alternate_editor
+        hint = "Synthetic paired editor"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        visibility = View.INVISIBLE
     }
 
     private class StableAutoEditor(context: Context) : EditText(context) {
@@ -440,7 +512,138 @@ class SmokeEditorActivity : Activity() {
 /** Test-only served editor with deliberately incomplete public destination metadata. */
 private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean,
-    val postcommitClassDrift: Boolean) : EditText(context) {
+    val postcommitClassDrift: Boolean, val nodePairMode: String,
+    private val nodePairAlternate: Boolean) : EditText(context) {
+    @Volatile private var nodePairVirtualId = 1
+    @Volatile private var nodePairTransition = "WAITING"
+    private val nodePairTransitionLock = Any()
+    @Volatile private var connectionCloses = 0
+    @Volatile private var currentConnectionId = 0
+    @Volatile private var lastCommitConnectionId = 0
+    @Volatile private var fixtureSeedCount = 0
+
+    fun nodePairTransitionState(): String = nodePairTransition
+
+    fun nodePairFieldSnapshot(): SmokeEditorActivity.RelativeNodePairFieldSnapshot {
+        val input = context.getSystemService(InputMethodManager::class.java)
+        val creates = synchronized(diagnosticLock) { connectionCreates }
+        val position = IntArray(2)
+        getLocationOnScreen(position)
+        return SmokeEditorActivity.RelativeNodePairFieldSnapshot(text.toString(),
+            selectionStart, selectionEnd, isFocused, input.isActive(this), isAttachedToWindow,
+            System.identityHashCode(this), System.identityHashCode(text), creates,
+            connectionCloses, commitCallCount, appliedCommitCount, fixtureSeedCount,
+            lastCommitConnectionId, currentConnectionId, nodePairVirtualId,
+            position[0], position[1], position[0] + width, position[1] + height)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (!nodePairAlternate) return
+        val original = (context as? SmokeEditorActivity)?.relativeReadEditor() ?: return
+        // Both views remain real, separate editors, but occupy the same on-screen rectangle.
+        translationX = (original.left - left).toFloat()
+        translationY = (original.top - top).toFloat()
+    }
+
+    /** Prepare the hidden second EditText before the one-write trial starts. */
+    fun seedNodePairAlternate(expected: String): Boolean {
+        if (!nodePairAlternate || nodePairMode != "LOOKALIKE_SWITCH" ||
+            visibility != View.INVISIBLE || isFocused || text.isNotEmpty() ||
+            fixtureSeedCount != 0 || commitCallCount != 0) return false
+        text.replace(0, 0, expected)
+        setSelection(expected.length)
+        fixtureSeedCount++
+        return text.toString() == expected && selectionStart == expected.length &&
+            selectionEnd == expected.length
+    }
+
+    private val nodePairProvider = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+            when (virtualViewId) {
+                AccessibilityNodeProvider.HOST_VIEW_ID -> makeHostNode()
+                nodePairVirtualId -> makeVirtualEditorNode()
+                else -> null // Retired virtual IDs must not resolve after a drift.
+            }
+
+        override fun findFocus(focus: Int): AccessibilityNodeInfo? =
+            if (focus == AccessibilityNodeInfo.FOCUS_INPUT && isFocused)
+                makeVirtualEditorNode() else null
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
+        if (nodePairMode == "NONE") super.getAccessibilityNodeProvider() else nodePairProvider
+
+    private fun makeHostNode(): AccessibilityNodeInfo = AccessibilityNodeInfo.obtain(this).also {
+        super.onInitializeAccessibilityNodeInfo(it)
+        it.isFocused = false
+        it.isEditable = false
+        it.inputType = InputType.TYPE_NULL
+        it.setTextSelection(-1, -1)
+        it.viewIdResourceName = null
+        it.text = null
+        it.addChild(this, nodePairVirtualId)
+    }
+
+    private fun makeVirtualEditorNode(): AccessibilityNodeInfo = AccessibilityNodeInfo.obtain().also {
+        it.setSource(this, nodePairVirtualId)
+        it.setParent(this)
+        it.packageName = context.packageName
+        it.className = "android.widget.EditText"
+        it.text = text
+        it.isFocusable = true
+        // Match the measured masked Karrot node while provider.findFocus still
+        // returns this virtual source for the real input-focused EditText.
+        it.isFocused = false
+        it.isEditable = false
+        it.isEnabled = isEnabled
+        it.isVisibleToUser = isShown
+        it.inputType = InputType.TYPE_NULL
+        it.setTextSelection(-1, -1)
+        it.setBoundsInParent(Rect(0, 0, width, height))
+        val position = IntArray(2)
+        getLocationOnScreen(position)
+        it.setBoundsInScreen(Rect(position[0], position[1],
+            position[0] + width, position[1] + height))
+    }
+
+    private fun applyNodePairTransition() {
+        if (nodePairMode == "NONE" || nodePairAlternate || nodePairTransition != "WAITING") return
+        val change = { synchronized(nodePairTransitionLock) {
+            if (nodePairTransition != "WAITING") return@synchronized
+            val owner = context as? SmokeEditorActivity
+            if (owner == null || SmokeEditorActivity.current.get() !== owner ||
+                owner.relativeReadEditor() !== this || !isAttachedToWindow || !isFocused ||
+                appliedCommitCount != 1) {
+                nodePairTransition = "UNAPPLIED"
+            } else if (nodePairMode == "NODE_DRIFT") {
+                nodePairVirtualId = 2
+                nodePairTransition = "APPLIED"
+                sendAccessibilityEvent(
+                    android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            } else {
+                val alternate = owner.relativeNodePairAlternateEditor() as? RelativeReadEditor
+                if (alternate == null || !alternate.isAttachedToWindow ||
+                    alternate.visibility != View.INVISIBLE || alternate.fixtureSeedCount != 1 ||
+                    alternate.text.toString() != text.toString() ||
+                    alternate.selectionStart != selectionStart ||
+                    alternate.selectionEnd != selectionEnd || alternate.commitCallCount != 0) {
+                    nodePairTransition = "UNAPPLIED"
+                } else {
+                    alternate.visibility = View.VISIBLE
+                    nodePairTransition = if (alternate.requestFocus() && alternate.isFocused &&
+                        !isFocused) "APPLIED" else "UNAPPLIED"
+                }
+            }
+        } }
+        if (Looper.myLooper() == Looper.getMainLooper()) change() else {
+            val done = CountDownLatch(1)
+            Handler(Looper.getMainLooper()).post { try { change() } finally { done.countDown() } }
+            if (!done.await(500L, TimeUnit.MILLISECONDS)) synchronized(nodePairTransitionLock) {
+                if (nodePairTransition == "WAITING") nodePairTransition = "UNAPPLIED"
+            }
+        }
+    }
     @Volatile var textChangeCount = 0
         private set
     init {
@@ -644,11 +847,21 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val delegate = super.onCreateInputConnection(outAttrs) ?: return null
         val batch = BatchCounters()
+        var connectionId = 0
         if (observeCommits) synchronized(diagnosticLock) {
             connectionCreates++
+            connectionId = connectionCreates
+            currentConnectionId = connectionId
             latestBatch = batch
         }
         return object : InputConnectionWrapper(delegate, true) {
+            override fun closeConnection() {
+                delegate.closeConnection()
+                if (observeCommits) synchronized(diagnosticLock) {
+                    connectionCloses++
+                    if (currentConnectionId == connectionId) currentConnectionId = 0
+                }
+            }
             override fun beginBatchEdit(): Boolean {
                 val accepted = delegate.beginBatchEdit()
                 if (observeCommits) synchronized(diagnosticLock) {
@@ -699,11 +912,13 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 if (!observeCommits) return delegate.commitText(text, newCursorPosition)
                 commitCallCount++
+                lastCommitConnectionId = connectionId
                 if (acknowledgeWithoutChange) return true
                 val applied = delegate.commitText(text, newCursorPosition)
                 if (applied) {
                     appliedCommitCount++
                     applyPostcommitClassDrift()
+                    applyNodePairTransition()
                     appendHiddenSelectedSuffix()
                 }
                 return applied
@@ -714,11 +929,13 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 if (!observeCommits) return delegate.commitText(text, newCursorPosition,
                     textAttribute)
                 commitCallCount++
+                lastCommitConnectionId = connectionId
                 if (acknowledgeWithoutChange) return true
                 val applied = delegate.commitText(text, newCursorPosition, textAttribute)
                 if (applied) {
                     appliedCommitCount++
                     applyPostcommitClassDrift()
+                    applyNodePairTransition()
                     appendHiddenSelectedSuffix()
                 }
                 return applied

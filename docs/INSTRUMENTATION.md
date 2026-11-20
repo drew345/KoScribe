@@ -1,5 +1,18 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Paired postcommit node-identity check in the signed editor
+
+Use the verified signed relative-insert writer from the November 20 signed-editor test (`identity-writer-signed.apk`, SHA-256 `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA`). Build and sign `:smoke:assembleDebug` from the paired fixture. Verify both signing identities, the helper payload and the daily restore APK before installing in place on the A35 with SwiftKey selected.
+
+Run each `com.koscribe.smoke.RelativeEmptyInsertSmokeTest` method separately through `.KoScribeTestRunner`. Each receives only its listed readiness argument besides the method selector.
+
+| Method | Readiness argument | Intended change after one Insert |
+| --- | --- | --- |
+| `sameServedEditorChangesFocusedNodeAfterOneInsert` | `relativeInsertNodeDriftReady=true` | The same served editor supplies a different focused accessibility node. |
+| `lookalikeFieldTakesFocusAfterOneInsert` | `relativeInsertLookalikeReady=true` | A second real field with matching presentation takes focus. |
+
+Compare the fixture's independent recipient, focus, text, caret and connection observations with KoScribe's first failed check and terminal state. An earlier guard, or missing independent evidence, leaves the node-identity comparison inconclusive. End each case after its single action, retain the code-only receipts, restore the daily APK and remove the signed helper.
+
 ## Postcommit field identity in the signed editor
 
 Build the secure REVIEW writer with `-PkoscribeStartupArm=REVIEW -PkoscribeRelativeEmptyInsert=true` and the signed smoke helper. Run `RelativeEmptyInsertSmokeTest#appliedCommitWithPostcommitClassDriftStaysTerminal` with the sole readiness argument `relativeInsertPostcommitMetadataReady=true`. The real Karrot trial flag stays off.

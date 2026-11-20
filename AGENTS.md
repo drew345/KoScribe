@@ -9,6 +9,13 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew authorized one read-only check in a freshly opened
+  empty Karrot DM of his choice. He opens the conversation and focuses the
+  untouched composer with SwiftKey selected. After his readiness reply,
+  KoScribe may compare two bounded reads of that focused field, its input
+  session and cursor evidence. Keep writes and sending disabled and inspect
+  no conversation history. Restore the daily build after the measurement.
+
 - On November 20 Andrew authorized one guarded manual Insert into the
   freshly opened, untouched signed test editor on Android 17. Use the
   prepared synthetic result, one explicit Insert with SwiftKey selected,

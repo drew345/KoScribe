@@ -25,6 +25,7 @@ import android.os.Process
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserHandle
+import android.provider.Settings
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Spanned
@@ -52,12 +53,15 @@ import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class KoScribeService : AccessibilityService() {
     companion object {
         private const val RELATIVE_DECISION_ACTION = "com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE"
         private const val RELATIVE_DECISION_TAG = "KoScribeDecision"
+        private const val KARROT_READ_ONLY_ACTION = "com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE"
+        private const val KARROT_READ_ONLY_TAG = "KoScribeKarrotDecision"
         private var instance = WeakReference<KoScribeService>(null)
         fun active(): KoScribeService? = instance.get()
     }
@@ -138,9 +142,36 @@ class KoScribeService : AccessibilityService() {
                 Log.i(RELATIVE_DECISION_TAG, "REQUEST=${requestRelativeDecision()}")
         }
     }
+    private class KarrotReadOnlyToken(val deadlineUptimeMs: Long) {
+        val gate = Any()
+        val completed = AtomicBoolean(false)
+        val workerStarted = AtomicBoolean(false)
+        val workerReturned = AtomicBoolean(false)
+        val calls = AtomicInteger(0)
+        val returns = AtomicInteger(0)
+        val throws = AtomicInteger(0)
+        val firstCode = AtomicReference("NOT_CALLED")
+        val secondCode = AtomicReference("NOT_CALLED")
+        var source = "NONE"
+        var position = "UNKNOWN"
+        var caretEvidence = "UNPROVEN"
+        var composition = "UNKNOWN"
+        var dirty = "UNKNOWN"
+        var screenReceiver: BroadcastReceiver? = null
+    }
+    private val karrotReadOnlyRequested = AtomicBoolean(false)
+    private val karrotReadOnlyToken = AtomicReference<KarrotReadOnlyToken?>(null)
+    private val karrotReadOnlyStatus = AtomicReference(
+        "KARROT_READ_ONLY_DECISION_V1 STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0")
+    private val karrotReadOnlyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == KARROT_READ_ONLY_ACTION && KarrotReadOnlyDecisionMode.enabled)
+                Log.i(KARROT_READ_ONLY_TAG, "REQUEST=${requestKarrotReadOnlyDecision()}")
+        }
+    }
 
     private fun requestRelativeDecision(): String {
-        if (!RelativeEmptyReplayMode.enabled) return "OFF"
+        if (!RelativeEmptyReplayMode.enabled || KarrotReadOnlyDecisionMode.enabled) return "OFF"
         if (!relativeDecisionRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
         relativeDecisionStatus.set(
             "RELATIVE_EMPTY_DECISION_V1 STATE=QUEUED STAGE=CAPTURE REASON=NONE SCOPE=SHARED_PROOF_ONLY")
@@ -2466,6 +2497,15 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == "--karrot-read-only-decision-once") {
+            writer.println("KARROT_READ_ONLY_DECISION_V1 REQUEST=${requestKarrotReadOnlyDecision()}")
+            return
+        }
+        if (args.size == 1 && args[0] == "--karrot-read-only-decision-status") {
+            writer.println(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyStatus.get()
+                else "KARROT_READ_ONLY_DECISION_V1 DISABLED")
+            return
+        }
         if (args.size == 1 && args[0] == "--relative-empty-decision-once") {
             writer.println("RELATIVE_EMPTY_DECISION_V1 REQUEST=${requestRelativeDecision()}")
             return
@@ -3215,6 +3255,262 @@ class KoScribeService : AccessibilityService() {
         else outcome.name
     }
 
+    private data class KarrotDecisionRead(val code: String, val sample: RelativeEmptyPolicy.Sample? = null)
+
+    private fun karrotDecisionSwiftKey(): Boolean = runCatching {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ==
+            "com.touchtype.swiftkey/com.touchtype.KeyboardService"
+    }.getOrDefault(false)
+
+    private fun karrotDecisionComplete(token: KarrotReadOnlyToken, state: String, reason: String,
+        first: String = token.firstCode.get(), second: String = token.secondCode.get(),
+        source: String = token.source, position: String = token.position,
+        stableBinding: Boolean = false) {
+        val line = synchronized(token.gate) {
+            if (!token.completed.compareAndSet(false, true)) return
+            val firstObserved = if (first == "NOT_CALLED" && token.calls.get() > 0)
+                "ATTEMPTED_NO_RETURN" else first
+            val secondObserved = if (second == "NOT_CALLED" && token.calls.get() > 1)
+                "ATTEMPTED_NO_RETURN" else second
+            ("KARROT_READ_ONLY_DECISION_V1 STATE=$state REASON=$reason" +
+                " READ1=$firstObserved READ2=$secondObserved SOURCE=$source POSITION=$position" +
+                " INDEPENDENT_CARET=${token.caretEvidence}" +
+                " COMPOSITION=${token.composition} UNRESOLVED=${token.dirty}" +
+                " STABLE_INPUT_AND_FOCUSED_NODE=${if (stableBinding) "YES" else "NO"}" +
+                " CALLS_ATTEMPTED=${token.calls.get()} CALLS_RETURNED=${token.returns.get()}" +
+                " CALLS_THROWN=${token.throws.get()} CAPTURES=$destinationCaptureCount" +
+                " COMMIT_REQUESTS=$commitRequestCount" +
+                " SCOPE=FOCUSED_KARROT_NO_WRITE").also { karrotReadOnlyStatus.set(it) }
+        }
+        Log.i(KARROT_READ_ONLY_TAG, line)
+        token.screenReceiver?.let { receiver ->
+            token.screenReceiver = null
+            main.post { runCatching { unregisterReceiver(receiver) } }
+        }
+        if (!token.workerStarted.get() || token.workerReturned.get()) {
+            if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+        }
+    }
+
+    private fun karrotDecisionLive(token: KarrotReadOnlyToken): Boolean {
+        if (karrotReadOnlyToken.get() !== token || token.completed.get()) return false
+        if (SystemClock.uptimeMillis() >= token.deadlineUptimeMs) {
+            karrotDecisionComplete(token, "INCOMPLETE", "TIMEOUT")
+            return false
+        }
+        return true
+    }
+
+    private fun requestKarrotReadOnlyDecision(): String {
+        if (!KarrotReadOnlyDecisionMode.enabled) return "OFF"
+        if (!karrotReadOnlyRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
+        val token = KarrotReadOnlyToken(SystemClock.uptimeMillis() + 3000L)
+        if (!karrotProbeBusy.compareAndSet(false, true)) {
+            karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=INCOMPLETE" +
+                " REASON=BUSY READ1=NOT_CALLED READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+            return "BUSY"
+        }
+        karrotReadOnlyToken.set(token)
+        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=QUEUED READ1=NOT_CALLED" +
+            " READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+        if (!main.post { startKarrotReadOnlyDecision(token) }) {
+            karrotDecisionComplete(token, "INCOMPLETE", "START_POST_FAILED")
+            return "POST_FAILED"
+        }
+        return "QUEUED"
+    }
+
+    private fun startKarrotReadOnlyDecision(token: KarrotReadOnlyToken) {
+        if (!karrotDecisionLive(token)) return
+        if (!serviceConnected || !karrotDecisionSwiftKey()) {
+            karrotDecisionComplete(token, "REFUSED", "SERVICE_OR_SWIFTKEY_UNAVAILABLE")
+            return
+        }
+        val selection = relativeEmptyEvidence.current()
+        token.source = selection?.source?.name ?: "NONE"
+        token.position = if (selection?.let { it.start == 0 && it.end == 0 } == true)
+            "ZERO" else "UNKNOWN"
+        token.caretEvidence = when {
+            token.position != "ZERO" -> "UNPROVEN"
+            selection?.source == RelativeEmptyPolicy.Source.INITIAL_ONLY -> "INITIAL_REPORTED_ZERO"
+            selection?.source == RelativeEmptyPolicy.Source.CALLBACK_CURRENT_GEN ->
+                "CURRENT_SESSION_CALLBACK_ZERO"
+            else -> "UNPROVEN"
+        }
+        token.composition = selection?.composition?.name ?: "UNKNOWN"
+        token.dirty = if (selection?.unresolvedMutation == true) "YES" else "NO"
+        if (!RelativeEmptyPolicy.admits(selection)) {
+            karrotDecisionComplete(token, "REFUSED", "INDEPENDENT_ZERO_CARET_UNPROVEN",
+                source = selection?.source?.name ?: "NONE",
+                position = token.position)
+            return
+        }
+        val admitted = selection!!
+        val preflight = runCatching { karrotMetadataPreflight { karrotDecisionLive(token) } }
+            .getOrNull()
+        val frame = preflight?.first
+        if (frame == null) {
+            karrotDecisionComplete(token, "REFUSED", preflight?.second ?: "PREFLIGHT_UNAVAILABLE",
+                source = admitted.source.name, position = "ZERO")
+            return
+        }
+        if (admitted != relativeEmptyEvidence.current() || frame.generation != admitted.generation) {
+            karrotDecisionComplete(token, "REFUSED", "INPUT_SELECTION_CHANGED",
+                source = admitted.source.name, position = "ZERO")
+            return
+        }
+        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=PREFLIGHT_PASSED" +
+            " READ1=NOT_CALLED READ2=NOT_CALLED SOURCE=${token.source}" +
+            " POSITION=ZERO CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF)
+                    karrotDecisionComplete(token, "INCOMPLETE", "SCREEN_OFF")
+            }
+        }
+        token.screenReceiver = receiver
+        if (runCatching { registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                Context.RECEIVER_NOT_EXPORTED) }.isFailure) {
+            karrotDecisionComplete(token, "INCOMPLETE", "SCREEN_WATCH_UNAVAILABLE")
+            return
+        }
+        if (!main.postDelayed({ karrotDecisionComplete(token, "INCOMPLETE", "TIMEOUT") }, 3000L)) {
+            karrotDecisionComplete(token, "INCOMPLETE", "TIMER_UNAVAILABLE")
+            return
+        }
+        // Yield once so already queued focus and input notifications can invalidate the sample.
+        if (!main.post {
+                if (!karrotDecisionLive(token)) return@post
+                if (!karrotDecisionStable(frame, token, admitted)) {
+                    karrotDecisionComplete(token, "REFUSED", "PREREAD_CONTINUITY_CHANGED",
+                        source = admitted.source.name, position = "ZERO")
+                    return@post
+                }
+                val proof = RelativeEmptyPolicy.Attempt(admitted, OutputMode.POLITE.sampleOutput,
+                    SystemClock.uptimeMillis())
+                karrotDecisionReadAsync(frame, token, admitted, proof, null)
+            }) karrotDecisionComplete(token, "INCOMPLETE", "FIRST_POST_FAILED")
+    }
+
+    private fun karrotDecisionStable(frame: KarrotEmptyFrame, token: KarrotReadOnlyToken,
+        selection: RelativeEmptyPolicy.Selection): Boolean = karrotDecisionLive(token) &&
+        karrotDecisionSwiftKey() && relativeEmptyEvidence.current() == selection &&
+        RelativeEmptyPolicy.admits(selection) &&
+        karrotMetadataContinuity(frame) { karrotDecisionLive(token) } == "CONTINUITY_STABLE"
+
+    /** Inspect length before touching any content. Retain only a synthetic empty sample. */
+    private fun karrotDecisionRead(frame: KarrotEmptyFrame,
+        token: KarrotReadOnlyToken): KarrotDecisionRead {
+        if (!karrotDecisionLive(token) || !karrotEmptyDeviceReady() ||
+            !karrotMetadataQuickStable(frame, { karrotDecisionLive(token) }))
+            return KarrotDecisionRead("PREREAD_CHANGED")
+        val reserved = synchronized(token.gate) {
+            if (token.completed.get() || karrotReadOnlyToken.get() !== token ||
+                SystemClock.uptimeMillis() >= token.deadlineUptimeMs) false
+            else { token.calls.incrementAndGet(); true }
+        }
+        if (!reserved || token.completed.get()) return KarrotDecisionRead("INTERRUPTED_BEFORE_CALL")
+        val surrounding = try {
+            frame.connection.getSurroundingText(1, 1, InputConnection.GET_TEXT_WITH_STYLES)
+                .also { token.returns.incrementAndGet() }
+        } catch (_: Throwable) {
+            token.throws.incrementAndGet()
+            null
+        } ?: return KarrotDecisionRead(if (token.throws.get() > 0) "THROWN" else "UNAVAILABLE")
+        if (!karrotDecisionLive(token)) return KarrotDecisionRead("INTERRUPTED_AFTER_CALL")
+        val length = surrounding.text.length
+        if (length != 0) return KarrotDecisionRead("NONEMPTY_REJECTED")
+        val composing = (surrounding.text as? Spanned)?.let { styled ->
+            styled.getSpans(0, 0, Any::class.java).any {
+                styled.getSpanFlags(it) and Spanned.SPAN_COMPOSING != 0
+            }
+        } ?: false
+        val offset = surrounding.offset
+        val start = surrounding.selectionStart
+        val end = surrounding.selectionEnd
+        val code = KarrotReadOnlyDecisionResult.classify(length, offset, start, end, composing)
+        if (code !in setOf(KarrotReadOnlyDecisionResult.EMPTY_RELATIVE_LOCAL_ZERO,
+                KarrotReadOnlyDecisionResult.EMPTY_ABSOLUTE_ZERO,
+                KarrotReadOnlyDecisionResult.EMPTY_OFFSET_OTHER))
+            return KarrotDecisionRead(code.name)
+        return KarrotDecisionRead(code.name,
+            RelativeEmptyPolicy.Sample("", offset, start, end, composing))
+    }
+
+    private fun karrotDecisionReadAsync(frame: KarrotEmptyFrame, token: KarrotReadOnlyToken,
+        selection: RelativeEmptyPolicy.Selection, proof: RelativeEmptyPolicy.Attempt,
+        first: KarrotDecisionRead?) {
+        if (!karrotDecisionLive(token)) return
+        token.workerReturned.set(false)
+        val worker = Thread({
+            val result = runCatching { karrotDecisionRead(frame, token) }
+                .getOrDefault(KarrotDecisionRead("READ_FAILURE"))
+            if (first == null) token.firstCode.set(result.code) else token.secondCode.set(result.code)
+            token.workerReturned.set(true)
+            if (!main.post {
+                    if (!karrotDecisionLive(token)) {
+                        if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+                        return@post
+                    }
+                    if (!karrotDecisionStable(frame, token, selection)) {
+                        karrotDecisionComplete(token, "REFUSED", "POSTREAD_CONTINUITY_CHANGED",
+                            first?.code ?: result.code,
+                            if (first == null) "NOT_CALLED" else result.code,
+                            selection.source.name, "ZERO")
+                        return@post
+                    }
+                    if (first == null) {
+                        if (result.sample == null) {
+                            karrotDecisionComplete(token, "REFUSED", "FIRST_READ_NOT_EMPTY_ZERO",
+                                result.code, source = selection.source.name, position = "ZERO")
+                            return@post
+                        }
+                        proof.captureFirst(result.sample, SystemClock.uptimeMillis())
+                        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=FIRST_RETURNED" +
+                            " READ1=${result.code} READ2=NOT_CALLED SOURCE=${selection.source.name}" +
+                            " POSITION=ZERO CALLS_ATTEMPTED=${token.calls.get()}" +
+                            " CALLS_RETURNED=${token.returns.get()} COMMIT_REQUESTS=0")
+                        if (!main.post {
+                                if (karrotDecisionStable(frame, token, selection))
+                                    karrotDecisionReadAsync(frame, token, selection, proof, result)
+                                else karrotDecisionComplete(token, "REFUSED", "BETWEEN_READS_CHANGED",
+                                    result.code, source = selection.source.name, position = "ZERO")
+                            }) karrotDecisionComplete(token, "INCOMPLETE", "SECOND_POST_FAILED",
+                            result.code, source = selection.source.name, position = "ZERO")
+                    } else {
+                        val pair = first.sample != null && result.sample != null
+                        val relative = pair && RelativeEmptyPolicy.empty(first.sample) &&
+                            RelativeEmptyPolicy.empty(result.sample)
+                        val absolute = pair && first.code == "EMPTY_ABSOLUTE_ZERO" &&
+                            result.code == "EMPTY_ABSOLUTE_ZERO"
+                        val wouldReserve = relative && proof.reserve(relativeEmptyEvidence.current(),
+                            result.sample, SystemClock.uptimeMillis())
+                        proof.end()
+                        karrotDecisionComplete(token,
+                            if (wouldReserve) "WOULD_RESERVE" else if (pair) "OBSERVED_NO_PROOF" else "REFUSED",
+                            when {
+                                wouldReserve -> "RELATIVE_LOCAL_AND_INDEPENDENT_ZERO"
+                                absolute -> "ABSOLUTE_ZERO_REPORTED_RELATIVE_POLICY_NOT_MET"
+                                pair -> "READ_SHAPES_OR_CARET_UNPROVEN"
+                                else -> "SECOND_READ_NOT_EMPTY_ZERO"
+                            }, first.code, result.code, selection.source.name, "ZERO",
+                            stableBinding = true)
+                    }
+                }) {
+                karrotDecisionComplete(token, "INCOMPLETE", "RESULT_POST_FAILED",
+                    first?.code ?: result.code, if (first == null) "NOT_CALLED" else result.code,
+                    selection.source.name, "ZERO")
+                if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+            }
+        }, "KoScribe-karrot-decision-read")
+        token.workerStarted.set(true)
+        if (runCatching { worker.start() }.isFailure) {
+            token.workerStarted.set(false)
+            karrotDecisionComplete(token, "INCOMPLETE", "WORKER_START_FAILED",
+                first?.code ?: "NOT_CALLED", source = selection.source.name, position = "ZERO")
+        }
+    }
+
     private inner class TrackingInputMethod(service: AccessibilityService) : InputMethod(service) {
         var generation = 0
             private set
@@ -3222,6 +3518,17 @@ class KoScribeService : AccessibilityService() {
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_STARTED")
+                    }
+                    generation++
+                    if (attribute.packageName == "com.towneers.www" && safeInputType(attribute.inputType))
+                        relativeEmptyEvidence.start(generation, attribute.initialSelStart,
+                            attribute.initialSelEnd)
+                    else relativeEmptyEvidence.clear()
+                    return
+                }
                 markRelativeDecisionInvalid("INPUT_STARTED")
                 generation++
                 if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_STARTED")
@@ -3281,6 +3588,13 @@ class KoScribeService : AccessibilityService() {
 
         override fun onFinishInput() {
             if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_FINISHED")
+                    }
+                    relativeEmptyEvidence.clear()
+                    return
+                }
                 markRelativeDecisionInvalid("INPUT_FINISHED")
                 if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_FINISHED")
                 relativeEmptyReplay.finish()
@@ -3342,6 +3656,14 @@ class KoScribeService : AccessibilityService() {
             candidatesStart: Int, candidatesEnd: Int
         ) {
             if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_SELECTION_CALLBACK")
+                    }
+                    relativeEmptyEvidence.update(generation, newSelStart, newSelEnd,
+                        candidatesStart, candidatesEnd)
+                    return
+                }
                 val receipt = SystemClock.uptimeMillis()
                 relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd, receipt)
                 relativeDecisionPending?.let { frame ->
@@ -3590,7 +3912,10 @@ class KoScribeService : AccessibilityService() {
         if (RelativeEmptyReplayMode.enabled) {
             instance = WeakReference(null)
             serviceConnected = true
-            registerReceiver(relativeDecisionReceiver, IntentFilter(RELATIVE_DECISION_ACTION),
+            registerReceiver(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyReceiver
+                else relativeDecisionReceiver,
+                IntentFilter(if (KarrotReadOnlyDecisionMode.enabled) KARROT_READ_ONLY_ACTION
+                    else RELATIVE_DECISION_ACTION),
                 android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
             return
         }
@@ -3605,6 +3930,26 @@ class KoScribeService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                if (event.packageName?.toString() == "com.towneers.www") {
+                    when (event.eventType) {
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
+                        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                            relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+                    }
+                }
+                if (event.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                        AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
+                    karrotReadOnlyToken.get()?.let {
+                        karrotProbeMutationEpoch++
+                        karrotDecisionComplete(it, "INCOMPLETE", "ACCESSIBILITY_EVENT")
+                    }
+                return
+            }
             relativeDecisionPending?.let { frame ->
                 val kind = event.eventType
                 if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
@@ -4104,6 +4449,13 @@ class KoScribeService : AccessibilityService() {
 
     override fun onInterrupt() {
         if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                karrotReadOnlyToken.get()?.let {
+                    karrotDecisionComplete(it, "INCOMPLETE", "SERVICE_INTERRUPTED")
+                }
+                relativeEmptyEvidence.clear()
+                return
+            }
             markRelativeDecisionInvalid("SERVICE_INTERRUPTED")
             if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_INTERRUPTED")
             relativeEmptyReplay.interrupt()
@@ -4128,6 +4480,17 @@ class KoScribeService : AccessibilityService() {
 
     override fun onDestroy() {
         if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                karrotReadOnlyToken.get()?.let {
+                    karrotDecisionComplete(it, "INCOMPLETE", "SERVICE_DESTROYED")
+                }
+                runCatching { unregisterReceiver(karrotReadOnlyReceiver) }
+                relativeEmptyEvidence.clear()
+                serviceConnected = false
+                instance = WeakReference(null)
+                super.onDestroy()
+                return
+            }
             markRelativeDecisionInvalid("SERVICE_DESTROYED")
             runCatching { unregisterReceiver(relativeDecisionReceiver) }
             if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_DESTROYED")

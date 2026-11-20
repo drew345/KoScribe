@@ -2,6 +2,21 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 real Karrot DM observation
+
+Andrew authorized a single read-only observation in a fresh, initially
+blank DM of his choice. The isolated app was installed and its live service
+reported `STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0`. Wait for his readiness
+reply before triggering it; after one request collect the receipt and
+restore the daily APK. [Protocol](docs/INSTRUMENTATION.md#real-karrot-dm-with-writes-disabled).
+
+The signed observer is `app/build/karrot-real-readonly-20261120/karrot-readonly-signed.apk`
+with SHA-256 `0C3FEFC0B94763696C314ED4E901F3E571F22C50228377A362B9CCE49BB0AD9C`.
+Independent review cleared the one-shot code path. Both the probe and
+ordinary debug builds passed 199 unit tests. Candidate lint found zero
+errors and 50 warnings. Ordinary debug and release keep the probe disabled.
+Three incompatible flag combinations were rejected.
+
 ## November 20 manual Insert phone session
 
 **Passed on the A35.** One manual Insert placed the saved Korean draft in

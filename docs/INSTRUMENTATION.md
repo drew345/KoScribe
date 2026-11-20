@@ -1,5 +1,24 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Real Karrot DM with writes disabled
+
+Build the debug app with both `-PkoscribeRelativeEmptyReplay=true` and
+`-PkoscribeKarrotReadOnlyDecision=true`. Verify the signed APK and daily
+restore before updating in place. Check the one-shot observer is installed
+and idle before inviting Andrew to choose a conversation. He opens a fresh
+DM with a blank composer and taps the field so SwiftKey appears. If the
+conversation has a draft, he should choose another DM. Wait for his signal
+before issuing the one observation.
+
+Use the package-targeted, DUMP-protected
+`com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE` broadcast. Save
+only its code-only receipt. Observe the focused Karrot field, its input
+session, and at most two styled surrounding-text requests of one character
+on either side. Separate absolute cursor evidence from the selection
+*within* the returned sample. A result with offset -1 has no absolute
+offset of its own. Stop on lost continuity, refusal or timeout. Use the
+status command for passive recovery. Restore the daily app and verify it.
+
 ## One guarded manual Insert in a fresh empty field
 
 Use the signed Android 17 REVIEW writer and the signed smoke helper. Select

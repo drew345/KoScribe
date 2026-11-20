@@ -71,6 +71,17 @@ require(relativeEmptyCompare in setOf("true", "false"))
 require(relativeEmptyCompare != "true" || relativeEmptyReplay == "true") {
     "Relative empty comparison requires the no-write relative empty replay"
 }
+val karrotReadOnlyDecision = providers.gradleProperty("koscribeKarrotReadOnlyDecision").orElse("false").get()
+require(karrotReadOnlyDecision in setOf("true", "false")) {
+    "koscribeKarrotReadOnlyDecision must be true or false"
+}
+require(karrotReadOnlyDecision != "true" || (relativeEmptyReplay == "true" &&
+    relativeEmptyCompare == "false" && startupExperimentArm == "OFF" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Karrot read-only decision requires replay with OFF startup, no comparison, and every writer/other experiment disabled"
+}
 require(relativeEmptyReplay != "true" || (startupExperimentArm == "OFF" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
     listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
@@ -128,6 +139,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", relativeEmptyInsert)
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", relativeEmptyReplay)
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", relativeEmptyCompare)
+            buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", karrotReadOnlyDecision)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -143,6 +155,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", "false")
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", "false")
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", "false")
+            buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", "false")
         }
     }
 

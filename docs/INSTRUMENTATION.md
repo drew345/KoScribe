@@ -13,7 +13,8 @@ Build the debug app with `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotManualTria
 1. Andrew opens a Karrot DM of his choice and taps its already-empty message field to bring up SwiftKey. If it contains a draft, he can choose another conversation. Leave the field untouched and wait for his readiness reply.
 2. Arm once with the package-targeted, DUMP-protected broadcast `com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM`. This consumes the trial before the app shows its panel. Arming binds the focused field and input session. Only Andrew's tap on **Insert once** can request the write.
 3. Andrew taps **Insert once** once, leaves the message unsent, and reports whether the exact phrase appeared once. Record that observation independently of KoScribe's terminal state, reason, confirmation source and commit-call count. A refusal or uncertain result ends the trial. Use the code-only status or log tag `KoScribeKarrotTrial` for passive verification.
-4. Restore the daily APK in place, verify its digest and idle service, and check that SwiftKey remains selected. Leave the draft under Andrew's control.
+4. For the diagnostic trial, save the terminal receipt before restoring the daily APK. Read `POSTCOMMIT_FIRST_SITE`, `POSTCOMMIT_FIRST_REASON`, `POSTCOMMIT_FIRST_EVENT` and `POSTCOMMIT_FIRST_MS` alongside `POSTREAD_POLL`, `POSTREAD_IPC` and `POSTREAD_MAIN`. These describe what KoScribe observed through the end of the attempt. Keep the two trials' receipts in separate directories.
+5. Restore the daily APK in place, verify its digest and idle service, and check that SwiftKey remains selected. Leave the draft under Andrew's control.
 
 ## Real Karrot DM with writes disabled
 

@@ -14,6 +14,16 @@ class KarrotManualTrialModeTest {
         relativeEmptyCompare = false, karrotReadOnlyDecision = false
     )
 
+    @Test fun newAuthorizationHasItsOwnDurableCampaignId() {
+        assertEquals(
+            "karrot_manual_trial_20261120_postcommit_diagnostic_v2",
+            KarrotManualTrialMode.CAMPAIGN_PREFERENCES
+        )
+        assertFalse(
+            KarrotManualTrialMode.CAMPAIGN_PREFERENCES == "karrot_manual_trial_20261120_v1"
+        )
+    }
+
     @Test fun scopeIsOnlyAnIsolatedDebugReviewTrial() {
         assertTrue(allowed.allowsTrial())
         assertEquals("com.towneers.www", KarrotManualTrialMode.PACKAGE)

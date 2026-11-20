@@ -7,8 +7,9 @@ internal object KarrotManualTrialMode {
     const val PACKAGE = "com.towneers.www"
     const val SAMPLE = "테스트 문구입니다."
 
-    // Keep this campaign identifier fixed across rebuilt APKs and in-place updates.
-    private const val PREFS = "karrot_manual_trial_20261120_v1"
+    // The first campaign remains consumed in karrot_manual_trial_20261120_v1.
+    // Keep this separately authorized campaign ID fixed across rebuilds and in-place updates.
+    internal const val CAMPAIGN_PREFERENCES = "karrot_manual_trial_20261120_postcommit_diagnostic_v2"
     private const val CONSUMED = "consumed"
     private var claim: OneShotTrialClaim? = null
 
@@ -37,7 +38,7 @@ internal object KarrotManualTrialMode {
         return try {
             val oneShot = claim ?: run {
                 val appContext = context.applicationContext ?: context
-                val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val prefs = appContext.getSharedPreferences(CAMPAIGN_PREFERENCES, Context.MODE_PRIVATE)
                 OneShotTrialClaim(object : TrialUseStore {
                     override fun consumed() = prefs.getBoolean(CONSUMED, false)
                     override fun persistConsumed() = prefs.edit().putBoolean(CONSUMED, true).commit()

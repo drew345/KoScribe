@@ -1,5 +1,27 @@
 # Phase 1 device acceptance record
 
+## November 20 — Guarded manual Insert in the untouched field
+
+**Pass.** The Android 17 A35 ran the signed REVIEW writer against a newly
+constructed, masked test field with SwiftKey selected. The test edited and
+saved the fixed Korean result before selecting the destination. Its single
+action on the result panel exercised manual Insert.
+
+| Observation | Receiver and KoScribe evidence |
+| --- | --- |
+| Before Insert | Same focused empty field, caret at zero, no text changes, zero calls and zero applied commits. KoScribe had zero captures and commit requests. |
+| After Insert | The saved draft matched exactly, the previous source text was intact and the caret was at the end. The editor recorded one text change, one received commit and one applied commit. |
+| Confirmation | KoScribe captured once, requested one commit, took three reads and confirmed via the current-generation keyboard callback. The final selection was collapsed and still marked composing. The expected accessibility selection event also arrived. |
+
+JUnit passed the single method in 8.387 seconds. Admission used the initial
+zero caret. Confirmation used the callback, so the older event-only metric
+was zero. This run did not exercise the cleared-field case or real Karrot.
+The receipt is `app/build/manual-untouched-20261120/manual-insert-source-ready.log`.
+After the Play Protect dialog closed, the installed daily APK matched
+SHA-256 `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The helper was absent, SwiftKey was selected and the service was idle with
+speech and translation enabled and automatic Insert off.
+
 ## November 20 — Untouched empty field compared with the recorded clear
 
 | Check on the Android 17 A35 | Freshly opened, untouched empty field | Recorded field after clearing |

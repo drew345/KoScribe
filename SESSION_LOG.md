@@ -1,5 +1,13 @@
 # Session log
 
+## 2026-11-20 — One guarded manual Insert passed on Android 17
+
+The untouched test editor received the exact saved draft once and kept the
+caret at the end. KoScribe confirmed via a current-session keyboard callback.
+The earlier setup interruption made zero attempts, and the successful launch
+consumed the one authorized action. Verified the restored daily APK, idle
+service, helper removal and SwiftKey. [Device receipt](docs/DEVICE_TESTS.md#november-20--guarded-manual-insert-in-the-untouched-field).
+
 ## 2026-11-20 — First manual launch stopped before Insert
 
 The fresh editor got through source focus but SwiftKey was not visible.

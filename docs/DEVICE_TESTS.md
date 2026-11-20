@@ -1,5 +1,35 @@
 # Phase 1 device acceptance record
 
+## November 20 — Wispr in the signed test editor
+
+Andrew used Wispr Flow 2.8.7 on the Android 17 A35 to dictate “The blue
+lantern is ready.” once. He confirmed it appeared. The masked editor had
+focus, SwiftKey was selected and serving it, and the field was empty with
+its cursor at zero when the measurement started.
+
+| Ordered events from the same editor session | Observation |
+| --- | --- |
+| 3 | Field ready. In this mode the node omitted focused/editable status, field ID and selection. Surrounding text used an unknown absolute offset. |
+| 22–29 and 30–37 | The receiver handled two surrounding-text queries before insertion. Their caller and purpose were unobservable. |
+| 38–41 | A batch began and composing text was finished. |
+| 42–45 | The three-argument `InputConnection.commitText` entered. The field recorded its first edit and one occurrence of the expected words inside that call. The call returned true. |
+| 46–61 | The batch ended. The field settled at 27 characters, classified as `WORDS_ONLY_ONCE`. SwiftKey still served the same editor. |
+
+The trace recorded no paste action or accessibility whole-field replacement.
+All 61 events were retained, zero dropped, with no trace truncation. The
+exact-phrase counter found one match. With the words-only classification and
+the length of 27, the 26-character fixed phrase had one trailing whitespace
+character. No raw field or clipboard contents were collected by the helper.
+Receiver callbacks cannot distinguish which Android client issued the commit
+or establish how Wispr chose the field inside Karrot.
+
+Only the smoke APK was installed for this trial. Its SHA-256 was
+`06633327486F103025156D7785EA6EBAE9194831A449DFA0748330DF3B093F85`.
+After removal the daily APK hash matched the November 17 build and SwiftKey
+was still selected. The retained code-only snapshots are
+`pre-dictation-status.txt` and `masked-result-status.txt` under the ignored
+`smoke/build/wispr-observation-20261120/` directory.
+
 ## November 20 — One tap in the blocked empty field
 
 **Inconclusive.** The Android 17 A35 test editor received and handled exactly

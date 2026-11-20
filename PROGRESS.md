@@ -2,6 +2,25 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 Wispr insertion result
+
+Andrew dictated the fixed English phrase once with Wispr on the Android 17
+A35. SwiftKey served the empty signed test field, which exposed the same
+incomplete accessibility metadata used in the Karrot fixture. The expected
+words appeared once during one successful `InputConnection.commitText`
+call. KoScribe already uses this operation. The editor trace recorded no
+paste or accessibility text replacement. This establishes a direct path into
+the fixture. Wispr's choice of destination and its behavior in Karrot remain
+unobserved. [Device trace](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
+
+**Proposed next step.** With KoScribe writes disabled, check whether its
+manual Insert would accept a freshly focused, untouched empty fixture of the
+same kind. Compare its first refusal, if any, with the saved cleared-field
+trace. This separates the usual empty-composer case from the late event
+introduced by clearing the field. The five writer checks still stand at one
+passed, one blocked before Insert and three unrun. The daily build and
+SwiftKey were verified after the Wispr helper was removed.
+
 ## November 20 tap result
 
 One tap reached the same empty signed-fixture field after the late text
@@ -10,7 +29,7 @@ observer's status report. A fresh same-session keyboard callback, its caret
 and its composition remain unverified. This is an inconclusive measurement.
 The one tap is complete and the daily build is restored. The five manual
 writer checks remain one passed, one blocked before Insert and three unrun.
-The proposed next step is to record callback entry and the outcome of the
+The follow-up for the cleared-field case is to record callback entry and the outcome of the
 identity check independently of the full service dump, and verify that
 reporting path in the fixture before planning another tap.
 [Device evidence](docs/DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).

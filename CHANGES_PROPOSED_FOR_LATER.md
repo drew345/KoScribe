@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-19 (Asia/Seoul).
+Updated: 2026-11-20 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -56,6 +56,13 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    compatibility experiment. The Android 17 port and the five pending owned
    tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
    Real Karrot acceptance and the Instagram comment investigation remain open.
+
+   On November 20 Wispr delivered one phrase through the same text-commit
+   operation KoScribe already uses. The signed receiver exposed Karrot-like
+   metadata and SwiftKey served the field. Next compare KoScribe's precommit
+   decision in an untouched empty field with its refusal after clearing the
+   field. Keep the existing preservation and uncertainty checks in both.
+   [Wispr observation](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
 
    The no-write comparison found that a fresh read distinguishes a retained
    character from the cleared fixture, even when the cached caret is zero

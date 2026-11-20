@@ -1,5 +1,15 @@
 # Session log
 
+## 2026-11-20 — Wispr inserted into the masked editor with SwiftKey
+
+Andrew confirmed the dictated phrase appeared. The signed receiver recorded
+one text commit containing the first edit and the expected words, with zero
+paste actions or dropped events. The daily KoScribe APK stayed installed.
+Verified its hash, helper removal and SwiftKey after collecting the result.
+The next proposed comparison is KoScribe's decision in the untouched empty
+fixture against its saved post-clear refusal.
+[Measurement and limits](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
+
 ## 2026-11-20 — Single tap delivered, callback outcome inconclusive
 
 After a keyboard setup interruption, the signed fixture reproduced the

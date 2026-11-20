@@ -9,6 +9,12 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew selected a receiver-side Wispr comparison in the
+  signed test editor. Andrew dictates one fixed phrase using Wispr with
+  SwiftKey selected. Observe which operations reach that editor and whether
+  the phrase appears. Keep the daily KoScribe app installed. The trial covers
+  only synthetic text in the owned editor.
+
 - On November 20 Andrew authorized one deliberate tap in the signed empty
   fixture after a late text notification leaves Insert blocked. Compare it
   with the saved waiting trace. Observe the keyboard selection callback,

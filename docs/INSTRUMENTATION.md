@@ -1,5 +1,25 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Wispr insertion in the owned editor
+
+The debug smoke APK contains a standalone editor for one spoken phrase,
+“The blue lantern is ready.” Install the signed smoke helper and leave the
+daily KoScribe APK in place. Open the test editor with
+`adb shell am start --user 0 -W -n com.koscribe.smoke/.WisprProbeActivity`.
+The initial field reproduces the incomplete accessibility metadata and
+relative surrounding-text response used by the Karrot fixture. Record the
+field mode. An ordinary field is available if the Wispr bubble cannot target
+the masked one.
+
+Verify readiness from `adb shell run-as com.koscribe.smoke cat files/wispr-probe-status.txt`
+before asking Andrew to dictate. Andrew uses the Wispr bubble and stops
+dictation normally. Leave the resulting draft in the field during collection.
+Read the same session's phrase category and ordered editor callbacks.
+Nested operations can belong to one insertion. A received input-connection
+commit establishes the route into this field. Caller identity and behavior
+inside Karrot require separate evidence. Remove the helper after saving the
+code-only result.
+
 ## November 20 single tap after a blocked clear
 
 The waiting baseline is row 17 (zero-caret callback), row 18 (text change),

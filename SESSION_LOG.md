@@ -1,5 +1,15 @@
 # Session log
 
+## 2026-11-20 — Untouched empty field admitted with writes disabled
+
+On the A35, an untouched masked field passed the selection rule that blocked
+the recorded cleared field. In a second fresh session, the read-only observer
+verified the bound destination and reached the same reservation check the
+experimental manual writer uses. The fixture recorded two reads, no edit
+and no commit. The saved draft, result panel and postcommit checks were
+outside this run. Restored and verified the daily build, removed the helper
+and verified SwiftKey. [Evidence](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
+
 ## 2026-11-20 — Wispr inserted into the masked editor with SwiftKey
 
 Andrew confirmed the dictated phrase appeared. The signed receiver recorded

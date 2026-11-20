@@ -1,5 +1,39 @@
 # Phase 1 device acceptance record
 
+## November 20 — Untouched empty field compared with the recorded clear
+
+| Check on the Android 17 A35 | Freshly opened, untouched empty field | Recorded field after clearing |
+| --- | --- | --- |
+| Selection evidence | Initial selection collapsed at zero. No later keyboard update had arrived. Composition status was unknown. | Keyboard callback 17 reported zero caret with no composition reported. Text notification 18 then marked the selection unresolved. |
+| Selection decision | Admitted with no unresolved change. | Blocked. Matching selection event 19 did not resolve the change, even after 3.111 seconds. |
+| Later destination checks | Verified the signed editor, focused window and node, and the same input session across two empty styled reads. The shared precommit policy returned `WOULD_RESERVE`. | The manual writer test stopped before Insert. A separate no-write observation read the field as empty. |
+
+The first cold launch used the prior reviewed replay observer. The entry
+snapshot recorded generation 2, source `INITIAL_ONLY`, zero updates,
+`ADMIT=YES` and zero writes. A later passive service-status request timed
+out. The independent fixture still reported the same focused empty editor.
+
+The new one-shot observer used a second cold launch of the signed masked
+fixture. SwiftKey was visible and serving the same editor immediately
+before and after. Input generation 2, initial selection and unresolved flag
+stayed the same throughout this second run. The observer reported
+`WOULD_RESERVE`, `INPUT_CONTINUITY=MATCH` and zero commit requests. In the
+fixture's complete trace the two surrounding-text reads were rows 16–23 and
+24–31. The field stayed empty with no edit and no commit call. This exercised
+the relative destination proof up to reservation. The observer never opened
+a result panel, loaded a saved draft or dispatched a write.
+
+The replay and ordinary debug configurations each passed 194 unit tests.
+Replay lint reported zero errors and 49 warnings. Ordinary debug and release
+assembled with the experiment disabled. The signed decision observer had
+SHA-256 `82CD671CD366499B87C38FFDF91055CC44F0A3E461241DF4DB9A484E42153673`.
+After restoration the installed daily APK matched its November 17 hash.
+SwiftKey remained selected, speech and translation were enabled, draft
+state was idle, automatic Insert was off and the helper was removed.
+The code-only fixture snapshots and decision receipt are under the ignored
+`app/build/untouched-decision-20261120/` directory.
+[Saved cleared-field trace](#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
 ## November 20 — Wispr in the signed test editor
 
 Andrew used Wispr Flow 2.8.7 on the Android 17 A35 to dictate “The blue

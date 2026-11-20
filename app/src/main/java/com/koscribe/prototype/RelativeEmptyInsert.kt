@@ -40,6 +40,8 @@ internal class RelativeEmptyInsert(
     @Volatile private var lastPostRead: RelativeEmptyPolicy.PostRead? = null
     @Volatile private var eventWitness = RelativeEmptyPolicy.EventWitness.NONE
     @Volatile private var confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
+    @Volatile var lastCaptureFailure = "NONE"
+        private set
     fun recordPostRead(result: String, sample: RelativeEmptyPolicy.Sample?) {
         lastPostRead = RelativeEmptyPolicy.classifyPostRead(result, sample)
     }
@@ -74,7 +76,7 @@ internal class RelativeEmptyInsert(
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
             " SCOPE=SIGNED_FIXTURE_ONLY"
     }
-    private fun ready(): Boolean = RelativeEmptyInsertMode.enabled &&
+    private fun ready(): Boolean = (RelativeEmptyInsertMode.enabled || RelativeEmptyReplayMode.enabled) &&
         Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) &&
         (service.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive &&
         !(service.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
@@ -87,39 +89,54 @@ internal class RelativeEmptyInsert(
     }.singleOrNull()?.takeIf { it.displayId == Display.DEFAULT_DISPLAY }
 
     fun capture(result: String): Frame? {
+        lastCaptureFailure = "NONE"
         lastPostRead = null
         eventWitness = RelativeEmptyPolicy.EventWitness.NONE
         confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
         return runCatching { captureFrame(result) }.getOrElse {
-            record("REFUSED", "METADATA_UNAVAILABLE")
+            refuseCapture("METADATA_UNAVAILABLE")
             null
         }
+    }
+
+    private fun refuseCapture(reason: String): Frame? {
+        lastCaptureFailure = reason
+        record("REFUSED", reason)
+        return null
     }
 
     private fun captureFrame(result: String): Frame? {
         val started = SystemClock.uptimeMillis()
         record("REFUSED", "CAPTURE")
-        if (!ready() || !RelativeEmptyPolicy.resultAllowed(result) ||
-            service.packageManager.checkSignatures(service.packageName, RelativeEmptyInsertMode.PACKAGE) !=
-                PackageManager.SIGNATURE_MATCH) return null
-        val served = input() ?: return null
-        if (served.info.packageName != RelativeEmptyInsertMode.PACKAGE || !safeType(served.info.inputType)) return null
+        if (!ready()) return refuseCapture("DEVICE_NOT_READY")
+        if (!RelativeEmptyPolicy.resultAllowed(result)) return refuseCapture("RESULT_UNSAFE")
+        if (service.packageManager.checkSignatures(service.packageName, RelativeEmptyInsertMode.PACKAGE) !=
+            PackageManager.SIGNATURE_MATCH) return refuseCapture("SIGNATURE_MISMATCH")
+        val served = input() ?: return refuseCapture("INPUT_UNAVAILABLE")
+        if (served.info.packageName != RelativeEmptyInsertMode.PACKAGE || !safeType(served.info.inputType))
+            return refuseCapture("INPUT_IDENTITY_OR_TYPE")
         val field = served.info.fieldId
         val type = served.info.inputType
         val autofill = autofill(served.info)
-        val selection = evidence()?.takeIf { it.generation == served.generation } ?: return null
-        if (!RelativeEmptyPolicy.admits(selection)) { record("REFUSED", "SELECTION_EVIDENCE"); return null }
-        val window = focusedWindow() ?: return null
-        val root = window.getRoot(0) ?: return null
+        val selection = evidence()?.takeIf { it.generation == served.generation }
+            ?: return refuseCapture("SELECTION_GENERATION")
+        if (!RelativeEmptyPolicy.admits(selection)) return refuseCapture("SELECTION_EVIDENCE")
+        val window = focusedWindow() ?: return refuseCapture("FOCUSED_WINDOW")
+        val root = window.getRoot(0) ?: return refuseCapture("FOCUSED_ROOT")
         if (!root.refresh() || root.windowId != window.id || root.packageName?.toString() != RelativeEmptyInsertMode.PACKAGE)
-            return null
-        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
-        if (!node.refresh() || !nodeSafe(node, window.id)) return null
+            return refuseCapture("ROOT_IDENTITY")
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return refuseCapture("FOCUSED_NODE")
+        if (!node.refresh() || !nodeSafe(node, window.id)) return refuseCapture("NODE_UNSAFE")
         val frame = Frame(served, root, node, window.id, field, type,
-            autofill, node.className?.toString()?.takeIf { it.isNotBlank() } ?: return null,
+            autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
+                ?: return refuseCapture("NODE_CLASS"),
             node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
         val first = read(frame, 1, 1, precommit = true)
-        if (!frame.proof.captureFirst(first, SystemClock.uptimeMillis())) { record("REFUSED", "FIRST_READ", frame); return null }
+        if (!frame.proof.captureFirst(first, SystemClock.uptimeMillis())) {
+            lastCaptureFailure = "FIRST_READ"
+            record("REFUSED", "FIRST_READ", frame)
+            return null
+        }
         record("CAPTURED", "EMPTY_RELATIVE", frame)
         return frame
     }

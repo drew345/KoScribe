@@ -9,6 +9,11 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew approved comparing KoScribe's decision in a newly
+  opened, untouched empty test editor with the recorded post-clear refusal.
+  Use the signed masked editor with SwiftKey and disable writes. The cleared
+  case already has a saved trace. Restore the daily build afterward.
+
 - On November 20 Andrew selected a receiver-side Wispr comparison in the
   signed test editor. Andrew dictates one fixed phrase using Wispr with
   SwiftKey selected. Observe which operations reach that editor and whether

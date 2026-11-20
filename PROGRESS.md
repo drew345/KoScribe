@@ -2,6 +2,24 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 untouched empty field passed the destination checks
+
+With SwiftKey on the A35 and writes disabled, KoScribe accepted the initial
+caret at zero in a freshly opened, untouched masked field. Two reads found it
+empty in the same input session. The relative destination check reached
+`WOULD_RESERVE` with zero commit requests. In the recorded cleared case,
+the late text-change notification left the selection unresolved and the
+case stopped earlier. The late event is a demonstrated issue for a cleared
+field. It did not block this ordinary empty-field run. The daily build was
+restored and verified, the helper was removed and SwiftKey remained selected.
+
+**Next proposed check.** Use the existing owned-fixture manual test for a
+fresh untouched field on Android 17. It exercises the saved draft, result
+panel, one explicit Insert and confirmation of the exact draft and caret.
+That would be a separately authorized write. The five other writer checks
+still stand at one passed, one blocked before Insert and three unrun.
+[Side-by-side measurements](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
+
 ## November 20 Wispr insertion result
 
 Andrew dictated the fixed English phrase once with Wispr on the Android 17
@@ -12,14 +30,6 @@ call. KoScribe already uses this operation. The editor trace recorded no
 paste or accessibility text replacement. This establishes a direct path into
 the fixture. Wispr's choice of destination and its behavior in Karrot remain
 unobserved. [Device trace](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
-
-**Proposed next step.** With KoScribe writes disabled, check whether its
-manual Insert would accept a freshly focused, untouched empty fixture of the
-same kind. Compare its first refusal, if any, with the saved cleared-field
-trace. This separates the usual empty-composer case from the late event
-introduced by clearing the field. The five writer checks still stand at one
-passed, one blocked before Insert and three unrun. The daily build and
-SwiftKey were verified after the Wispr helper was removed.
 
 ## November 20 tap result
 

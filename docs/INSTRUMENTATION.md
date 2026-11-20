@@ -1,5 +1,32 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Untouched empty field decision with writes disabled
+
+Use the masked `WisprProbeActivity` from the signed fixture and the debug
+KoScribe observer built with `-PkoscribeRelativeEmptyReplay=true`. Start
+from a newly constructed field, leave it empty and keep SwiftKey selected.
+The baseline for comparison is the November 19 cleared-field trace, rows
+17–19. Reuse that trace without typing and clearing the fixture again.
+
+Check the fixture's private status before and after the observation. Require
+the same new session, masked mode, foreground window, field focus, visible
+SwiftKey, served editor, zero length and a complete trace without an edit.
+The ready marker includes the original zero caret. The product reports its
+own selection evidence, reads and reservation independently.
+
+Once the fixture is ready, use this one-shot request from the Android shell:
+
+```shell
+adb shell am broadcast --user 0 --receiver-foreground -a com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE -p com.koscribe.prototype
+```
+
+Read the terminal `RELATIVE_EMPTY_DECISION_V1` line from the
+`KoScribeDecision` log tag for this observer process. `WOULD_RESERVE` means
+the relative capture, bounded reads and precommit policy passed for the
+focused signed editor. The diagnostic ends there with writes disabled.
+Record a refusal at its stated stage or a failed measurement separately.
+This trial omits the result-panel host, saved draft and dispatch.
+
 ## Wispr insertion in the owned editor
 
 The debug smoke APK contains a standalone editor for one spoken phrase,

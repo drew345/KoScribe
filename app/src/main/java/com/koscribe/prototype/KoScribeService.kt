@@ -45,6 +45,7 @@ import android.widget.LinearLayout
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import android.util.Log
 import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.lang.ref.WeakReference
@@ -55,6 +56,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 class KoScribeService : AccessibilityService() {
     companion object {
+        private const val RELATIVE_DECISION_ACTION = "com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE"
+        private const val RELATIVE_DECISION_TAG = "KoScribeDecision"
         private var instance = WeakReference<KoScribeService>(null)
         fun active(): KoScribeService? = instance.get()
     }
@@ -120,6 +123,120 @@ class KoScribeService : AccessibilityService() {
             if (method?.currentInputStarted == true && info != null && connection != null)
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
         }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType)
+    }
+    // A single replay-only, read-only pass through the relative writer's shared proof.
+    // No draft, bubble host or writer transaction is created by this diagnostic.
+    private val relativeDecisionRequested = AtomicBoolean(false)
+    private val relativeDecisionStatus = AtomicReference(
+        "RELATIVE_EMPTY_DECISION_V1 STATE=IDLE STAGE=NONE REASON=NONE SCOPE=SHARED_PROOF_ONLY")
+    private var relativeDecisionPending: RelativeEmptyInsert.Frame? = null
+    private var relativeDecisionInvalidation: String? = null
+    private var relativeDecisionInitial: RelativeEmptyPolicy.Selection? = null
+    private val relativeDecisionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == RELATIVE_DECISION_ACTION && RelativeEmptyReplayMode.enabled)
+                Log.i(RELATIVE_DECISION_TAG, "REQUEST=${requestRelativeDecision()}")
+        }
+    }
+
+    private fun requestRelativeDecision(): String {
+        if (!RelativeEmptyReplayMode.enabled) return "OFF"
+        if (!relativeDecisionRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
+        relativeDecisionStatus.set(
+            "RELATIVE_EMPTY_DECISION_V1 STATE=QUEUED STAGE=CAPTURE REASON=NONE SCOPE=SHARED_PROOF_ONLY")
+        if (!main.post { startRelativeDecision() }) {
+            publishRelativeDecision("HARNESS_FAILURE", "SCHEDULE", "SERVICE_UNAVAILABLE", null)
+            return "SERVICE_UNAVAILABLE"
+        }
+        return "QUEUED"
+    }
+
+    private fun markRelativeDecisionInvalid(reason: String) {
+        if (relativeDecisionPending != null && relativeDecisionInvalidation == null)
+            relativeDecisionInvalidation = reason
+    }
+
+    private fun publishRelativeDecision(state: String, stage: String, reason: String,
+        frame: RelativeEmptyInsert.Frame?) {
+        val initial = frame?.proof?.selection ?: relativeDecisionInitial
+        val current = relativeEmptyEvidence.current()
+        val continuity = if (frame == null) "UNTESTED" else runCatching {
+            val method = inputMethod as? TrackingInputMethod
+            if (method?.currentInputStarted == true && method.generation == frame.input.generation &&
+                method.currentInputEditorInfo === frame.input.info) "MATCH" else "CHANGED"
+        }.getOrDefault("UNAVAILABLE")
+        fun position(s: RelativeEmptyPolicy.Selection?): String = when {
+            s == null || s.start < 0 || s.end < 0 -> "UNKNOWN"
+            s.start != s.end -> "RANGE"
+            s.start == 0 -> "ZERO"
+            else -> "NONZERO"
+        }
+        val line = "RELATIVE_EMPTY_DECISION_V1 STATE=$state STAGE=$stage REASON=$reason" +
+            " SIGNED_FIXTURE=${if (replayFixtureSigned()) "YES" else "NO"}" +
+            " GEN=${initial?.generation ?: -1} SOURCE=${initial?.source ?: "NONE"}" +
+            " POSITION=${position(initial)} COMPOSITION=${initial?.composition ?: "UNKNOWN"}" +
+            " UNRESOLVED=${if (initial?.unresolvedMutation == true) "YES" else "NO"}" +
+            " END_GEN=${current?.generation ?: -1} END_SOURCE=${current?.source ?: "NONE"}" +
+            " END_POSITION=${position(current)} END_COMPOSITION=${current?.composition ?: "UNKNOWN"}" +
+            " END_UNRESOLVED=${if (current?.unresolvedMutation == true) "YES" else "NO"}" +
+            " INPUT_CONTINUITY=$continuity CAPTURES=$destinationCaptureCount" +
+            " COMMIT_REQUESTS=$commitRequestCount PHYSICAL_DISPATCHES=0" +
+            " SCOPE=SHARED_PROOF_ONLY OUTER_DRAFT_HOST=NOT_EXERCISED"
+        relativeDecisionStatus.set(line)
+        if (RelativeEmptyReplayMode.enabled) Log.i(RELATIVE_DECISION_TAG, line)
+    }
+
+    private fun startRelativeDecision() {
+        relativeDecisionInitial = relativeEmptyEvidence.current()
+        if (!RelativeEmptyReplayMode.enabled || !serviceConnected) {
+            publishRelativeDecision("HARNESS_FAILURE", "START", "SERVICE_UNAVAILABLE", null)
+            return
+        }
+        val frame = relativeEmptyInsert.capture(OutputMode.POLITE.sampleOutput)
+        if (frame == null) {
+            val reason = relativeEmptyInsert.lastCaptureFailure
+            val harness = reason in setOf("DEVICE_NOT_READY", "SIGNATURE_MISMATCH", "INPUT_UNAVAILABLE",
+                "INPUT_IDENTITY_OR_TYPE", "SELECTION_GENERATION")
+            publishRelativeDecision(if (harness) "HARNESS_FAILURE" else "REFUSED", "CAPTURE", reason, null)
+            return
+        }
+        relativeDecisionPending = frame
+        relativeDecisionInvalidation = null
+        relativeDecisionStatus.set("RELATIVE_EMPTY_DECISION_V1 STATE=PENDING STAGE=PRECOMMIT REASON=NONE")
+        // Match the writer's queued precommit turn. Callback/event invalidations are observed below.
+        if (!main.post { finishRelativeDecision(frame) }) {
+            relativeDecisionPending = null
+            frame.proof.end()
+            publishRelativeDecision("HARNESS_FAILURE", "SCHEDULE", "SERVICE_UNAVAILABLE", frame)
+        }
+    }
+
+    private fun finishRelativeDecision(frame: RelativeEmptyInsert.Frame) {
+        if (relativeDecisionPending !== frame) return
+        relativeDecisionPending = null
+        val invalidation = relativeDecisionInvalidation
+        relativeDecisionInvalidation = null
+        if (invalidation != null) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_EVENT", invalidation, frame)
+            return
+        }
+        if (!runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false)) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_IDENTITY", "TARGET_OR_SESSION_CHANGED", frame)
+            return
+        }
+        val second = relativeEmptyInsert.read(frame, 1, 1, precommit = true)
+        if (second == null) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_READ", "EMPTY_STYLED_READ_UNAVAILABLE", frame)
+            return
+        }
+        val wouldReserve = frame.proof.reserve(relativeEmptyEvidence.current(), second,
+            SystemClock.uptimeMillis())
+        publishRelativeDecision(if (wouldReserve) "WOULD_RESERVE" else "REFUSED", "PRECOMMIT_RESERVE",
+            if (wouldReserve) "SHARED_PREDISPATCH_PASSED" else "POLICY_REFUSED", frame)
+        frame.proof.end()
     }
     private data class KarrotProbeToken(val active: AtomicBoolean, val deadlineUptimeMs: Long)
     private val karrotProbeToken = AtomicReference<KarrotProbeToken?>(null)
@@ -2349,6 +2466,14 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == "--relative-empty-decision-once") {
+            writer.println("RELATIVE_EMPTY_DECISION_V1 REQUEST=${requestRelativeDecision()}")
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-decision-status") {
+            writer.println(relativeDecisionStatus.get())
+            return
+        }
         if (args.size == 1 && args[0] == RelativeEmptyCompareMode.TAP_CHECK_COMMAND) {
             val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestTapCheck() else "OFF"
             writer.println("RELATIVE_EMPTY_TAP_CHECK_V1 REQUEST=$request")
@@ -3097,6 +3222,7 @@ class KoScribeService : AccessibilityService() {
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             if (RelativeEmptyReplayMode.enabled) {
+                markRelativeDecisionInvalid("INPUT_STARTED")
                 generation++
                 if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_STARTED")
                 relativeEmptyReplay.start(attribute, restarting)
@@ -3155,6 +3281,7 @@ class KoScribeService : AccessibilityService() {
 
         override fun onFinishInput() {
             if (RelativeEmptyReplayMode.enabled) {
+                markRelativeDecisionInvalid("INPUT_FINISHED")
                 if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_FINISHED")
                 relativeEmptyReplay.finish()
                 return
@@ -3217,6 +3344,10 @@ class KoScribeService : AccessibilityService() {
             if (RelativeEmptyReplayMode.enabled) {
                 val receipt = SystemClock.uptimeMillis()
                 relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd, receipt)
+                relativeDecisionPending?.let { frame ->
+                    if (!frame.proof.selectionChanged(relativeEmptyEvidence.current()))
+                        markRelativeDecisionInvalid("INPUT_SELECTION_CONTRADICTION")
+                }
                 if (RelativeEmptyCompareMode.enabled)
                     relativeEmptyComparison.tapSelectionCallback(receipt, newSelStart, newSelEnd,
                         candidatesStart, candidatesEnd)
@@ -3459,6 +3590,8 @@ class KoScribeService : AccessibilityService() {
         if (RelativeEmptyReplayMode.enabled) {
             instance = WeakReference(null)
             serviceConnected = true
+            registerReceiver(relativeDecisionReceiver, IntentFilter(RELATIVE_DECISION_ACTION),
+                android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
             return
         }
         instance = WeakReference(this)
@@ -3472,6 +3605,19 @@ class KoScribeService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (RelativeEmptyReplayMode.enabled) {
+            relativeDecisionPending?.let { frame ->
+                val kind = event.eventType
+                if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                    kind == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    (kind == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+                        event.packageName?.toString() != packageName) ||
+                    (event.packageName?.toString() == RelativeEmptyInsertMode.PACKAGE &&
+                        event.windowId == frame.window && kind in setOf(
+                            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+                            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))
+                    markRelativeDecisionInvalid("RELEVANT_EVENT")
+            }
             val compare = RelativeEmptyCompareMode.enabled
             val receipt = if (compare) SystemClock.uptimeMillis() else 0L
             val seq = relativeEmptyReplay.event(event)
@@ -3958,6 +4104,7 @@ class KoScribeService : AccessibilityService() {
 
     override fun onInterrupt() {
         if (RelativeEmptyReplayMode.enabled) {
+            markRelativeDecisionInvalid("SERVICE_INTERRUPTED")
             if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_INTERRUPTED")
             relativeEmptyReplay.interrupt()
             return
@@ -3981,6 +4128,8 @@ class KoScribeService : AccessibilityService() {
 
     override fun onDestroy() {
         if (RelativeEmptyReplayMode.enabled) {
+            markRelativeDecisionInvalid("SERVICE_DESTROYED")
+            runCatching { unregisterReceiver(relativeDecisionReceiver) }
             if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_DESTROYED")
             relativeEmptyReplay.interrupt()
             serviceConnected = false

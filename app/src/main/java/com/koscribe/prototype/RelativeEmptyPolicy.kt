@@ -105,6 +105,20 @@ internal object RelativeEmptyPolicy {
             dispatchedAt = now
             return true
         }
+        /** Diagnostic clock only; it grants no validity or new write authority. */
+        fun dispatchElapsed(now: Long): Long? = dispatchedAt?.let { dispatch ->
+            if (now >= dispatch) now - dispatch else null
+        }
+        /** Diagnostic explanation of a failed postcommitLive check; never changes its verdict. */
+        fun postcommitFailure(now: Long): String {
+            val attempted = attemptedAt ?: return "PROOF_NOT_RESERVED"
+            return when {
+                ended -> "PROOF_ENDED"
+                now < attempted -> "PROOF_CLOCK"
+                now - attempted >= POSTCOMMIT_MS -> "PROOF_TIMEOUT"
+                else -> "PROOF_NOT_LIVE"
+            }
+        }
         /** Binding is established by the Android observer, never by package/range alone. */
         fun selectionEvent(binding: EventBinding, generation: Int, eventTime: Long, receipt: Long,
             now: Long, start: Int, end: Int, itemCount: Int): Boolean {

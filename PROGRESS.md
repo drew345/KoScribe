@@ -2,6 +2,12 @@
 
 Updated: 2026-11-20 (Asia/Seoul).
 
+## November 20 signed-editor confirmation diagnosis
+
+The real Karrot trace recorded two precommit reads, one commit call and one postcommit read call. KoScribe stopped 88 ms after dispatch during a field-identity check. The original receipt cannot distinguish a returned read awaiting classification from an outstanding call. The signed-editor experiment will change one property of the focused accessibility node after the fixture accepts a commit and compare that known change with the reason KoScribe records.
+
+The signed test pair is ready under `app/build/karrot-confirmation-editor-20261120/`. The writer SHA-256 is `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA` and the helper is `B3D5EBE2A29D2B1BB6BFEEDFFC091E5637AEE27AC03E6A4A0B0DBE9E2DB4345F`. Signing identity and payload comparisons passed. The fixture and ordinary configurations each passed 207 unit tests. Lint reported zero errors (56 app and 20 helper warnings), release assembled, and the trial flags stayed off in ordinary builds. Source review cleared the diagnostic and the fixture.
+
 ## November 20 real Karrot manual trial
 
 **The fixed Korean phrase appeared exactly once in the real Karrot DM.** Andrew observed it in the unsent message field after one tap with SwiftKey selected, then cleared the draft himself with Backspace. KoScribe verified two empty precommit reads, issued one commit and began one postcommit read. It ended uncertain 88 ms after entering the commit call when it could no longer verify field identity during an accessibility event. The read result and caret were unconfirmed. This establishes direct delivery in this untouched DM. The confirmation step remains open.

@@ -1,5 +1,11 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Postcommit field identity in the signed editor
+
+Build the secure REVIEW writer with `-PkoscribeStartupArm=REVIEW -PkoscribeRelativeEmptyInsert=true` and the signed smoke helper. Run `RelativeEmptyInsertSmokeTest#appliedCommitWithPostcommitClassDriftStaysTerminal` with the sole readiness argument `relativeInsertPostcommitMetadataReady=true`. The real Karrot trial flag stays off.
+
+The receiver applies one ordinary text commit, then changes the accessibility class reported by the same focused editor. Compare the receiver's exact saved text, caret and commit counts with the first identity check the writer reports as failed. Only record a diagnostic match when the named property agrees with the independently observed receiver change. Record an earlier failure separately. Restore the daily APK and verify SwiftKey and helper removal.
+
 ## One manual, unsent Karrot DM trial
 
 Build the debug app with `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotManualTrial=true`. The trial uses the fixed text **테스트 문구입니다.** (“This is a test phrase”). Prepare the signed APK and the verified daily restore. Check the A35, user 0, selected SwiftKey, installed daily hash and idle service. Install in place and check the trial's code-only IDLE status before asking Andrew to open a conversation.

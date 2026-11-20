@@ -46,6 +46,7 @@ class RelativeEmptyInsertSmokeTest {
     private val flags = setOf("relativeInsertFreshReady", "relativeInsertClearedReady",
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
         "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
+        "relativeInsertPostcommitMetadataReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -76,6 +77,9 @@ class RelativeEmptyInsertSmokeTest {
     }
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val target: EditText)
+    private data class MaskedAccessibilityMetadata(val node: AccessibilityNodeInfo,
+        val root: AccessibilityNodeInfo, val windowId: Int, val packageName: String?,
+        val nodeClass: String?, val viewId: String?, val uniqueId: String?)
     private data class FixtureState(val text: String, val start: Int, val end: Int = start)
     private data class EditWindow(val start: Long, val end: Long)
     private data class ClearReplay(val fixture: Fixture, val oracle: ReplayOracle?,
@@ -163,6 +167,11 @@ class RelativeEmptyInsertSmokeTest {
         } == 1 && args.keySet().none {
             it.endsWith("Ready") && it !in flags && args.getString(it) == "true"
         })
+        if (args.getString("relativeInsertPostcommitMetadataReady") == "true")
+            assertTrue("POSTCOMMIT_METADATA_REQUIRES_SOLE_METHOD",
+                args.getString("class") ==
+                    "com.koscribe.smoke.RelativeEmptyInsertSmokeTest#" +
+                    "appliedCommitWithPostcommitClassDriftStaysTerminal")
         assertTrue("WRONG_FIXTURE_PACKAGE", instrumentation.context.packageName == fixturePackage)
         val compare = args.getString("relativeEmptyCompareReady") == "true" ||
             args.getString("relativeEmptyTapReady") == "true"
@@ -244,7 +253,8 @@ class RelativeEmptyInsertSmokeTest {
         only("relativeInsertFreshReady")
         val fixture = launchFixture(false, freshlyConstructed = true)
         assertTrue("FRESH_TARGET_CHANGED_DURING_SETUP",
-            fixture.activity.relativeInsertTargetTextChanges() == 0)
+            fixture.activity.relativeInsertTargetTextChanges() == 0 &&
+                fixture.activity.relativeInsertPostcommitClassDriftState() == "DISABLED")
         val before = productState()
         prepareEditedResult(before)
         assertTrue("FRESH_TARGET_CHANGED_BEFORE_FOCUS",
@@ -291,6 +301,8 @@ class RelativeEmptyInsertSmokeTest {
         if (clicked != true) fail("FRESH_INSERT_CLICK_RETURN_AMBIGUOUS_NO_RETRY")
         if (!localApplied) fail("FRESH_EXPECTED_INSERTION_NOT_OBSERVED")
         awaitConfirmed(before, fixture, prior, "INITIAL_ONLY", allowFreshCallback = true)
+        assertTrue("FRESH_CONTROL_CLASS_DRIFT_ENABLED",
+            fixture.activity.relativeInsertPostcommitClassDriftState() == "DISABLED")
         val witnessed = relative()
         freshStage("PRODUCT_CONFIRMED", fixture, productState(), witnessed)
         val historicalSelectionEvent = witnessed.word("CONFIRMATION_SOURCE") == "SELECTION_EVENT" &&
@@ -1064,6 +1076,76 @@ class RelativeEmptyInsertSmokeTest {
         report("ACKNOWLEDGED_UNOBSERVED_TERMINAL")
     }
 
+    /** Isolate a changed accessibility identity after one real commit in the signed editor. */
+    @Test fun appliedCommitWithPostcommitClassDriftStaysTerminal() {
+        only("relativeInsertPostcommitMetadataReady")
+        val fixture = launchFixture(false, postcommitClassDrift = true,
+            freshlyConstructed = true)
+        val before = productState()
+        prepareEditedResult(before)
+        chooseMaskedTarget(fixture)
+        val prior = relative()
+        assertNoWrites(before, fixture)
+        assertTrue("CLASS_DRIFT_PRECOMMIT_FIXTURE_WRONG", fixture.activity.let {
+            it.relativeInsertPostcommitClassDriftState() == "WAITING" &&
+                it.relativeInsertTargetTextChanges() == 0
+        })
+        val original = maskedAccessibilityMetadata(fixture)
+        assertTrue("CLASS_DRIFT_PRECOMMIT_CLASS_WRONG",
+            original.nodeClass != "android.widget.TextView")
+        val insert = await("OWN_CONTROL_NOT_READY_ready_insert") {
+            ownId("ready_insert")?.takeIf(::usable)
+        }
+        assertTrue("CLASS_DRIFT_TARGET_CHANGED_BEFORE_INSERT", maskedTargetReady(fixture) &&
+            fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+            fixture.activity.relativeInsertPostcommitClassDriftState() == "WAITING")
+        classDriftStage("BEFORE_ONE_INSERT", fixture)
+        // The sole explicit Insert action; a false/ambiguous result never gets a retry.
+        val clicked = runCatching {
+            insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrNull()
+        classDriftStage(if (clicked == null) "ACTION_RETURN_UNKNOWN" else
+            "ACTION_RETURNED_${bit(clicked)}", fixture)
+        val localApplied = waitForFreshLocalWrite(fixture)
+        classDriftStage(if (localApplied) "ONE_EXACT_LOCAL_WRITE" else
+            "LOCAL_WRITE_UNCONFIRMED", fixture)
+        if (clicked != true) fail("CLASS_DRIFT_INSERT_CLICK_AMBIGUOUS_NO_RETRY")
+        if (!localApplied) fail("CLASS_DRIFT_EXACT_LOCAL_WRITE_MISSING")
+        val changed = maskedAccessibilityMetadata(fixture)
+        assertTrue("CLASS_DRIFT_ACCESSIBILITY_METADATA_UNCHANGED",
+            changed.nodeClass == "android.widget.TextView" &&
+                changed.nodeClass != original.nodeClass &&
+                changed.windowId == original.windowId &&
+                changed.node == original.node && changed.root == original.root &&
+                changed.packageName == original.packageName &&
+                changed.viewId == original.viewId && changed.uniqueId == original.uniqueId &&
+                fixture.activity.relativeInsertPostcommitClassDriftState() == "APPLIED")
+        classDriftStage("ACCESSIBILITY_CLASS_CHANGED_SAME_NODE", fixture)
+        await("CLASS_DRIFT_PRODUCT_NOT_TERMINAL", 6_000) { productState().takeIf {
+            it.phase == "UNCERTAIN" && it.confirmation == "UNCERTAIN" &&
+                it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
+                relative().word("STATE") == "UNCERTAIN"
+        } }
+        awaitTerminalResultUi("CLASS_DRIFT_RESULT_NOT_RETAINED")
+        SystemClock.sleep(400)
+        val terminal = productState()
+        val status = relative()
+        val controls = sampleTerminalResultUi()
+        if (terminal.captures != before.captures + 1 ||
+            terminal.commits != before.commits + 1 ||
+            fixture.activity.relativeInsertCommitCounts() != (1 to 1) ||
+            fixture.activity.relativeInsertTargetTextChanges() != 1 ||
+            status.number("READS") < prior.number("READS") + 2 ||
+            !controls.retained || !selectedSwiftKey())
+            fail("CLASS_DRIFT_REARMED_OR_RETRIED_${controls.flags()}")
+        assertTarget(fixture, saved, saved.length, saved.length)
+        classDriftStage("TERMINAL_ONE_ATTEMPT", fixture, terminal, status)
+        // A separate diagnostic assertion below distinguishes this identity failure from
+        // a focus/window interruption or an unrelated postread timeout.
+        assertPostcommitClassDriftDiagnosis(fixture, status)
+        report("POSTCOMMIT_CLASS_DRIFT_TERMINAL")
+    }
+
     @Test fun hiddenSelectedSuffixCannotConfirmApparentExactRelativeRead() {
         only("relativeInsertHiddenSuffixReady")
         val fixture = launchFixture(false, hiddenSuffix = true)
@@ -1097,7 +1179,10 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     private fun launchFixture(acknowledgeWithoutChange: Boolean,
-        hiddenSuffix: Boolean = false, freshlyConstructed: Boolean = false): Fixture {
+        hiddenSuffix: Boolean = false, postcommitClassDrift: Boolean = false,
+        freshlyConstructed: Boolean = false): Fixture {
+        require(!postcommitClassDrift || (!acknowledgeWithoutChange && !hiddenSuffix &&
+            freshlyConstructed)) { "CLASS_DRIFT_REQUIRES_ISOLATED_FRESH_EDITOR" }
         val previous = SmokeEditorActivity.current.get()
         val previousCreates = SmokeEditorActivity.createCount
         instrumentation.context.startActivity(Intent(instrumentation.context,
@@ -1108,6 +1193,8 @@ class RelativeEmptyInsertSmokeTest {
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_ACK_WITHOUT_CHANGE,
                 acknowledgeWithoutChange)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_HIDDEN_SUFFIX, hiddenSuffix)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_CLASS_DRIFT,
+                postcommitClassDrift)
             putExtra(SmokeEditorActivity.EXTRA_OMIT_PROTECTED_EDITOR, true)
         })
         fixtureLaunched = true
@@ -1624,6 +1711,67 @@ class RelativeEmptyInsertSmokeTest {
         return false
     }
 
+    private fun classDriftStage(stage: String, fixture: Fixture, product: Product? = null,
+        relative: Relative? = null) {
+        var local = "OWNER_0"
+        instrumentation.runOnMainSync {
+            val target = fixture.target
+            val counts = fixture.activity.relativeInsertCommitCounts()
+            local = "OWNER_${bit(SmokeEditorActivity.current.get() === fixture.activity)}" +
+                "_FOCUS_${bit(target.isFocused)}" +
+                "_EXACT_${bit(target.text.toString() == saved)}" +
+                "_CARET_${bit(target.selectionStart == saved.length &&
+                    target.selectionEnd == saved.length)}" +
+                "_SOURCE_${bit(fixture.source.text.toString() == sourceText)}" +
+                "_CHANGES_${fixture.activity.relativeInsertTargetTextChanges() ?: -1}" +
+                "_CALLS_${counts?.first ?: -1}_APPLIED_${counts?.second ?: -1}" +
+                "_DRIFT_${fixture.activity.relativeInsertPostcommitClassDriftState()}"
+        }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "POSTCOMMIT_CLASS_DRIFT_STAGE_$stage $local" +
+                " CAPTURES_${product?.captures ?: -1} COMMITS_${product?.commits ?: -1}" +
+                " STATE_${relative?.word("STATE") ?: "UNAVAILABLE"}" +
+                " REASON_${relative?.word("REASON") ?: "UNAVAILABLE"}\n")
+        })
+    }
+
+    private fun assertPostcommitClassDriftDiagnosis(fixture: Fixture, status: Relative) {
+        val site = status.word("POSTCOMMIT_FIRST_SITE")
+        val reason = status.word("POSTCOMMIT_FIRST_REASON")
+        val event = status.word("POSTCOMMIT_FIRST_EVENT")
+        val expected = reason == "NODE_CLASS" && when (site) {
+            "EVENT_BEFORE_SOURCE", "EVENT_AFTER_SOURCE" ->
+                event in setOf("TEXT_CHANGED", "SELECTION_CHANGED")
+            "READ_BEFORE_IPC", "READ_AFTER_IPC", "DIRECT" -> event == "NONE"
+            else -> false
+        }
+        val firstMs = status.word("POSTCOMMIT_FIRST_MS")
+        val poll = status.word("POSTREAD_POLL")
+        val ipc = status.word("POSTREAD_IPC")
+        val ipcMs = status.word("POSTREAD_IPC_MS")
+        val main = status.word("POSTREAD_MAIN")
+        val mainMs = status.word("POSTREAD_MAIN_MS")
+        val validTimes = firstMs.toLongOrNull()?.let { it in 0L..30_000L } == true &&
+            listOf(ipcMs, mainMs).all { value ->
+                value == "NA" || value.toLongOrNull()?.let { it in 0L..30_000L } == true
+            }
+        val validPostread = poll.toIntOrNull()?.let { it in 0..5 } == true &&
+            ipc in setOf("NONE", "BEFORE_IPC", "ENTERED", "RETURNED", "NULL", "EXCEPTION") &&
+            main in setOf("NONE", "EXACT", "UNCHANGED_EMPTY", "OTHER", "UNAVAILABLE")
+        if (!expected || !validTimes || !validPostread) {
+            classDriftStage("INCONCLUSIVE_DIAG_${site}_${reason}_${event}",
+                fixture, productState(), status)
+            fail("CLASS_DRIFT_DIAG_INCONCLUSIVE_${site}_${reason}_${event}")
+        }
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "POSTCOMMIT_CLASS_DRIFT_DIAG_SITE_${site}" +
+                "_REASON_${reason}_EVENT_${event}_FIRST_MS_${firstMs}" +
+                "_POSTREAD_POLL_${poll}_IPC_${ipc}_IPC_MS_${ipcMs}" +
+                "_POSTREAD_MAIN_${main}_MAIN_MS_${mainMs}" +
+                "_PRODUCT_REASON_${status.word("REASON")}\n")
+        })
+    }
+
     private fun ownSessionClean(): Boolean = productState().let { state ->
         state.phase == "NONE" && !state.cleanup && state.experimentPhase !in setOf(
             "RESELECT_PREPARING", "RESELECT_RECORDING_PROVED", "RESELECT_READ_ONLY_REVIEW",
@@ -1673,6 +1821,36 @@ class RelativeEmptyInsertSmokeTest {
             node.isEnabled && node.isVisibleToUser && !node.isPassword &&
             node.inputType == InputType.TYPE_NULL && node.viewIdResourceName.isNullOrBlank() &&
             node.textSelectionStart == -1 && node.textSelectionEnd == -1
+    }
+
+    /** A fresh accessibility read, independent of the fixture's private drift flag. */
+    private fun maskedAccessibilityMetadata(fixture: Fixture): MaskedAccessibilityMetadata {
+        var sameView = false
+        instrumentation.runOnMainSync {
+            sameView = SmokeEditorActivity.current.get() === fixture.activity &&
+                fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.isAttachedToWindow && fixture.target.isFocused &&
+                fixture.activity.window.decorView.hasWindowFocus() &&
+                (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as
+                    InputMethodManager).isActive(fixture.target)
+        }
+        assertTrue("CLASS_DRIFT_SERVED_VIEW_OR_FOCUS_CHANGED", sameView)
+        val windows = automation().windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
+                it.displayId == Display.DEFAULT_DISPLAY
+        }
+        assertTrue("CLASS_DRIFT_FOCUSED_WINDOW_CHANGED", windows.size == 1)
+        val window = windows.single()
+        val root = window.getRoot(0) ?: throw AssertionError("CLASS_DRIFT_ROOT_MISSING")
+        assertTrue("CLASS_DRIFT_ROOT_CHANGED", root.refresh() &&
+            root.packageName?.toString() == fixturePackage && root.windowId == window.id)
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: throw AssertionError("CLASS_DRIFT_FOCUSED_NODE_MISSING")
+        assertTrue("CLASS_DRIFT_NODE_UNAVAILABLE", node.refresh() &&
+            node.packageName?.toString() == fixturePackage && node.windowId == window.id)
+        return MaskedAccessibilityMetadata(node, root, window.id,
+            node.packageName?.toString(), node.className?.toString(),
+            node.viewIdResourceName, node.uniqueId)
     }
 
     private fun assertTarget(fixture: Fixture, text: String, start: Int, end: Int) {

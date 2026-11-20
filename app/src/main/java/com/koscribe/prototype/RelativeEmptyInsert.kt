@@ -36,7 +36,9 @@ internal class RelativeEmptyInsert(
     data class Frame(val input: Input, val root: AccessibilityNodeInfo, val node: AccessibilityNodeInfo,
         val window: Int, val field: Int, val type: Int, val autofill: Any?,
         val nodeClass: String, val nodeViewId: String?, val nodeUnique: String?,
-        val proof: RelativeEmptyPolicy.Attempt)
+        val proof: RelativeEmptyPolicy.Attempt) {
+        val trace = RelativePostcommitTrace()
+    }
     /** Arm-time metadata only. A later manual tap must still take two fresh styled reads. */
     data class Binding(val input: Input, val root: AccessibilityNodeInfo, val node: AccessibilityNodeInfo,
         val window: Int, val field: Int, val type: Int, val autofill: Any?,
@@ -45,25 +47,44 @@ internal class RelativeEmptyInsert(
     @Volatile private var reads = 0
     @Volatile private var preReadCalls = 0
     @Volatile private var postReadCalls = 0
-    @Volatile private var lastPostRead: RelativeEmptyPolicy.PostRead? = null
+    private val statusLock = Any()
+    @Volatile private var statusTrace: RelativePostcommitTrace? = null
     @Volatile private var eventWitness = RelativeEmptyPolicy.EventWitness.NONE
     @Volatile private var confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
     @Volatile var lastCaptureFailure = "NONE"
         private set
-    fun recordPostRead(result: String, sample: RelativeEmptyPolicy.Sample?) {
-        lastPostRead = RelativeEmptyPolicy.classifyPostRead(result, sample)
+    fun recordPostRead(frame: Frame, result: String, sample: RelativeEmptyPolicy.Sample?) {
+        synchronized(statusLock) {
+            if (statusTrace !== frame.trace) return
+            val classification = RelativeEmptyPolicy.classifyPostRead(result, sample)
+            frame.trace.classified(classification.name,
+                frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+        }
     }
-    fun readReceipt(): String = "PRE_READ_CALLS=$preReadCalls POST_READ_CALLS=$postReadCalls" +
-        " LAST_POSTREAD=${lastPostRead ?: "NONE"}"
+    fun readReceipt(): String {
+        val trace = statusTrace
+        return "PRE_READ_CALLS=$preReadCalls POST_READ_CALLS=$postReadCalls" +
+            " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace)
+    }
+    private fun diagnosticReceipt(trace: RelativePostcommitTrace?): String =
+        trace?.summary() ?: RelativePostcommitTrace().summary()
     fun record(state: String, reason: String, frame: Frame? = null) {
-        if (frame != null) recordEvent(frame)
-        outcome = "STATE=$state REASON=$reason ORIGIN=${frame?.proof?.admissionSource ?: "NONE"}"
+        synchronized(statusLock) {
+            if (frame != null && statusTrace !== frame.trace) return
+            if (frame != null) recordEvent(frame)
+            if (frame != null && state in setOf("REFUSED", "CONFIRMED", "UNCERTAIN")) frame.trace.freeze()
+            outcome = "STATE=$state REASON=$reason ORIGIN=${frame?.proof?.admissionSource ?: "NONE"}"
+        }
     }
     fun recordEvent(frame: Frame) {
-        eventWitness = frame.proof.eventWitness
-        confirmationSource = frame.proof.confirmationSource
+        synchronized(statusLock) {
+            if (statusTrace !== frame.trace) return
+            eventWitness = frame.proof.eventWitness
+            confirmationSource = frame.proof.confirmationSource
+        }
     }
     fun status(): String {
+        val trace = statusTrace
         val latest = evidence()
         val shape = when {
             latest == null || (latest.start == -1 && latest.end == -1) -> "UNKNOWN"
@@ -82,7 +103,7 @@ internal class RelativeEmptyInsert(
             " CURRENT_POSITION=$position CURRENT_COMPOSITION=${latest?.composition ?: "UNKNOWN"}" +
             " GENERATION=${latest?.generation ?: -1} UPDATES=${latest?.updates ?: 0}" +
             " UNRESOLVED=${if (latest?.unresolvedMutation == true) "YES" else "NO"}" +
-            " LAST_POSTREAD=${lastPostRead ?: "NONE"}" +
+            " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace) +
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
             " SCOPE=${if (requireSignature) "SIGNED_FIXTURE_ONLY" else "KARROT_MANUAL_TRIAL_ONLY"}"
     }
@@ -104,7 +125,7 @@ internal class RelativeEmptyInsert(
 
     fun capture(result: String, bound: Binding? = null, active: (() -> Boolean)? = null): Frame? {
         lastCaptureFailure = "NONE"
-        lastPostRead = null
+        synchronized(statusLock) { statusTrace = null }
         eventWitness = RelativeEmptyPolicy.EventWitness.NONE
         confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
         return runCatching { captureFrame(result, bound, active) }.getOrElse {
@@ -140,22 +161,39 @@ internal class RelativeEmptyInsert(
             autofill(served.info), nodeClass, node.viewIdResourceName, node.uniqueId)
     }
 
-    fun stable(binding: Binding, precommit: Boolean = true): Boolean {
-        if (!ready()) return false
-        val now = input() ?: return false
-        if (now.generation != binding.input.generation || now.info !== binding.input.info ||
-            now.info.packageName != targetPackage ||
-            now.info.fieldId != binding.field || now.info.inputType != binding.type ||
-            !safeType(now.info.inputType) || autofill(now.info) != binding.autofill) return false
-        val window = focusedWindow() ?: return false
-        val root = window.getRoot(0) ?: return false
-        if (window.id != binding.window || root != binding.root || !root.refresh() ||
-            root.windowId != binding.window || root.packageName?.toString() != targetPackage) return false
-        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        return node == binding.node && node.refresh() && nodeSafe(node, binding.window) &&
-            (!precommit || nodeSelectionSafe(node)) &&
-            node.className?.toString() == binding.nodeClass &&
-            node.viewIdResourceName == binding.nodeViewId && node.uniqueId == binding.nodeUnique
+    fun stable(binding: Binding, precommit: Boolean = true, diagnosticFrame: Frame? = null): Boolean {
+        fun fail(reason: String): Boolean = if (diagnosticFrame == null) false
+            else failed(diagnosticFrame, precommit, "DIRECT_BINDING", reason)
+        if (!ready()) return fail("DEVICE_NOT_READY")
+        val now = input() ?: return fail("INPUT_MISSING")
+        if (now.generation != binding.input.generation) return fail("INPUT_GENERATION")
+        if (now.info !== binding.input.info) return fail("INPUT_INFO_INSTANCE")
+        if (now.info.packageName != targetPackage) return fail("INPUT_PACKAGE")
+        if (now.info.fieldId != binding.field) return fail("INPUT_FIELD")
+        if (now.info.inputType != binding.type) return fail("INPUT_TYPE")
+        if (!safeType(now.info.inputType)) return fail("INPUT_TYPE_UNSAFE")
+        if (autofill(now.info) != binding.autofill) return fail("INPUT_AUTOFILL")
+        val window = focusedWindow() ?: return fail("WINDOW_MISSING")
+        val root = window.getRoot(0) ?: return fail("ROOT_MISSING")
+        if (window.id != binding.window) return fail("WINDOW_ID")
+        if (root != binding.root) return fail("ROOT_IDENTITY")
+        if (!root.refresh()) return fail("ROOT_REFRESH")
+        if (root.windowId != binding.window) return fail("ROOT_WINDOW")
+        if (root.packageName?.toString() != targetPackage) return fail("ROOT_PACKAGE")
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail("NODE_MISSING")
+        if (node != binding.node) return fail("NODE_IDENTITY")
+        if (!node.refresh()) return fail("NODE_REFRESH")
+        if (node.windowId != binding.window) return fail("NODE_WINDOW")
+        if (node.packageName?.toString() != targetPackage) return fail("NODE_PACKAGE")
+        if (!node.isEnabled) return fail("NODE_DISABLED")
+        if (!node.isVisibleToUser) return fail("NODE_HIDDEN")
+        if (node.isPassword) return fail("NODE_PASSWORD")
+        if (node.inputType != 0 && !safeType(node.inputType)) return fail("NODE_TYPE_UNSAFE")
+        if (precommit && !nodeSelectionSafe(node)) return fail("NODE_SELECTION")
+        if (node.className?.toString() != binding.nodeClass) return fail("NODE_CLASS")
+        if (node.viewIdResourceName != binding.nodeViewId) return fail("NODE_VIEW_ID")
+        if (node.uniqueId != binding.nodeUnique) return fail("NODE_UNIQUE_ID")
+        return true
     }
 
     private fun captureFrame(result: String, bound: Binding?, active: (() -> Boolean)?): Frame? {
@@ -185,6 +223,7 @@ internal class RelativeEmptyInsert(
             autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
                 ?: return refuseCapture("NODE_CLASS"),
             node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
+        synchronized(statusLock) { statusTrace = frame.trace }
         if (active?.invoke() == false) return refuseCapture("SESSION_CANCELLED")
         if (bound != null && (!stable(bound) || bound.input.generation != served.generation ||
                 bound.input.info !== served.info ||
@@ -200,63 +239,160 @@ internal class RelativeEmptyInsert(
         return frame
     }
 
-    private fun currentMatches(frame: Frame): Boolean {
-        if (!ready()) return false
-        val now = input() ?: return false
-        return now.generation == frame.input.generation && now.info === frame.input.info &&
-            now.info.packageName == targetPackage &&
-            now.info.fieldId == frame.field &&
-            now.info.inputType == frame.type && safeType(now.info.inputType) && autofill(now.info) == frame.autofill
+    private fun failed(frame: Frame, precommit: Boolean, site: String, reason: String,
+        eventKind: String = "NONE"): Boolean {
+        if (statusTrace === frame.trace)
+            frame.trace.fail(site, reason, eventKind, frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+        return false
     }
-    fun stable(frame: Frame, precommit: Boolean = true): Boolean {
-        if (!currentMatches(frame)) return false
-        val window = focusedWindow() ?: return false
-        val root = window.getRoot(0) ?: return false
-        if (window.id != frame.window || root != frame.root || !root.refresh() || root.windowId != frame.window ||
-            root.packageName?.toString() != targetPackage) return false
-        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        return node == frame.node && node.refresh() && nodeSafe(node, frame.window) &&
-            (!precommit || nodeSelectionSafe(node)) &&
-            node.className?.toString() == frame.nodeClass && node.viewIdResourceName == frame.nodeViewId &&
-            node.uniqueId == frame.nodeUnique && currentMatches(frame)
+
+    fun notePostFailure(frame: Frame, site: String, reason: String, eventKind: String = "NONE") {
+        failed(frame, false, site, reason, eventKind)
+    }
+
+    private fun currentMatches(frame: Frame, precommit: Boolean, site: String,
+        eventKind: String): Boolean {
+        if (!ready()) return failed(frame, precommit, site, "DEVICE_NOT_READY", eventKind)
+        val now = input() ?: return failed(frame, precommit, site, "INPUT_MISSING", eventKind)
+        if (now.generation != frame.input.generation)
+            return failed(frame, precommit, site, "INPUT_GENERATION", eventKind)
+        if (now.info !== frame.input.info)
+            return failed(frame, precommit, site, "INPUT_INFO_INSTANCE", eventKind)
+        if (now.info.packageName != targetPackage)
+            return failed(frame, precommit, site, "INPUT_PACKAGE", eventKind)
+        if (now.info.fieldId != frame.field)
+            return failed(frame, precommit, site, "INPUT_FIELD", eventKind)
+        if (now.info.inputType != frame.type)
+            return failed(frame, precommit, site, "INPUT_TYPE", eventKind)
+        if (!safeType(now.info.inputType))
+            return failed(frame, precommit, site, "INPUT_TYPE_UNSAFE", eventKind)
+        if (autofill(now.info) != frame.autofill)
+            return failed(frame, precommit, site, "INPUT_AUTOFILL", eventKind)
+        return true
+    }
+    fun stable(frame: Frame, precommit: Boolean = true, site: String = "DIRECT",
+        eventKind: String = "NONE"): Boolean {
+        if (!currentMatches(frame, precommit, site, eventKind)) return false
+        val window = focusedWindow() ?: return failed(frame, precommit, site, "WINDOW_MISSING", eventKind)
+        val root = window.getRoot(0) ?: return failed(frame, precommit, site, "ROOT_MISSING", eventKind)
+        if (window.id != frame.window) return failed(frame, precommit, site, "WINDOW_ID", eventKind)
+        if (root != frame.root) return failed(frame, precommit, site, "ROOT_IDENTITY", eventKind)
+        if (!root.refresh()) return failed(frame, precommit, site, "ROOT_REFRESH", eventKind)
+        if (root.windowId != frame.window) return failed(frame, precommit, site, "ROOT_WINDOW", eventKind)
+        if (root.packageName?.toString() != targetPackage)
+            return failed(frame, precommit, site, "ROOT_PACKAGE", eventKind)
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return failed(frame, precommit, site, "NODE_MISSING", eventKind)
+        if (node != frame.node) return failed(frame, precommit, site, "NODE_IDENTITY", eventKind)
+        if (!node.refresh()) return failed(frame, precommit, site, "NODE_REFRESH", eventKind)
+        if (node.windowId != frame.window) return failed(frame, precommit, site, "NODE_WINDOW", eventKind)
+        if (node.packageName?.toString() != targetPackage)
+            return failed(frame, precommit, site, "NODE_PACKAGE", eventKind)
+        if (!node.isEnabled) return failed(frame, precommit, site, "NODE_DISABLED", eventKind)
+        if (!node.isVisibleToUser) return failed(frame, precommit, site, "NODE_HIDDEN", eventKind)
+        if (node.isPassword) return failed(frame, precommit, site, "NODE_PASSWORD", eventKind)
+        if (node.inputType != 0 && !safeType(node.inputType))
+            return failed(frame, precommit, site, "NODE_TYPE_UNSAFE", eventKind)
+        if (precommit && !nodeSelectionSafe(node))
+            return failed(frame, precommit, site, "NODE_SELECTION", eventKind)
+        if (node.className?.toString() != frame.nodeClass)
+            return failed(frame, precommit, site, "NODE_CLASS", eventKind)
+        if (node.viewIdResourceName != frame.nodeViewId)
+            return failed(frame, precommit, site, "NODE_VIEW_ID", eventKind)
+        if (node.uniqueId != frame.nodeUnique)
+            return failed(frame, precommit, site, "NODE_UNIQUE_ID", eventKind)
+        return currentMatches(frame, precommit, site, eventKind)
     }
 
     /** Current source identity only; never inspect event text or treat a parent as the field. */
-    fun eventBinding(frame: Frame, event: AccessibilityEvent): RelativeEmptyPolicy.EventBinding = runCatching {
-        if (event.packageName?.toString() != targetPackage || event.windowId != frame.window)
-            return RelativeEmptyPolicy.EventBinding.OTHER_SOURCE
-        if (!frame.proof.postcommitLive(SystemClock.uptimeMillis()) || !stable(frame, false) ||
-            !frame.proof.postcommitLive(SystemClock.uptimeMillis()))
-            return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
-        val source = event.getSource(0)
-        if (!frame.proof.postcommitLive(SystemClock.uptimeMillis()) || !stable(frame, false) ||
-            !frame.proof.postcommitLive(SystemClock.uptimeMillis()))
-            return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
-        when {
-            source == null -> RelativeEmptyPolicy.EventBinding.NO_SOURCE
-            source == frame.node && source.windowId == frame.window &&
-                source.packageName?.toString() == targetPackage -> RelativeEmptyPolicy.EventBinding.MATCH
-            else -> RelativeEmptyPolicy.EventBinding.OTHER_SOURCE
+    fun eventBinding(frame: Frame, event: AccessibilityEvent): RelativeEmptyPolicy.EventBinding {
+        val eventKind = when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "TEXT_CHANGED"
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> "SELECTION_CHANGED"
+            else -> "OTHER"
         }
-    }.getOrDefault(RelativeEmptyPolicy.EventBinding.TARGET_CHANGED)
+        var site = "EVENT_BEFORE_SOURCE"
+        return runCatching {
+            if (event.packageName?.toString() != targetPackage || event.windowId != frame.window)
+                return RelativeEmptyPolicy.EventBinding.OTHER_SOURCE
+            if (!frame.proof.postcommitLive(SystemClock.uptimeMillis())) {
+                notePostFailure(frame, site, frame.proof.postcommitFailure(SystemClock.uptimeMillis()), eventKind)
+                return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            }
+            if (!stable(frame, false, site, eventKind)) return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            if (!frame.proof.postcommitLive(SystemClock.uptimeMillis())) {
+                notePostFailure(frame, site, frame.proof.postcommitFailure(SystemClock.uptimeMillis()), eventKind)
+                return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            }
+            val source = event.getSource(0)
+            site = "EVENT_AFTER_SOURCE"
+            if (!frame.proof.postcommitLive(SystemClock.uptimeMillis())) {
+                notePostFailure(frame, site, frame.proof.postcommitFailure(SystemClock.uptimeMillis()), eventKind)
+                return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            }
+            if (!stable(frame, false, site, eventKind)) return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            if (!frame.proof.postcommitLive(SystemClock.uptimeMillis())) {
+                notePostFailure(frame, site, frame.proof.postcommitFailure(SystemClock.uptimeMillis()), eventKind)
+                return RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+            }
+            when {
+                source == null -> RelativeEmptyPolicy.EventBinding.NO_SOURCE
+                source == frame.node && source.windowId == frame.window &&
+                    source.packageName?.toString() == targetPackage -> RelativeEmptyPolicy.EventBinding.MATCH
+                else -> RelativeEmptyPolicy.EventBinding.OTHER_SOURCE
+            }
+        }.getOrElse {
+            notePostFailure(frame, site, "QUERY_EXCEPTION", eventKind)
+            RelativeEmptyPolicy.EventBinding.TARGET_CHANGED
+        }
+    }
 
     fun read(frame: Frame, before: Int, after: Int, precommit: Boolean,
-        active: (() -> Boolean)? = null): RelativeEmptyPolicy.Sample? = runCatching {
-        fun live(): Boolean = active?.invoke() != false &&
-            (if (precommit) frame.proof.precommitLive(SystemClock.uptimeMillis())
-            else frame.proof.postcommitLive(SystemClock.uptimeMillis()))
-        if (!live() || !stable(frame, precommit) || !live()) return null
-        reads++
-        if (precommit) preReadCalls++ else postReadCalls++
-        val surrounding = frame.input.connection.getSurroundingText(before, after, InputConnection.GET_TEXT_WITH_STYLES)
-            ?: return null
-        if (!live() || !stable(frame, precommit) || !live()) return null
-        val text = surrounding.text
-        // Selected text can exceed the requested bounds. Never retain oversized context.
-        if (text.length > 514 || (precommit && text.isNotEmpty())) return null
-        val composing = (text as? Spanned)?.let { styled -> styled.getSpans(0, styled.length, Any::class.java)
-            .any { styled.getSpanFlags(it) and Spanned.SPAN_COMPOSING != 0 } } ?: false
-        RelativeEmptyPolicy.Sample(text.toString(), surrounding.offset, surrounding.selectionStart,
-            surrounding.selectionEnd, composing)
-    }.getOrNull()
+        active: (() -> Boolean)? = null): RelativeEmptyPolicy.Sample? {
+        var site = "READ_BEFORE_IPC"
+        fun fail(reason: String): Boolean = failed(frame, precommit, site, reason)
+        fun live(): Boolean {
+            if (active?.invoke() == false) return fail("ACTIVE_FALSE")
+            val now = SystemClock.uptimeMillis()
+            if (if (precommit) !frame.proof.precommitLive(now) else !frame.proof.postcommitLive(now))
+                return fail(frame.proof.postcommitFailure(now))
+            return true
+        }
+        if (!precommit && statusTrace === frame.trace)
+            frame.trace.started(frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+        return try {
+            if (!live() || !stable(frame, precommit, site) || !live()) return null
+            reads++
+            if (precommit) preReadCalls++ else postReadCalls++
+            site = "READ_IPC"
+            if (!precommit && statusTrace === frame.trace)
+                frame.trace.ipc("ENTERED", frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+            val surrounding = frame.input.connection.getSurroundingText(before, after,
+                InputConnection.GET_TEXT_WITH_STYLES)
+            if (!precommit && statusTrace === frame.trace)
+                frame.trace.ipc(if (surrounding == null) "NULL" else "RETURNED",
+                    frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+            if (surrounding == null) {
+                fail("READ_IPC_NULL")
+                return null
+            }
+            site = "READ_AFTER_IPC"
+            if (!live() || !stable(frame, precommit, site) || !live()) return null
+            val text = surrounding.text
+            // Selected text can exceed the requested bounds. Never retain oversized context.
+            if (text.length > 514 || (precommit && text.isNotEmpty())) {
+                fail("READ_CONTEXT_UNSAFE")
+                return null
+            }
+            val composing = (text as? Spanned)?.let { styled -> styled.getSpans(0, styled.length, Any::class.java)
+                .any { styled.getSpanFlags(it) and Spanned.SPAN_COMPOSING != 0 } } ?: false
+            RelativeEmptyPolicy.Sample(text.toString(), surrounding.offset, surrounding.selectionStart,
+                surrounding.selectionEnd, composing)
+        } catch (_: Throwable) {
+            if (!precommit && site == "READ_IPC" && statusTrace === frame.trace)
+                frame.trace.ipc("EXCEPTION", frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+            fail("QUERY_EXCEPTION")
+            null
+        }
+    }
 }

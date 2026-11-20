@@ -198,6 +198,7 @@ class KoScribeService : AccessibilityService() {
         if (karrotTrialSession !== session || session.phase == "TERMINAL") return
         val finalState = if (karrotTrialCommitCalls > 0 && state != "CONFIRMED") "UNCERTAIN" else state
         session.phase = "TERMINAL"
+        session.frame?.trace?.freeze()
         session.frame?.proof?.end()
         session.insert.isEnabled = false
         session.feedback.text = when (finalState) {
@@ -324,7 +325,7 @@ class KoScribeService : AccessibilityService() {
             karrotDecisionSwiftKey() &&
             (session.phase == "OBSERVING" || (karrotTrialKeyboardShown() &&
                 karrotTrialMutationGeneration != session.binding.input.generation)) &&
-            karrotTrialInsert.stable(session.binding, session.phase != "OBSERVING")
+            karrotTrialInsert.stable(session.binding, session.phase != "OBSERVING", session.frame)
 
     private fun karrotTrialUserInsert(session: KarrotTrialSession) {
         if (session.phase != "ARMED" || !karrotTrialStable(session)) {
@@ -412,7 +413,7 @@ class KoScribeService : AccessibilityService() {
             }
             if (!main.post {
                     if (session.phase != "OBSERVING") return@post
-                    karrotTrialInsert.recordPostRead(KarrotManualTrialMode.SAMPLE, sample)
+                    karrotTrialInsert.recordPostRead(frame, KarrotManualTrialMode.SAMPLE, sample)
                     if (!karrotTrialStable(session)) {
                         karrotTrialFinish(session, "UNCERTAIN", "POSTREAD_BINDING_CHANGED")
                         return@post
@@ -6565,7 +6566,7 @@ class KoScribeService : AccessibilityService() {
             val readWitness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
             val observed = relativeEmptyInsert.read(frame, frame.proof.result.length + 1, 1, precommit = false)
             if (freshDestination === transaction)
-                relativeEmptyInsert.recordPostRead(frame.proof.result, observed)
+                relativeEmptyInsert.recordPostRead(frame, frame.proof.result, observed)
             // Yield before either relative verdict so already queued contradictions can latch.
             // This is bounded observed continuity, not a cross-process event-delivery barrier.
             main.post { finishRelativeObservation(transaction, frame, observed, readWitness, poll) }

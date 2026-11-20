@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — Prepared the signed-editor confirmation diagnostic
+
+KoScribe now records the first failed continuity check and where the postcommit read was when the transaction ended, using only categories and elapsed times. The new owned editor case changes its exposed class after applying one commit. The signed pair passed the offline checks described in [current progress](PROGRESS.md#november-20-signed-editor-confirmation-diagnosis).
+
 ## 2026-11-20 — First real Karrot insertion reached the unsent DM field
 
 Andrew saw the fixed Korean phrase appear exactly once after one manual tap and later cleared the unsent draft himself. KoScribe made one commit after two empty reads. Its event-time field identity check stopped verification 88 ms later, so the final caret and readback remain open. The trial was consumed, and the daily build and SwiftKey were verified after restoration. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).

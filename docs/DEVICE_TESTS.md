@@ -1,5 +1,18 @@
 # Phase 1 device acceptance record
 
+## November 21 — Instagram DM and post-comment after review
+
+Andrew chose an empty Instagram DM and an empty top-level comment field on someone else's post on the A35. With SwiftKey selected, KoScribe opened its genuine English review with a fixed sample. After **Confirm English** it observed the focused Instagram field at the ReviewActivity stop callback and 250 ms later. Keystrokes, message history and post contents were outside the observation.
+
+| Selected surface | Before review | At review stop and 250 ms later | After one deliberate tap |
+| --- | --- | --- | --- |
+| Direct message | Empty, caret 0, input generation 3 | Both samples found the empty field at caret 0. Its window and field key matched the baseline. The input generation was 5. | Unneeded. |
+| Post comment | Empty, caret 0, generation 6 on the first run and 11 on the repeat | Both runs returned `FOCUS_UNKNOWN` at both times. The Instagram application window was present, but the focused input node could not be obtained. The observer skipped the content read. | On the repeat, Andrew tapped the same empty composer and saw SwiftKey. The observer returned `EMPTY_READY`, caret 0, generation 13. The read required the initial field key to match. |
+
+The first comment run expired before the refocus observation. The repeat captured the whole sequence within one run. Both surfaces recorded zero destination captures and zero commit requests. The comparison establishes where field recognition diverged. It cannot establish full Insert success after refocus, why Instagram exposed no focused node, or whether waiting longer alone would have restored it.
+
+Observer commit `6a08d57`, 213 tests passed, lint zero errors (56 warnings). Ordinary builds had the observer disabled. Code-only receipts in `app/build/instagram-compare-20261121/` include `dm-return.log`, `comment-return.log`, `comment-first-deadline.log`, `comment-repeat-return.log`, `comment-refocus.log` and `daily-restored.log`. Installed daily SHA-256 matched its reference, the service was idle, speech and translation were enabled, automatic insertion was off, SwiftKey was selected, and no test helper was present.
+
 ## November 21 — Same editor and lookalike field after Insert
 
 On the Android 17 A35 with SwiftKey, the signed test editor independently checked the receiving field, complete fixed phrase and caret. In each case the original field accepted exactly one commit, with the caret at the end. Both cases reached the focused-node check.

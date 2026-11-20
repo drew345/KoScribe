@@ -1,5 +1,13 @@
 # Session log
 
+## 2026-11-21 — Instagram post-comment focus returned after a deliberate tap
+
+The DM passed both no-write return checks. Two post-comment returns had no focused input node. One deliberate tap in the same comment composer restored empty-field recognition and a zero caret. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).
+
+## 2026-11-21 — Installed the no-write Instagram observer
+
+The fixed-sample observer from `6a08d57` opens KoScribe’s English review and samples the focused Instagram field on return. The build and signing checks passed. The A35 reported an idle observer with zero captures and writes. [Current progress](PROGRESS.md#november-21-instagram-review-return-comparison).
+
 ## 2026-11-21 — Andrew clarified Instagram insertion by field
 
 KoScribe inserted into a direct message. In Andrew’s separate test it did not insert into a comment under someone else’s post. The latest observation has no diagnostic trace. The October 29 successful comment-field refocus remains a separate observation.

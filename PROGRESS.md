@@ -2,7 +2,11 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
-**Instagram compatibility, November 21 (user report).** Andrew tried both surfaces. KoScribe inserted into an Instagram DM and failed to insert into a comment under someone else’s post. The failure stage and whether a second tap would help in this run are unknown. On October 29 a second tap in the comment field worked once. Proposed next observation: with SwiftKey selected and writes disabled, compare the focused editor just after returning from review in an empty DM and an empty post-comment field, then check what one deliberate refocus changes in the comment field.
+## November 21 Instagram review-return comparison
+
+The DM stayed recognizable after English review. The post-comment composer was recognizable before review, then exposed no input-focused field at the Activity stop callback or 250 ms later in two runs. After Andrew tapped the same comment field once and saw SwiftKey, it passed the empty-field check with the caret at zero and a fresh input session. This isolates a pre-insertion focus problem on the tested surface. No destination captures, commits or posts occurred. The daily APK was restored and verified with SwiftKey selected. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).
+
+**Instagram compatibility, November 21 (user report).** Andrew tried both surfaces. KoScribe inserted into an Instagram DM and failed to insert into a comment under someone else’s post. The failure stage and whether a second tap would help in this run are unknown. On October 29 a second tap in the comment field worked once. The measured comparison appears above.
 
 ## November 21 signed-editor comparison
 

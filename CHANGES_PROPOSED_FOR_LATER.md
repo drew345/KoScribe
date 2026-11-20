@@ -128,7 +128,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    this successful reselect behavior while investigating reliability.
    On November 21 Andrew tested again: direct-message insertion worked, and
    insertion into a comment under someone else’s post failed. The failure stage
-   and the effect of refocusing in this attempt were not measured.
+   and the effect of refocusing in this attempt were not measured. In a subsequent
+   no-write comparison, the DM remained recognizable after review, while the
+   comment field lacked input focus in both return samples. A deliberate tap
+   restored its empty-field and cursor checks. A manual unsent insertion after
+   refocus remains untested in this comparison. [Device record](docs/DEVICE_TESTS.md#november-21--instagram-dm-and-post-comment-after-review).
 
    Wispr's public Android documentation says its own insertion can fail and
    then falls back to clipboard. Compare Wispr's actual behavior in Karrot with

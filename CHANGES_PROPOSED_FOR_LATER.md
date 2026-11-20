@@ -126,6 +126,9 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    that the floating Insert first refused destination verification, then worked
    after he tapped the comment field again. The cause remains unverified. Preserve
    this successful reselect behavior while investigating reliability.
+   On November 21 Andrew tested again: direct-message insertion worked, and
+   insertion into a comment under someone else’s post failed. The failure stage
+   and the effect of refocusing in this attempt were not measured.
 
    Wispr's public Android documentation says its own insertion can fail and
    then falls back to clipboard. Compare Wispr's actual behavior in Karrot with

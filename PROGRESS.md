@@ -2,6 +2,8 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
+**Instagram compatibility, November 21 (user report).** Andrew tried both surfaces. KoScribe inserted into an Instagram DM and failed to insert into a comment under someone else’s post. The failure stage and whether a second tap would help in this run are unknown. On October 29 a second tap in the comment field worked once. Proposed next observation: with SwiftKey selected and writes disabled, compare the focused editor just after returning from review in an empty DM and an empty post-comment field, then check what one deliberate refocus changes in the comment field.
+
 ## November 21 signed-editor comparison
 
 **KoScribe reported the same failed check whether focus stayed in the original editor or moved to a lookalike.** In one case the original editor retained the phrase, end caret and active connection while its accessibility node changed. In the other, the original received the phrase and focus moved to a separate field preloaded with matching text and caret. That second field received zero commits. Both runs stopped at `READ_BEFORE_IPC / NODE_IDENTITY` with one write and terminal uncertainty. The later service snapshot showed an unchanged input-session generation in the first case and a new generation in the second. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).

@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Andrew clarified Instagram insertion by field
+
+KoScribe inserted into a direct message. In Andrew’s separate test it did not insert into a comment under someone else’s post. The latest observation has no diagnostic trace. The October 29 successful comment-field refocus remains a separate observation.
+
 ## 2026-11-21 — Signed editor compared a node change with a real focus switch
 
 Both cases delivered the phrase to the original field exactly once with the caret at the end. Each stopped on the same focused-node identity check. Only the lookalike switch showed a newer input-session generation when sampled afterward. Its first setup stopped before Insert on unequal bounds. The corrected fixture ran the outstanding case, and the daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).

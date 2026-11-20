@@ -4,15 +4,17 @@ Updated: 2026-11-20 (Asia/Seoul).
 
 ## November 20 signed-editor confirmation diagnosis
 
-The real Karrot trace recorded two precommit reads, one commit call and one postcommit read call. KoScribe stopped 88 ms after dispatch during a field-identity check. The original receipt cannot distinguish a returned read awaiting classification from an outstanding call. The signed-editor experiment will change one property of the focused accessibility node after the fixture accepts a commit and compare that known change with the reason KoScribe records.
+**Passed on the Android 17 A35.** The signed editor applied the exact saved draft once, with the caret at the end and the source field intact. It then changed its reported accessibility class while retaining the same focused node, root and window. KoScribe recorded `NODE_CLASS` 55 ms after dispatch, before the first postcommit text-read call reached Android. It kept the result available and stopped after one commit. The daily build was restored and verified. [Device record](docs/DEVICE_TESTS.md#november-20--postcommit-class-change-in-the-signed-editor).
 
-The signed test pair is ready under `app/build/karrot-confirmation-editor-20261120/`. The writer SHA-256 is `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA` and the helper is `B3D5EBE2A29D2B1BB6BFEEDFFC091E5637AEE27AC03E6A4A0B0DBE9E2DB4345F`. Signing identity and payload comparisons passed. The fixture and ordinary configurations each passed 207 unit tests. Lint reported zero errors (56 app and 20 helper warnings), release assembled, and the trial flags stayed off in ordinary builds. Source review cleared the diagnostic and the fixture.
+In the earlier Karrot DM, the postcommit read call had already started when the transaction ended at 88 ms. The exact failed check in that run remains unknown. The next proposed test is one separately authorized, unsent Karrot insertion using the validated diagnostic. The original real trial remains consumed.
+
+The signed test pair is stored under `app/build/karrot-confirmation-editor-20261120/`. The writer SHA-256 is `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA` and the helper is `B3D5EBE2A29D2B1BB6BFEEDFFC091E5637AEE27AC03E6A4A0B0DBE9E2DB4345F`. Signing identity and payload comparisons passed. The fixture and ordinary configurations each passed 207 unit tests. Lint reported zero errors (56 app and 20 helper warnings), release assembled, and the trial flags stayed off in ordinary builds. Source review cleared the diagnostic and the fixture.
 
 ## November 20 real Karrot manual trial
 
 **The fixed Korean phrase appeared exactly once in the real Karrot DM.** Andrew observed it in the unsent message field after one tap with SwiftKey selected, then cleared the draft himself with Backspace. KoScribe verified two empty precommit reads, issued one commit and began one postcommit read. It ended uncertain 88 ms after entering the commit call when it could no longer verify field identity during an accessibility event. The read result and caret were unconfirmed. This establishes direct delivery in this untouched DM. The confirmation step remains open.
 
-The single arm is consumed. The daily build was restored and hash-verified, SwiftKey remained selected and the helper was absent. The trial did not use voice. The next software investigation is to distinguish input-session, window/root, focused-node and query-failure reasons in the existing postcommit identity check, starting in the signed test editor. Keep the one-attempt rule. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
+The single arm is consumed. The daily build was restored and hash-verified, SwiftKey remained selected and the helper was absent. The trial did not use voice. The signed-editor check above verified the new diagnostic for a controlled node-class change. Keep the one-attempt rule. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
 
 ## November 20 signed-editor safeguards
 

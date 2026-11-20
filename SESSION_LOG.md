@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-20 — Signed editor identified the first failing check after one insert
+
+The exact draft appeared once. KoScribe identified the fixture's class change 55 ms after dispatch, before the first postcommit text-read call. It retained the result, made no second write, and the daily build was restored and verified. The cause of the historical real Karrot confirmation failure remains open. [Device record](docs/DEVICE_TESTS.md#november-20--postcommit-class-change-in-the-signed-editor).
+
 ## 2026-11-20 — Prepared the signed-editor confirmation diagnostic
 
 KoScribe now records the first failed continuity check and where the postcommit read was when the transaction ended, using only categories and elapsed times. The new owned editor case changes its exposed class after applying one commit. The signed pair passed the offline checks described in [current progress](PROGRESS.md#november-20-signed-editor-confirmation-diagnosis).

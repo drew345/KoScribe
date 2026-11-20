@@ -1,5 +1,20 @@
 # Phase 1 device acceptance record
 
+## November 20 — Postcommit class change in the signed editor
+
+The A35 ran one guarded manual Insert through the signed fixture at `623d149` with SwiftKey selected and the real Karrot writer disabled. The fixture changed its reported accessibility class after applying the commit.
+
+| Check | Device observation |
+| --- | --- |
+| Receiver | One commit received and applied, one text change, exact saved draft, collapsed caret at its end and source text intact. The focused editor, accessibility node, root and window retained their identities while the reported class changed. |
+| First failed check | `READ_BEFORE_IPC / NODE_CLASS`, 55 ms after dispatch. The first postcommit read stopped before a call to Android. The main thread classified the result as unavailable at 55 ms. |
+| Terminal behavior | One destination capture, one commit request and terminal uncertainty. KoScribe kept the result available. Insert and Edit remained unavailable through the follow-up check, with no retry. The terminal event reason was `RELATIVE_EVENT_IDENTITY_CHANGED`. |
+| Restoration | Daily APK restored in place and its installed SHA-256 matched the reference. Helper absent, SwiftKey selected, service idle, speech and translation enabled and automatic Insert off. |
+
+The fixture verified that the diagnostic identifies a known class change. In the earlier real DM one postcommit read had already entered Android and no result was classified before the terminal event. That receipt did not record the failed property. The actual Karrot cause remains open.
+
+The method passed in 8.975 seconds. Code-only receipts are `postcommit-node-change.log` and `daily-restored.txt` in `app/build/karrot-confirmation-editor-20261120/`.
+
 ## November 20 — First manual insertion in a real Karrot DM
 
 Andrew chose a Karrot DM with an already-empty composer on the Android 17 A35. SwiftKey was selected. He tapped KoScribe's **Insert once** and reported that **테스트 문구입니다.** appeared exactly once in the DM field. He later confirmed he cleared the unsent draft himself with Backspace. The direct insertion succeeded. The trial used a fixed draft with speech and translation off.

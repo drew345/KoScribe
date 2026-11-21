@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-20 (Asia/Seoul).
+Updated: 2026-11-21 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -65,8 +65,9 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    and the focused accessibility node failed its identity check at 62 ms.
    The signed editor reproduced the same node-identity refusal for both a
    changed virtual node and a real switch to a lookalike field. The later
-   input-session generation changed only in the switch case. A proposed
-   passive timing check could establish when the writer sees that change.
+   input-session generation changed only in the switch case. Andrew paused the
+   investigation on November 21. The signed-editor timing check at `ad98525`
+   awaits helper validation and the paired phone runs if he resumes.
    Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
    The November 21 Instagram comment result is recorded below. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).

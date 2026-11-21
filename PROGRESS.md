@@ -2,13 +2,21 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
+## Investigation paused at Andrew’s request, November 21
+
+**Daily phone.** The connected A35’s installed APK matched the verified November 17 Android 17 speech and translation build byte for byte (SHA-256 `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`). SwiftKey was selected, speech and translation were enabled, automatic Insert was off, the test helper was absent and KoScribe had no pending draft. The phone needed no reinstall.
+
+**What worked.** Andrew confirmed that Instagram DMs accept Insert. In a post comment, tapping the same comment field after English review brought SwiftKey back, then one Insert delivered the phrase once and KoScribe confirmed it. In two unsent Karrot DMs the experimental Insert also delivered the fixed phrase once per trial. KoScribe could not confirm that the original field still contained the phrase with the caret at its end. On the daily build, Karrot refused before writing even with SwiftKey visible and the DM field tapped again. Use Copy & close and paste for Karrot on this build. [Device records](docs/DEVICE_TESTS.md#november-21--karrot-daily-insert-before-and-after-a-field-tap).
+
+**If Andrew resumes.** Start from software checkpoint `ad98525` on `codex/karrot-android17`. In the signed editor, a replacement accessibility node and a genuine switch to a lookalike field produced the same refusal. Only the genuine switch showed a changed input session when sampled later. The prepared test measures whether Android reports the switch in time for KoScribe’s decision. Build and check the helper, run the two signed-editor cases below, then restore the verified daily APK. The timing experiment has no phone result yet.
+
 ## November 21 checkpoint before the input-session timing test
 
 Paused for laptop power before installing either test APK. The A35 was on the verified daily build with SwiftKey selected, no smoke helper and no pending KoScribe draft. No phone write or new device result in this session.
 
 The fixture-only writer now records input generation, started state and EditorInfo identity at the first postcommit node mismatch. A passive trace timestamps the first input start and finish within five seconds of dispatch. The signed-editor helper compares the original field with a separate preseeded lookalike and samples that trace before cleanup. The writer build and its 215 JVM tests passed. Writer lint reported zero errors and 56 warnings. The ordinary unit suite and debug/release builds passed with the writer flag off. Independent source review found no remaining blocker. The updated smoke helper still needs compilation, lint and device validation.
 
-**Resume here.** Build both APKs from this checkpoint and run helper lint. Verify signatures and payloads, check the A35 for a clean daily session, then run `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately in the signed fixture. Inspect each receipt for the first mismatch, field and caret, callback order, and full five-second observation. An earlier stop or unverified observation leaves the comparison inconclusive. Restore the verified daily build and remove the helper after testing. Real Karrot stays outside this check.
+**Procedure if the investigation resumes.** Build both APKs from this checkpoint and run helper lint. Verify signatures and payloads, check the A35 for a clean daily session, then run `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately in the signed fixture. Inspect each receipt for the first mismatch, field and caret, callback order, and full five-second observation. An earlier stop or unverified observation leaves the comparison inconclusive. Restore the verified daily build and remove the helper after testing. Real Karrot stays outside this check.
 
 ## November 21 Karrot DM with SwiftKey visible
 

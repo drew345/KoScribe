@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Andrew paused the KoScribe compatibility investigation
+
+Rechecked the connected A35. Its installed APK exactly matched the verified daily build, SwiftKey was selected, the test helper was absent and the service had no pending draft. The daily Instagram comment workaround and the two experimental Karrot deliveries are recorded. Karrot destination confirmation remains open. The signed-editor timing comparison is saved at `ad98525` for a future restart at Andrew’s request. [Pause handoff](PROGRESS.md#investigation-paused-at-andrews-request-november-21).
+
 ## 2026-11-21 — Paused before installing the signed-editor timing diagnostic
 
 Prepared the fixture-only timing trace and helper. The writer built, passed 215 unit tests and had zero lint errors. Laptop power interrupted preparation before installation. The daily APK was still on the A35, SwiftKey was selected and the helper was absent. The two new device measurements remain pending. [Resume point](PROGRESS.md#november-21-checkpoint-before-the-input-session-timing-test).

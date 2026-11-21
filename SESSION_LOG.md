@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Karrot daily Insert refused while SwiftKey was visible
+
+Andrew reported the same failure after deliberately tapping the DM field before Insert. The daily build recorded the same node mismatch across the traces. Destination captures went from 1 to 2 to 4, while commit requests stayed at 1 from Instagram. The extra field tap did not restore insertion. [Device record](docs/DEVICE_TESTS.md#november-21--karrot-daily-insert-before-and-after-a-field-tap).
+
 ## 2026-11-21 — Daily build confirmed one Instagram comment insertion after refocus
 
 After confirming English in KoScribe, Andrew tapped the same top-level Instagram comment field again and then tapped Insert once. He saw the phrase exactly once and left the comment unsent. On the verified daily build with SwiftKey, destination captures and commit requests each advanced from 0 to 1. KoScribe reported `CONFIRMED`. SwiftKey reappearing after the field tap is the visible cue for this workflow. [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).

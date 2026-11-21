@@ -2,6 +2,10 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
+## November 21 Karrot DM with SwiftKey visible
+
+Andrew saw SwiftKey stay visible after review. Going straight to Insert failed. Tapping the Karrot DM field again before Insert also produced “Could not verify this editor.” On the daily build the editor package matched, but the accessibility node reported neither focus nor editability. KoScribe refused before writing in both paths. [Device record](docs/DEVICE_TESTS.md#november-21--karrot-daily-insert-before-and-after-a-field-tap).
+
 ## November 21 Instagram post-comment workaround
 
 **Tested on the daily build.** After English review, tap the intended comment field again so SwiftKey is visible, then tap KoScribe’s Insert once. Andrew saw the phrase exactly once and left the comment unsent. KoScribe confirmed one commit. [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).

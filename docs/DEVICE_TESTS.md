@@ -1,5 +1,19 @@
 # Phase 1 device acceptance record
 
+## November 21 — Karrot daily Insert before and after a field tap
+
+Andrew saw SwiftKey stay visible after review. He first went directly to Insert. In a later attempt he tapped back into the Karrot DM field before Insert and saw “Could not verify this editor.”
+
+| KoScribe service snapshot on the A35 | Destination captures (cumulative) | Commit requests (cumulative) | Latest result |
+| --- | ---: | ---: | --- |
+| After the successful Instagram comment | 1 | 1 | Confirmed |
+| After going directly to Insert in Karrot | 2 | 1 | Refused |
+| After Andrew reported tapping the DM field before Insert | 4 | 1 | Refused |
+
+The latest trace contained three pairs of `OBS_EDITOR_MISMATCH_FOCUS_FOCUSED_0_EDITABLE_0_PACKAGE_1` and `FRESH_INSERT_REFUSED_NODE_EDITOR_MISMATCH`. The editor package matched. Android reported both the focused and editable flags as false on the node KoScribe checked. The snapshots bracket two additional captures after the first refusal and do not assign either capture to a particular tap. There were zero additional commit requests across the Karrot attempts. The final draft phase was `READY`.
+
+On this daily build the extra field tap did not recover Insert as it had for Instagram comments. The November 20 Karrot experiment below used a separate manual insertion path. Andrew saw one copy in each trial, and KoScribe could not confirm the destination after writing.
+
 ## November 21 — Unsent Instagram comment after refocus
 
 After confirming English in KoScribe, Andrew tapped the same top-level Instagram comment field again and then tapped Insert once. He saw the phrase exactly once and left the comment unsent. On the verified daily build with SwiftKey, destination captures and commit requests each advanced from 0 to 1. KoScribe reported `CONFIRMED`. SwiftKey reappearing after the field tap is the visible cue for this workflow.

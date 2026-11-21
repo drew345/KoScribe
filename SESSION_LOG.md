@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-21 — Paused before installing the signed-editor timing diagnostic
+
+Prepared the fixture-only timing trace and helper. The writer built, passed 215 unit tests and had zero lint errors. Laptop power interrupted preparation before installation. The daily APK was still on the A35, SwiftKey was selected and the helper was absent. The two new device measurements remain pending. [Resume point](PROGRESS.md#november-21-checkpoint-before-the-input-session-timing-test).
+
 ## 2026-11-21 — Karrot daily Insert refused while SwiftKey was visible
 
 Andrew reported the same failure after deliberately tapping the DM field before Insert. The daily build recorded the same node mismatch across the traces. Destination captures went from 1 to 2 to 4, while commit requests stayed at 1 from Instagram. The extra field tap did not restore insertion. [Device record](docs/DEVICE_TESTS.md#november-21--karrot-daily-insert-before-and-after-a-field-tap).

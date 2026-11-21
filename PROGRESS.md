@@ -2,6 +2,14 @@
 
 Updated: 2026-11-21 (Asia/Seoul).
 
+## November 21 checkpoint before the input-session timing test
+
+Paused for laptop power before installing either test APK. The A35 was on the verified daily build with SwiftKey selected, no smoke helper and no pending KoScribe draft. No phone write or new device result in this session.
+
+The fixture-only writer now records input generation, started state and EditorInfo identity at the first postcommit node mismatch. A passive trace timestamps the first input start and finish within five seconds of dispatch. The signed-editor helper compares the original field with a separate preseeded lookalike and samples that trace before cleanup. The writer build and its 215 JVM tests passed. Writer lint reported zero errors and 56 warnings. The ordinary unit suite and debug/release builds passed with the writer flag off. Independent source review found no remaining blocker. The updated smoke helper still needs compilation, lint and device validation.
+
+**Resume here.** Build both APKs from this checkpoint and run helper lint. Verify signatures and payloads, check the A35 for a clean daily session, then run `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately in the signed fixture. Inspect each receipt for the first mismatch, field and caret, callback order, and full five-second observation. An earlier stop or unverified observation leaves the comparison inconclusive. Restore the verified daily build and remove the helper after testing. Real Karrot stays outside this check.
+
 ## November 21 Karrot DM with SwiftKey visible
 
 Andrew saw SwiftKey stay visible after review. Going straight to Insert failed. Tapping the Karrot DM field again before Insert also produced “Could not verify this editor.” On the daily build the editor package matched, but the accessibility node reported neither focus nor editability. KoScribe refused before writing in both paths. [Device record](docs/DEVICE_TESTS.md#november-21--karrot-daily-insert-before-and-after-a-field-tap).

@@ -29,15 +29,18 @@ internal class RelativeEmptyInsert(
     private val evidence: () -> RelativeEmptyPolicy.Selection?,
     private val safeType: (Int) -> Boolean,
     private val targetPackage: String = RelativeEmptyInsertMode.PACKAGE,
-    private val requireSignature: Boolean = true
+    private val requireSignature: Boolean = true,
+    private val session: (() -> SessionSnapshot?)? = null
 ) {
+    /** Metadata only; this diagnostic never retrieves a new connection or editor contents. */
+    data class SessionSnapshot(val generation: Int, val started: Boolean, val info: EditorInfo?)
     data class Input(val generation: Int, val info: EditorInfo,
         val connection: InputMethod.AccessibilityInputConnection)
     data class Frame(val input: Input, val root: AccessibilityNodeInfo, val node: AccessibilityNodeInfo,
         val window: Int, val field: Int, val type: Int, val autofill: Any?,
         val nodeClass: String, val nodeViewId: String?, val nodeUnique: String?,
         val proof: RelativeEmptyPolicy.Attempt) {
-        val trace = RelativePostcommitTrace()
+        val trace = RelativePostcommitTrace(input.generation)
     }
     /** Arm-time metadata only. A later manual tap must still take two fresh styled reads. */
     data class Binding(val input: Input, val root: AccessibilityNodeInfo, val node: AccessibilityNodeInfo,
@@ -49,6 +52,7 @@ internal class RelativeEmptyInsert(
     @Volatile private var postReadCalls = 0
     private val statusLock = Any()
     @Volatile private var statusTrace: RelativePostcommitTrace? = null
+    @Volatile private var statusDispatchUptime: Long? = null
     @Volatile private var eventWitness = RelativeEmptyPolicy.EventWitness.NONE
     @Volatile private var confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
     @Volatile var lastCaptureFailure = "NONE"
@@ -68,6 +72,29 @@ internal class RelativeEmptyInsert(
     }
     private fun diagnosticReceipt(trace: RelativePostcommitTrace?): String =
         trace?.summary() ?: RelativePostcommitTrace().summary()
+    /** Passive signed-fixture callback timeline, including a short interval after terminal stop. */
+    fun noteCommitDispatch(frame: Frame, at: Long) {
+        if (!requireSignature) return
+        synchronized(statusLock) {
+            if (statusTrace === frame.trace) statusDispatchUptime = at
+        }
+    }
+    fun inputStarted(before: Int, after: Int, info: EditorInfo, restarting: Boolean, at: Long) {
+        if (!requireSignature) return
+        synchronized(statusLock) {
+            val dispatch = statusDispatchUptime ?: return
+            statusTrace?.inputStarted(before, after,
+                if (info.packageName == targetPackage) "FIXTURE_PACKAGE" else "OTHER", restarting,
+                (at - dispatch).takeIf { it >= 0 })
+        }
+    }
+    fun inputFinished(generation: Int, at: Long) {
+        if (!requireSignature) return
+        synchronized(statusLock) {
+            val dispatch = statusDispatchUptime ?: return
+            statusTrace?.inputFinished(generation, (at - dispatch).takeIf { it >= 0 })
+        }
+    }
     fun record(state: String, reason: String, frame: Frame? = null) {
         synchronized(statusLock) {
             if (frame != null && statusTrace !== frame.trace) return
@@ -125,7 +152,7 @@ internal class RelativeEmptyInsert(
 
     fun capture(result: String, bound: Binding? = null, active: (() -> Boolean)? = null): Frame? {
         lastCaptureFailure = "NONE"
-        synchronized(statusLock) { statusTrace = null }
+        synchronized(statusLock) { statusTrace = null; statusDispatchUptime = null }
         eventWitness = RelativeEmptyPolicy.EventWitness.NONE
         confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
         return runCatching { captureFrame(result, bound, active) }.getOrElse {
@@ -223,7 +250,7 @@ internal class RelativeEmptyInsert(
             autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
                 ?: return refuseCapture("NODE_CLASS"),
             node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
-        synchronized(statusLock) { statusTrace = frame.trace }
+        synchronized(statusLock) { statusTrace = frame.trace; statusDispatchUptime = null }
         if (active?.invoke() == false) return refuseCapture("SESSION_CANCELLED")
         if (bound != null && (!stable(bound) || bound.input.generation != served.generation ||
                 bound.input.info !== served.info ||
@@ -241,8 +268,20 @@ internal class RelativeEmptyInsert(
 
     private fun failed(frame: Frame, precommit: Boolean, site: String, reason: String,
         eventKind: String = "NONE"): Boolean {
-        if (statusTrace === frame.trace)
-            frame.trace.fail(site, reason, eventKind, frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
+        if (statusTrace === frame.trace) {
+            // Sample only service-owned session metadata at the first postcommit node mismatch.
+            val witness = if (!precommit && reason == "NODE_IDENTITY" && requireSignature) {
+                val observed = runCatching { session?.invoke() }.getOrNull()
+                RelativePostcommitTrace.InputWitness(observed?.generation, observed?.started,
+                    when {
+                        observed?.info == null -> "MISSING"
+                        observed?.info === frame.input.info -> "SAME"
+                        else -> "OTHER"
+                    })
+            } else null
+            frame.trace.fail(site, reason, eventKind, frame.proof.dispatchElapsed(SystemClock.uptimeMillis()),
+                witness)
+        }
         return false
     }
 

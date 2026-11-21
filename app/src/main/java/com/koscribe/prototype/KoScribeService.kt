@@ -292,7 +292,13 @@ class KoScribeService : AccessibilityService() {
             val connection = method?.currentInputConnection
             if (method?.currentInputStarted == true && info != null && connection != null)
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
-        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType)
+        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
+            session = {
+                (inputMethod as? TrackingInputMethod)?.let { method ->
+                    RelativeEmptyInsert.SessionSnapshot(method.generation,
+                        method.currentInputStarted, method.currentInputEditorInfo)
+                }
+            })
     }
     private val karrotTrialInsert by lazy {
         RelativeEmptyInsert(this, input = {
@@ -4017,6 +4023,7 @@ class KoScribeService : AccessibilityService() {
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            val relativeCallbackAt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
             if (KarrotManualTrialMode.enabled) {
                 karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_STARTED") }
                 generation++
@@ -4071,9 +4078,12 @@ class KoScribeService : AccessibilityService() {
                 return
             }
             if (startupExperiment == StartupExperiment.REVIEW) {
+                val beforeGeneration = generation
                 generation++
                 composition.reset()
                 if (RelativeEmptyInsertMode.enabled) {
+                    relativeEmptyInsert.inputStarted(beforeGeneration, generation, attribute,
+                        restarting, relativeCallbackAt)
                     if (attribute.packageName == RelativeEmptyInsertMode.PACKAGE && safeInputType(attribute.inputType))
                         relativeEmptyEvidence.start(generation, attribute.initialSelStart, attribute.initialSelEnd)
                     else relativeEmptyEvidence.clear()
@@ -4098,6 +4108,7 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            val relativeCallbackAt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
             if (KarrotManualTrialMode.enabled) {
                 karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_FINISHED") }
                 relativeEmptyEvidence.clear()
@@ -4116,7 +4127,10 @@ class KoScribeService : AccessibilityService() {
                 relativeEmptyReplay.finish()
                 return
             }
-            if (RelativeEmptyInsertMode.enabled) relativeEmptyEvidence.clear()
+            if (RelativeEmptyInsertMode.enabled) {
+                relativeEmptyInsert.inputFinished(generation, relativeCallbackAt)
+                relativeEmptyEvidence.clear()
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.reset()
                 surfaceProbe.onInput(false, probeInputRole())
@@ -6724,6 +6738,7 @@ class KoScribeService : AccessibilityService() {
             transaction.commitRequestedUptimeMs = SystemClock.uptimeMillis()
             if (transaction.relative?.proof?.commitDispatched(transaction.commitRequestedUptimeMs) == false)
                 return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
+            transaction.relative?.let { relativeEmptyInsert.noteCommitDispatch(it, transaction.commitRequestedUptimeMs) }
             commitRequestCount++
             note("FRESH_COMMIT_REQUESTED_ONCE")
             if (RelativeEmptyReplayMode.enabled) return

@@ -6,6 +6,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelativePostcommitTraceTest {
+    @Test fun nodeFailureWitnessAndLateInputCallbacksRemainDiagnosticAfterTerminalStop() {
+        val trace = RelativePostcommitTrace(11)
+        trace.started(24)
+        trace.fail("READ_BEFORE_IPC", "NODE_IDENTITY", "NONE", 28,
+            RelativePostcommitTrace.InputWitness(11, true, "SAME"))
+        trace.freeze()
+        trace.inputFinished(11, 36)
+        trace.inputStarted(11, 12, "FIXTURE_PACKAGE", false, 41)
+        trace.fail("READ_AFTER_IPC", "INPUT_GENERATION", "NONE", 45)
+
+        val summary = trace.summary()
+        assertTrue(summary, summary.contains("POSTCOMMIT_FIRST_SITE=READ_BEFORE_IPC POSTCOMMIT_FIRST_REASON=NODE_IDENTITY"))
+        assertTrue(summary, summary.contains("POST_INPUT_CAPTURE_GEN=11 POST_INPUT_FAIL_GEN=11"))
+        assertTrue(summary, summary.contains("POST_INPUT_FAIL_STARTED=YES POST_INPUT_FAIL_INFO=SAME"))
+        assertTrue(summary, summary.contains("POST_INPUT_FIRST_FINISH=G11_D36_AFTER_F8"))
+        assertTrue(summary, summary.contains("POST_INPUT_FIRST_START=G11_TO_12_FIXTURE_PACKAGE_NEW_D41_AFTER_F13"))
+    }
+
+    @Test fun callbacksBeforeFailureAndAfterBoundDoNotChangeFirstReceipt() {
+        val trace = RelativePostcommitTrace(7)
+        trace.inputStarted(7, 8, "FIXTURE_PACKAGE", true, 12)
+        trace.fail("EVENT_BEFORE_SOURCE", "NODE_IDENTITY", "TEXT_CHANGED", 18,
+            RelativePostcommitTrace.InputWitness(8, true, "OTHER"))
+        trace.freeze()
+        trace.inputStarted(8, 9, "FIXTURE_PACKAGE", false, 25)
+        trace.inputFinished(8, 5001)
+
+        val summary = trace.summary()
+        assertTrue(summary, summary.contains("POST_INPUT_FAIL_GEN=8"))
+        assertTrue(summary, summary.contains("POST_INPUT_FIRST_START=G7_TO_8_FIXTURE_PACKAGE_RESTART_D12_BEFORE_F6"))
+        assertTrue(summary, summary.contains("POST_INPUT_FIRST_FINISH=NA"))
+    }
+
     @Test fun firstFailureWinsAcrossReadAndEventAndTerminalSnapshotDiscardsLateUpdates() {
         val trace = RelativePostcommitTrace()
         trace.started(2)

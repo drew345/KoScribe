@@ -1221,6 +1221,7 @@ class RelativeEmptyInsertSmokeTest {
             productState().commits == before.commits)
         nodePairReceipt(mode, "BEFORE_ONE_INSERT", initial, before, prior, nodeBefore, null)
         // This is the only guarded Insert action in this independently armed case.
+        val insertAtMs = SystemClock.elapsedRealtime()
         val clicked = runCatching {
             insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }.getOrNull()
@@ -1240,26 +1241,101 @@ class RelativeEmptyInsertSmokeTest {
         val deadline = SystemClock.elapsedRealtime() + 8_000L
         var productAfter: Product? = null
         var statusAfter: Relative? = null
+        var readBeginMs = -1L
+        var readEndMs = -1L
+        var terminalObserved = false
         while (SystemClock.elapsedRealtime() < deadline) {
             productAfter = runCatching { productState() }.getOrNull()
+            readBeginMs = SystemClock.elapsedRealtime()
             statusAfter = runCatching { relative() }.getOrNull()
+            readEndMs = SystemClock.elapsedRealtime()
             if (productAfter != null && statusAfter != null &&
                 statusAfter.word("STATE") in setOf("REFUSED", "UNCERTAIN", "CONFIRMED") &&
                 (productAfter.captures > before.captures ||
-                    productAfter.commits > before.commits)) break
+                    productAfter.commits > before.commits)) {
+                terminalObserved = true
+                break
+            }
             SystemClock.sleep(80)
         }
+        val firstTerminalAtMs = if (terminalObserved) readEndMs else -1L
+        val firstTerminalStatus = statusAfter.takeIf { terminalObserved }
+        nodePairPostInputReceipt(mode, "STOP_OR_TIMEOUT", statusAfter, insertAtMs,
+            readBeginMs, readEndMs, terminalObserved, firstTerminalAtMs)
         // Let a posted fixture transition and terminal UI settle; never click Insert again.
         SystemClock.sleep(400)
         instrumentation.runOnMainSync { latest = fixture.activity.relativeNodePairSnapshot() }
         nodePairReceipt(mode, "LOCAL_FINAL", latest, null, null,
             nodeBefore, sampleNodePairAccessibility())
         productAfter = runCatching { productState() }.getOrNull()
+        readBeginMs = SystemClock.elapsedRealtime()
         statusAfter = runCatching { relative() }.getOrNull()
+        readEndMs = SystemClock.elapsedRealtime()
+        val settledTerminalObserved = productAfter != null && statusAfter != null &&
+            statusAfter.word("STATE") in setOf("REFUSED", "UNCERTAIN", "CONFIRMED") &&
+            (productAfter.captures > before.captures || productAfter.commits > before.commits)
+        val terminalAtMs = when {
+            firstTerminalAtMs >= 0L -> firstTerminalAtMs
+            settledTerminalObserved -> readEndMs
+            else -> -1L
+        }
+        val terminalStatus = firstTerminalStatus ?: statusAfter.takeIf {
+            settledTerminalObserved
+        }
+        nodePairPostInputReceipt(mode, "SETTLED", statusAfter, insertAtMs,
+            readBeginMs, readEndMs, settledTerminalObserved, terminalAtMs)
         val truth = latest
         val observed = sampleNodePairAccessibility()
         nodePairReceipt(mode, "AFTER_ONE_INSERT", truth, productAfter, statusAfter,
             nodeBefore, observed)
+        // Keep the owned fixture alive through the writer's five-second callback window.
+        // A precommit stop with no attempted write keeps its existing early return.
+        val attemptedWrite = (truth?.original?.commitCalls ?: 0) > 0 ||
+            (truth?.alternate?.commitCalls ?: 0) > 0 ||
+            (productAfter?.commits ?: before.commits) > before.commits
+        if (attemptedWrite) {
+            val windowAnchorMs = if (terminalAtMs >= 0L) terminalAtMs else
+                maxOf(readEndMs, insertAtMs)
+            val windowEndpointMs = windowAnchorMs + 5_050L
+            while (true) {
+                val remainingMs = windowEndpointMs - SystemClock.elapsedRealtime()
+                if (remainingMs <= 0L) break
+                SystemClock.sleep(remainingMs.coerceAtMost(100L))
+            }
+            val fullReadBeginMs = SystemClock.elapsedRealtime()
+            val fullStatus = runCatching { relative() }.getOrNull()
+            val fullReadEndMs = SystemClock.elapsedRealtime()
+            val sameTrace = sameNodePairAttemptTrace(terminalStatus, fullStatus)
+            var fixtureOwned = false
+            var fixtureWindowFocused = false
+            var fixtureActive = false
+            instrumentation.runOnMainSync {
+                fixtureOwned = SmokeEditorActivity.current.get() === fixture.activity
+                if (fixtureOwned) {
+                    fixtureWindowFocused = fixture.activity.window.decorView.hasWindowFocus()
+                    val endpoint = fixture.activity.relativeNodePairSnapshot()
+                    fixtureActive = endpoint != null && truth != null &&
+                        endpoint.mode == mode && endpoint.transition == truth.transition &&
+                        endpoint.original.viewIdentity == truth.original.viewIdentity &&
+                        endpoint.original.editableIdentity == truth.original.editableIdentity &&
+                        endpoint.original.commitCalls == truth.original.commitCalls &&
+                        endpoint.original.appliedCommits == truth.original.appliedCommits &&
+                        when (mode) {
+                            "NODE_DRIFT" -> endpoint.original.focused &&
+                                endpoint.original.inputActive && endpoint.original.attached
+                            "LOOKALIKE_SWITCH" -> endpoint.alternate?.let {
+                                it.focused && it.inputActive && it.attached &&
+                                    !endpoint.original.focused && !endpoint.original.inputActive
+                            } == true
+                            else -> false
+                        }
+                }
+            }
+            nodePairPostInputReceipt(mode, "FULL_WINDOW", fullStatus, insertAtMs,
+                fullReadBeginMs, fullReadEndMs, terminalAtMs >= 0L,
+                terminalAtMs, windowEndpointMs, sameTrace, fixtureOwned,
+                fixtureWindowFocused, fixtureActive)
+        }
         val finalProduct = productAfter
         val finalStatus = statusAfter
         if (truth == null || finalProduct == null || finalStatus == null) {
@@ -2148,6 +2224,63 @@ class RelativeEmptyInsertSmokeTest {
             "_FIRST_EVENT_${status?.word("POSTCOMMIT_FIRST_EVENT") ?: "MISSING"}" +
             "_POSTREAD_IPC_${status?.word("POSTREAD_IPC") ?: "MISSING"}" +
             "_POSTREAD_MAIN_${status?.word("POSTREAD_MAIN") ?: "MISSING"}"
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
+    /** Match immutable attempt facts, not the current input generation, which may advance. */
+    private fun sameNodePairAttemptTrace(terminal: Relative?, endpoint: Relative?): Boolean {
+        if (terminal == null || endpoint == null ||
+            terminal.word("STATE") != "UNCERTAIN" || endpoint.word("STATE") != "UNCERTAIN" ||
+            terminal.word("SCOPE") != "SIGNED_FIXTURE_ONLY" ||
+            endpoint.word("SCOPE") != "SIGNED_FIXTURE_ONLY") return false
+        val immutable = listOf("POST_INPUT_CAPTURE_GEN", "POST_INPUT_FAIL_GEN",
+            "POST_INPUT_FAIL_STARTED", "POST_INPUT_FAIL_INFO",
+            "POSTCOMMIT_FIRST_SITE", "POSTCOMMIT_FIRST_REASON",
+            "POSTCOMMIT_FIRST_EVENT", "POSTCOMMIT_FIRST_MS")
+        if (terminal.word("POST_INPUT_CAPTURE_GEN") in setOf("MISSING", "NA") ||
+            terminal.word("POSTCOMMIT_FIRST_SITE") in setOf("MISSING", "NONE") ||
+            terminal.word("POSTCOMMIT_FIRST_REASON") in setOf("MISSING", "NONE") ||
+            terminal.word("POSTCOMMIT_FIRST_MS") in setOf("MISSING", "NA")) return false
+        return immutable.all { terminal.word(it) != "MISSING" &&
+            terminal.word(it) == endpoint.word(it) }
+    }
+
+    /** Passive service snapshots only; absent callbacks and missing fields remain inconclusive. */
+    private fun nodePairPostInputReceipt(mode: String, stage: String, status: Relative?,
+        insertAtMs: Long, readBeginMs: Long, readEndMs: Long, terminalObserved: Boolean,
+        terminalAtMs: Long = -1L, windowEndpointMs: Long = -1L,
+        sameTrace: Boolean? = null, fixtureOwned: Boolean? = null,
+        fixtureWindowFocused: Boolean? = null, fixtureActive: Boolean? = null) {
+        val keys = listOf("POST_INPUT_CAPTURE_GEN", "POST_INPUT_FAIL_GEN",
+            "POST_INPUT_FAIL_STARTED", "POST_INPUT_FAIL_INFO",
+            "POST_INPUT_FIRST_START", "POST_INPUT_FIRST_FINISH")
+        val values = keys.associateWith { status?.word(it) ?: "MISSING" }
+        val start = values.getValue("POST_INPUT_FIRST_START")
+        val finish = values.getValue("POST_INPUT_FIRST_FINISH")
+        val evidence = when {
+            !terminalObserved -> "INCONCLUSIVE_TERMINAL_UNOBSERVED"
+            status == null -> "INCONCLUSIVE_STATUS_UNAVAILABLE"
+            keys.any { status?.fields?.containsKey(it) != true } -> "INCONCLUSIVE_FIELDS_MISSING"
+            stage == "FULL_WINDOW" && sameTrace != true -> "INCONCLUSIVE_TRACE_CHANGED"
+            stage == "FULL_WINDOW" && (fixtureOwned != true ||
+                fixtureWindowFocused != true || fixtureActive != true) ->
+                "INCONCLUSIVE_FIXTURE_INTERRUPTED"
+            start == "NA" && finish == "NA" -> "CALLBACK_ABSENT"
+            start == "NA" || finish == "NA" -> "CALLBACK_PARTIAL"
+            else -> "CALLBACK_OBSERVED"
+        }
+        val stream = "NODE_PAIR_${mode}_POST_INPUT_${stage}" +
+            "_CLOCK_ELAPSED_REALTIME_MS_INSERT_${insertAtMs}" +
+            "_TERMINAL_AT_${if (terminalAtMs >= 0L) terminalAtMs else "NA"}" +
+            "_WINDOW_ENDPOINT_${if (windowEndpointMs >= 0L) windowEndpointMs else "NA"}" +
+            "_READ_BEGIN_${if (readBeginMs >= 0L) readBeginMs else "NA"}" +
+            "_READ_END_${if (readEndMs >= 0L) readEndMs else "NA"}" +
+            "_TERMINAL_OBSERVED_${bit(terminalObserved)}_EVIDENCE_$evidence" +
+            "_TRACE_SAME_${sameTrace?.let(::bit) ?: "NA"}" +
+            "_FIXTURE_OWNED_${fixtureOwned?.let(::bit) ?: "NA"}" +
+            "_WINDOW_FOCUSED_${fixtureWindowFocused?.let(::bit) ?: "NA"}" +
+            "_EXPECTED_ACTIVE_${fixtureActive?.let(::bit) ?: "NA"}" +
+            keys.joinToString(separator = "") { "_${it}_${values.getValue(it)}" }
         instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
     }
 

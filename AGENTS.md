@@ -178,7 +178,11 @@ top of `PROGRESS.md` before building, installing, or continuing work.
 - Never print credential values. Do not reuse another project's key silently.
   Prefer a dedicated KoScribe key with restricted permissions, budget alerts,
   and a verified hard spending limit where supported; alerts are not a cap.
-- When a key or release signing credential is first created/changed or its
+- Keep the original Android debug signing keystore used for the installed app
+  outside Git and backed up in `DeveloperStuff`; it is required for in-place
+  updates from another computer. API-key backup does not cover this signing key.
+- When an API key, debug/release signing credential or other required private
+  file is first created/changed or its
   backup is unconfirmed, remind Andrew to back it up in Cryptomator
   `DeveloperStuff`. If shared MindHub is available, update its non-secret
   portable-secrets checklist with purpose and confirmed backup status only.

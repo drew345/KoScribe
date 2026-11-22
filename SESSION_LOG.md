@@ -1,5 +1,166 @@
 # Session log
 
+## 2026-11-21 — Andrew paused KoScribe compatibility work
+
+Verified the A35’s installed daily APK by SHA-256. The normal speech and translation build and SwiftKey were active, and the test helper was absent. No installation was needed. The Android 17 investigation branch records the outcomes and deferred timing check in `a634e8d`.
+
+## 2026-11-21 — Paused before the next signed-editor installation
+
+The Android 17 worktree holds the new timing diagnostic and its resume instructions. The A35 stayed on the verified daily build throughout this preparation.
+
+## 2026-11-21 — Karrot DM field tap did not recover daily Insert
+
+Andrew saw “Could not verify this editor” after tapping the DM field again. The same accessibility check refused both paths before writing. See the A35 counters in `ef412e0` on `codex/karrot-android17`.
+
+## 2026-11-21 — Confirmed Instagram comment workaround
+
+Andrew refocused the comment field and tapped Insert. The phrase appeared exactly once and stayed unsent. The daily build recorded one commit and `CONFIRMED`. See `872b398` on the Android 17 investigation branch.
+
+## 2026-11-21 — Measured Instagram DM and post-comment recognition
+
+The no-write observer recognized the empty DM at review return. Both post-comment runs showed no focused field until refocus was tested. One deliberate tap restored empty-field recognition and a zero caret. Daily APK restored and verified. See `b44e68d` on `codex/karrot-android17`.
+
+## 2026-11-21 — Andrew clarified Instagram insertion by field
+
+KoScribe inserted into a direct message. In Andrew’s separate test it did not insert into a comment under someone else’s post. The latest observation has no diagnostic trace. The October 29 successful comment-field refocus remains a separate observation.
+
+## 2026-11-21 — Paired signed-editor result
+
+Both cases ended uncertain at the focused-node check. The later input-session change distinguished the lookalike switch in the saved diagnostics. The comparison is complete and the daily build was restored. See `31d34fc` on `codex/karrot-android17`.
+
+## 2026-11-20 — Stopped for the night
+
+The daily build was restored. The November 21 plan and restart prompt are in `PROGRESS.md` on `codex/karrot-android17` at `6776c6b`. Resume with the paired signed-editor comparison.
+
+## 2026-11-20 — Second real Karrot trial isolated the confirmation failure
+
+Andrew observed the fixed phrase exactly once in the unsent DM. The postcommit check failed on the focused accessibility node at 62 ms. KoScribe made one write, and the daily APK and SwiftKey were verified after restoration. See `784bf91` on `codex/karrot-android17`.
+
+## 2026-11-20 — Verified the post-insertion diagnostic on the A35
+
+The signed editor applied one commit and kept the caret at the end. KoScribe identified the fixture's class change before a postcommit text-read call, then retained the result with no retry. The daily build was restored and SwiftKey verified. The Android 17 worktree records the receipt at `355dbfa`.
+
+## 2026-11-20 — Prepared an owned-editor confirmation check
+
+The Android 17 worktree at `623d149` contains the reviewed diagnostics and signed editor that changes its reported class after an applied commit. Its fixture and ordinary builds each passed 207 unit tests.
+
+## 2026-11-20 — First successful direct insertion into a real Karrot DM
+
+Andrew saw the exact phrase once and cleared his unsent draft afterward. The service made a single commit and ended uncertain during the subsequent identity check. The daily app and SwiftKey were restored and verified. The Android 17 worktree records the result at `d14af32`.
+
+## 2026-11-20 — Three more signed-editor checks passed
+
+The Android 17 worktree records selection preservation, precommit refusal after a field changed and terminal uncertainty after one unobserved commit (`29c4e7a`). The fresh changed-field check verified the retained draft and a usable Cancel. The A35 is back on the verified daily build with SwiftKey.
+
+## 2026-11-20 — Read-only check passed in a real Karrot DM
+
+The same focused field and session produced two empty reads with local
+zero selection. The session independently began at cursor zero. No write
+was requested. Daily build restoration and SwiftKey were verified. The
+Android 17 investigation worktree holds the code-only receipt.
+
+## 2026-11-20 — Untouched-field manual Insert passed
+
+The signed Android 17 test editor applied one commit, matched the saved
+Korean draft exactly and preserved the source. KoScribe confirmed the caret
+at the end through a current-session keyboard callback. The daily build and
+SwiftKey were verified after removing the test helper. The full receipt is
+in the Karrot investigation worktree's device test record.
+
+## 2026-11-20 — Paused before the guarded fixture Insert
+
+Verified the A35 had the daily build, SwiftKey and no helper when Andrew
+paused to charge the laptop. Test installation and the single manual
+Insert remain pending. Preparation is in the Android 17 Karrot worktree.
+
+## 2026-11-20 — Compared untouched and cleared fields with writes disabled
+
+KoScribe accepted the untouched empty fixture through two same-session reads
+and the precommit reservation. The saved post-clear trace remained blocked
+at selection. No text was written. The daily build, SwiftKey and helper
+removal were verified. Detailed results are in the Android 17 Karrot worktree.
+
+## 2026-11-20 — Wispr receiver comparison
+
+The signed editor received the fixed phrase once through Android's
+`commitText` with SwiftKey selected. Andrew confirmed the phrase appeared.
+The helper was removed and the daily APK verified. The receiver trace and
+its relevance to the Karrot investigation are in the `codex/karrot-android17`
+worktree's `docs/DEVICE_TESTS.md`.
+
+## 2026-11-20 — One no-write tap in the signed test editor
+
+The intended empty field handled the single tap after Insert had stayed
+blocked for 3.143 s. Missing post-tap diagnostics leave the callback question
+inconclusive. Restored the verified daily build with SwiftKey selected and
+removed the helper. Full results are in the `codex/karrot-android17` worktree.
+
+## 2026-11-19 — Compared a delayed notification with a later edit and paused overnight
+
+The A35 no-write observer distinguished the held empty field from a retained
+character with the same cached caret. An edit undone before the read also
+looked empty. The full comparison passed with the revised status helper and
+zero commits. The normal daily APK was restored and verified, SwiftKey was
+selected and the helper removed. See the `codex/karrot-android17` worktree
+device record for the completed run and three earlier interruptions.
+
+Andrew paused for the night at tested checkpoint `ffd6d2e`. Start the next
+session in `C:/AI/Codex/Worktrees/KoScribe-karrot-android17`. Its progress
+file describes the proposed same-field tap check. The manual writer remains
+at one case passed, one blocked before Insert and three unrun.
+
+## 2026-11-19 — No-write replay caught the cleared-field blocker
+
+One of three owned-editor runs reproduced the refusal. A delivered text-change
+event blocked Insert after the callback reported a zero caret. The matching
+selection left it blocked through 3.175 s. All three runs made zero commits.
+The daily APK was restored and verified, SwiftKey remained selected and the
+helper was removed. The full trace interpretation is in the Android 17
+experiment worktree's device record.
+
+## 2026-11-19 — Revised helper and second Android 17 check
+
+The revised smoke helper passed the hidden-suffix case. The cleared-field
+case stopped before Insert with unresolved change evidence. It made zero
+writes. Three cases remain unrun. The daily app was restored and hash-verified
+again, with SwiftKey selected and the helper removed. Full device evidence
+is in the `codex/karrot-android17` worktree.
+
+## 2026-11-19 — Android 17 hidden-selection check
+
+USB authorization succeeded. The owned editor applied one write, and KoScribe
+ended uncertain on the conflicting selection. The case then failed a combined
+result-panel assertion. The other four cases were not run. The signed November
+17 live build was restored and verified, and the test helper was removed.
+Current investigation and device evidence are in `codex/karrot-android17`.
+
+## 2026-11-19 — Android 17 Karrot candidate prepared
+
+Andrew authorized the port and five owned-editor checks. The reviewed source
+checkpoint is `b6ce076` in the separate `codex/karrot-android17` worktree.
+All 186 unit tests passed. Andrew authorized a persistent account-local signer.
+Both test APKs were signed from the encrypted copy and verified. The worktree's
+PROGRESS records the signed hashes and its INSTRUMENTATION gives the phone protocol.
+
+## 2026-11-19 — Karrot and Instagram direct-insertion review
+
+Compared the installed Android 17 correction with the November 6 Karrot
+experiment. Recorded the remaining owned-editor checks, a proposed observation
+of which Karrot field emits cursor changes, and a separate before/after-tap
+comparison for Instagram comments in [backlog item 6](CHANGES_PROPOSED_FOR_LATER.md).
+This session reviewed source and device records. Phone results remain dated
+November 17 or earlier.
+
+## 2026-11-17 — Signing-key requirement clarified after sync investigation
+
+- On `DESKTOP-51SV096`, corrected AGENTS to name the original debug signer as a
+  required private backup, independently of the API key. The previous reminder
+  named release signing credentials; it did not explicitly cover the installed
+  debug app's update identity.
+- Shared SessionSync owns the revised End requirement review. MindHub's existing
+  portable-secrets ledger now reflects Andrew's recovery/verification exchange.
+  No app source, phone state, Git branch or handoff receipt changed in this review.
+
 ## 2026-11-17 — Other computer: copy the signing file only
 
 Andrew will return to the current chat for KoScribe debugging. This is **not a

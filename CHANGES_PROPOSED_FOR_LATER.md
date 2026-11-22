@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-10-31 (Asia/Seoul).
+Updated: 2026-11-19 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -74,6 +74,12 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    that the floating Insert first refused destination verification, then worked
    after he tapped the comment field again. The cause remains unverified. Preserve
    this successful reselect behavior while investigating reliability.
+   On November 21 Andrew tested again: direct-message insertion worked, and
+   insertion into a comment under someone else’s post failed. The failure stage
+   and the effect of refocusing in this attempt were not measured. A subsequent
+   daily-build check confirmed the workaround: tap the comment field to bring
+   SwiftKey back after English review, then tap Insert once. Andrew saw one
+   copy in the unsent comment (`872b398` on the Android 17 branch).
 
    Wispr's public Android documentation says its own insertion can fail and
    then falls back to clipboard. Compare Wispr's actual behavior in Karrot with
@@ -81,6 +87,36 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    On 2026-10-29 Andrew reported that Wispr did insert directly into Karrot on
    his A35. This supports investigating a narrow Karrot adapter; it does not
    reveal Wispr's internal implementation or justify dropping KoScribe's guards.
+
+   **November 19 proposal for explicit Insert.** Andrew selected the Karrot
+   port and the five owned-editor checks. The reviewed candidate is on
+   `codex/karrot-android17` at `b6ce076`. The original proposal was to start a compatibility candidate
+   from the November 17 Android 17 correction on `codex/insertion-regression`.
+   Bring over the empty-field experiment and its tests from the [November 6
+   checkpoint](https://github.com/drew345/KoScribe/blob/dc7f6a02e73b67bc783f56331910bcc3cbb95512/PROGRESS.md).
+   Recheck its one successful owned-editor insertion on the combined build.
+   The five outstanding checks cover a hidden selected suffix first, a callback
+   after clearing the field, selected text, a destination switch, and a commit
+   acknowledged without any text change. An ambiguous commit stays terminal.
+
+   In a future Karrot check with writing disabled, compare the ordinary Insert
+   checks after review with the signals available through the input connection.
+   While Andrew types a fixed sample into an empty composer, observe whether
+   the cursor event comes from that exact field with the expected indices and
+   character count in the same input session. Record only match flags. Typing
+   previously produced input-method callbacks. Whether KoScribe's own commit
+   would yield usable confirmation in Karrot remains open. If the evidence
+   supports a write trial, limit it to one explicit Insert in an empty unsent
+   draft, check the exact result and caret, and leave Send to the user.
+
+   In Instagram, compare DM and comment fields just after returning from review
+   and again after a deliberate field tap. A restored input session would give
+   a concrete reason to prompt for the tap before offering Insert. The October
+   DM pass and the user-reported comment recovery predate the Android 17 fix.
+   If a verified editor later fails at the write itself, a separate owned-editor
+   experiment could test Android's [native Paste command](https://developer.android.com/reference/android/accessibilityservice/InputMethod.AccessibilityInputConnection#performContextMenuAction(int)).
+   That route would replace the clipboard and require an explicit choice of
+   Paste as the sole write, with the same destination and result checks.
 
 7. **Broader layout and interruption resilience.** Test large fonts, small usable
    screen heights, rotation/split-screen, keyboard and app switching, calls,

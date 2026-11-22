@@ -1,6 +1,42 @@
 # Current progress
 
-Updated: 2026-11-17 (Asia/Seoul).
+Updated: 2026-11-21 (Asia/Seoul).
+
+**Investigation paused at Andrew’s request, November 21.** The connected A35 already had the verified November 17 Android 17 daily build, with speech, translation and SwiftKey active. The test helper was absent and KoScribe had no pending draft. The Instagram comment field tap worked on this build. Two experimental Karrot insertions delivered the phrase once each, with destination confirmation still unresolved. Handoff `a634e8d` on `codex/karrot-android17` records the next signed-editor comparison if Andrew asks to resume.
+
+**Karrot DM, November 21.** SwiftKey stayed visible in Andrew’s test. Direct Insert and Insert after tapping the DM field again both stopped at editor verification. KoScribe made zero additional write requests. See `ef412e0` on `codex/karrot-android17`.
+
+**Instagram comment workaround verified on the daily build.** After English review, tap the same comment field so SwiftKey reappears, then tap Insert once. Andrew saw one copy in the unsent comment and KoScribe confirmed a single commit. See `872b398` on `codex/karrot-android17`.
+
+**Instagram, November 21 (user report).** Andrew confirmed direct-message insertion worked. Insertion into a comment under someone else’s post failed in his test. In the completed no-write comparison the DM retained a recognizable field after review. Both post-comment runs lost input focus, and tapping the same comment field once restored recognition with the caret at zero. The verified daily APK is back on the A35. See `b44e68d` in the Android 17 worktree.
+
+**November 21 signed-editor comparison completed.** One write reached the original field in each case. KoScribe stopped on the same node-identity check when the original field changed its virtual node and when a different lookalike took focus. The later input-session generation changed only in the genuine switch. The daily APK and SwiftKey were verified after restoration. The measured record is `31d34fc` in the Android 17 investigation worktree.
+
+**November 21 morning handoff.** Resume in `C:\AI\Codex\Worktrees\KoScribe-karrot-android17`, branch `codex/karrot-android17`. The top of that worktree's `PROGRESS.md` contains the restart prompt for the paired signed-editor comparison. Handoff commit `6776c6b`.
+
+**Second unsent Karrot trial.** Andrew saw the phrase appear exactly once again. KoScribe made one write and received a readback at 46 ms. At 62 ms the focused accessibility node no longer matched the captured field during a text-change notification. KoScribe stopped before confirming the text or caret. The daily build was restored and verified with SwiftKey selected. The investigation worktree records the receipt and proposed signed-editor comparison at `784bf91`.
+
+**November 20 confirmation diagnostic passed.** The A35's signed editor applied the exact draft once. KoScribe identified the deliberately changed accessibility class at 55 ms, before the first post-insertion text-read call. It retained the draft, stopped after one commit, and the daily build was restored and verified. The original Karrot failure's precise cause is still open. The investigation worktree records the result at `355dbfa`.
+
+**November 20 real Karrot insertion succeeded.** On the Android 17 A35 with SwiftKey, Andrew saw the exact fixed Korean phrase appear once after tapping Insert once in a fresh DM. He cleared the unsent draft with Backspace. KoScribe recorded one commit and stopped 88 ms later when it could no longer verify field identity. The daily build was restored and verified. The experiment and receipt are in the Android 17 investigation worktree at `1f0c852` and `d14af32`. The signed-editor confirmation result appears above.
+
+**November 20 signed-editor checks.** On the Android 17 A35, KoScribe preserved selected text, refused a field that changed after the first read, and kept the draft after an acknowledged write had no visible effect. The daily build was restored and verified. Four of the original five cases have passed. A cleared field with a late text-change notification stays blocked. The Android 17 worktree records the results at `29c4e7a`.
+
+**November 20 real Karrot check.** With SwiftKey selected, KoScribe
+recognized the same focused field and input session in Andrew's Karrot DM.
+Two reads returned empty at local zero, corroborated by the session's initial
+cursor at zero. There were zero commit requests. The daily APK was restored
+and verified. The active worktree records the result at `bdb6204`.
+
+One guarded manual Insert passed on
+the Android 17 A35 in the untouched signed test editor. The saved Korean
+draft appeared exactly once with the caret at its end. SwiftKey remained
+selected and KoScribe confirmed via a current-session keyboard callback.
+The single action is complete. The daily build was restored and hash-verified,
+the test helper was removed, and the service was idle. The active worktree
+`C:/AI/Codex/Worktrees/KoScribe-karrot-android17` holds the receipt and
+device state. Insertion in real Karrot and the previously blocked cleared
+field remain open.
 
 ## Current: Android 17 Insert correction installed
 
@@ -19,8 +55,24 @@ worked in KakaoTalk. Other apps remain unconfirmed after this update; no
 agent-operated real-app trial was run. This was not a computer handoff.
 
 This checkout remains on main, whose app source is older than the installed
-MVP. Do not rebuild/install it as the current product. Continue implementation
-on `codex/insertion-regression`; paused Karrot and automatic work remain deferred.
+MVP. The installed correction is on `codex/insertion-regression`.
+
+On November 19 Andrew requested the Karrot compatibility port and the five
+remaining owned-editor checks. The local worktree
+`C:/AI/Codex/Worktrees/KoScribe-karrot-android17` has the reviewed Android 17
+experiment at `b6ce076` on `codex/karrot-android17`. All 186 unit tests passed.
+With the revised November 19 test helper, the hidden-selection case passed,
+including the retained result and one write. The cleared-field case stopped
+before Insert because a text or selection change remained unresolved. Three
+cases are unrun. A subsequent no-write replay caught a text-change notification
+arriving after the zero-caret callback and blocking Insert in one of three
+owned-editor runs. The callback resolved it in the other two. A further
+no-write comparison correctly detected a character left in the field with
+the cursor at zero. A genuine edit undone before sampling also read as empty.
+The normal November 17 APK was restored and verified. The experiment
+worktree's `docs/DEVICE_TESTS.md` records the measurements and their limits.
+Instagram and automatic insertion remain
+separate follow-ups in the [standing proposal](CHANGES_PROPOSED_FOR_LATER.md).
 
 ## Historical November 6 checkout and paused Karrot work
 

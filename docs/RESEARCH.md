@@ -1,5 +1,52 @@
 # Planning research
 
+## November 17 insertion regression investigation
+
+**Measured cause, later in the same session:** the owned no-write field check
+reported normal text metadata before/after refresh. The unchanged manual writer
+then refused the owned fixed-sample insertion with matching window, class and
+variation but unequal raw input types. A second diagnostics-only run measured
+the exact XOR `0x00200000`; both refused before any commit.
+
+Android17 introduces
+[`TYPE_TEXT_FLAG_ENABLE_TEXT_SUGGESTION_SELECTED`](https://developer.android.com/reference/android/text/InputType#TYPE_TEXT_FLAG_ENABLE_TEXT_SUGGESTION_SELECTED)
+(`0x00200000`, API37), used for conversion-candidate selection information for
+accessibility. The pinned
+[Android17 release TextView source](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/widget/TextView.java#10172)
+sets EditorInfo from the editor's type, then adds this flag when the accessibility
+feature is enabled; node construction still exposes the editor's underlying
+input type. This explains the exact observed cross-channel mismatch. The earlier
+review of broad behavior-change documentation below did not reveal this detail.
+
+The narrow correction is directional: on API37+, safe text EditorInfo may have
+this one additional flag compared with its accessibility node. No other differing
+bit, class, variation, password, reverse direction or old-platform case is
+accepted by the exception. Keep exact input-session/snapshot comparisons across
+the transaction. Device acceptance of the correction is recorded separately.
+
+Measured on the A35: Android 17/API37, One UI property `90000`; the unchanged
+accepted manual MVP refuses before commit with `NODE_EDITOR_MISMATCH`. The
+installed APK matches the November 5/6 baseline. This is an OS-version
+correlation, not proof of an Android or Samsung defect.
+
+The installed source uses one coarse code for mismatched root window/package,
+focused/editable/package metadata, or exact node/EditorInfo input type/window.
+All of these checks precede surrounding-text reads. Granular fixed-code
+diagnostics can isolate the predicate without reading additional text or
+weakening insertion eligibility.
+
+Independent review found no documented blanket node/input-type change in the
+[Android 17 changes for all apps](https://developer.android.com/about/versions/17/behavior-changes-all)
+or [target-17 changes](https://developer.android.com/about/versions/17/behavior-changes-17).
+Current [AOSP TextView](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/widget/TextView.java)
+still derives node and EditorInfo input types from its editor; this is background
+source evidence, not verification of Samsung's implementation. Do not broadly
+mask type flags or change accessibility-tool classification without measured
+evidence. A same-node refresh comparison in the owned fixture is diagnostic
+only and does not grant insertion permission.
+
+## Original planning evidence
+
 Checked 2026-10-23. Documentation findings and the explicitly labeled installed
 permission audit below are separate evidence. Recheck dynamic API/platform facts
 when implementation begins.
@@ -569,3 +616,194 @@ snippet with unknown offset does not establish an absolute caret or safe
 destination. Further adapter design would have to use separate relative
 selection/context evidence and exact postcommit verification, initially in
 an owned fixture; no Karrot write is justified by this read alone.
+
+## Automatic flow and compatibility review — 2026-11-04
+
+**Decision:** Andrew reopened both issues; the selected first goal is automatic
+translation/insertion after English approval. The October25 fixture measured one
+original window removal/addition around the own review while the original editor
+survived. Finish that bounded protocol before replacing the review architecture.
+It addresses review continuity, not Karrot's separate observation gaps.
+
+**Public-source findings:** [Wispr's current Play disclosure](https://play.google.com/store/apps/details?id=com.wispr.flowapp)
+still names the accessibility input connection and keyboard coexistence. Its
+[Android setup guide](https://docs.wisprflow.ai/articles/8858845757-setup-wispr-flow-on-android-android-settings)
+documents clipboard recovery when insertion fails. [DictoKey](https://dictokey.com/accessibility/)
+documents independent keyboard and floating-bubble routes through accessibility.
+[Glaido's dictation guide](https://glaido.com/docs/features/dictation) describes
+automatic desktop paste and Copy recovery. These are vendor descriptions, not
+proof of universal Android insertion or of their internal destination checks.
+
+Android's [accessibility-overlay contract](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#TYPE_ACCESSIBILITY_OVERLAY)
+preserves introspection of covered windows. A focusable review overlay is a
+possible later alternative, but still requires its own SwiftKey focus/ownership
+and return gates. The existing review Activity is already translucent. Merely
+changing transparency is therefore not the selected fix.
+
+**Compatibility finding for later:** The [AOSP default InputConnection implementation](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/inputmethod/InputConnection.java)
+can construct SurroundingText from before/selected/after text and return offset
+-1. [Android's contract](https://developer.android.com/reference/android/view/inputmethod/SurroundingText)
+allows relative selection with unknown absolute offset. This suggests a separate
+relative-context strategy may be possible, not that Karrot uses this default.
+The default also treats unavailable selected text as empty, so apparent collapsed
+relative selection needs independent corroboration. KoScribe's old diagnostic
+classified OFFSET_UNKNOWN before checking relative selection; its recorded result
+does not prove a 0/0 caret. Do not normalize unknown offset to zero or loosen the
+generic guard. InputConnection wrapper identity is also unsuitable as a session
+token: [AOSP InputMethod](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/accessibilityservice/InputMethod.java)
+creates a fresh wrapper on access. Any future adapter must retain actual input
+generation, editor/window/root/node continuity and exact postcommit evidence.
+No new real-app content read or write was performed in this research pass.
+
+The November4 owned automatic test subsequently accepted original-window removal
+but refused a nonfocused SYSTEM LAYER-only event. [AOSP Android16 window-manager code](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android16-release/services/accessibility/java/com/android/server/accessibility/AccessibilityWindowManager.java)
+recalculates accessibility layers from the window list and dispatches removals
+before other changes. Renumbering is a plausible explanation, not a measured
+Samsung cause. TYPE_SYSTEM also covers alerts, overlays and other interrupting
+windows, so it is not a benign category by itself. Compare the exact event with
+mode-click identity/focus/region metadata before proposing a narrow exception.
+Android's [window Region contract](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo#getRegionInScreen(android.graphics.Region))
+describes touchable region; equal rectangular bounds alone are insufficient.
+No guard exception follows from this documentation finding.
+
+After the narrow bottom-SystemUI experiment accepted its measured event, a
+second unchanged SYSTEM window also moved down. Its owner remains unmeasured.
+The selected next experiment removes a known source of topology churn instead
+of adding owner exceptions: retain KoScribe's exact existing overlay host through
+review and return. `OverlayRecordingPanel.close()` releases the microphone but
+leaves the host attached; `beginDraftReview` currently removes it via rendering.
+AOSP assigns layer ranks from the resulting ordered list, so that deletion can
+shift surviving windows. This is a source-backed hypothesis for the A35 trace.
+
+The same AOSP file's `windowMattersToAccessibilityLocked` excludes a nonfocused,
+non-touchable window. The retained host therefore needs a visible, tightly
+bounded, useful control with ordinary touchability and no focus, placed outside
+the owned review editor/actions/IME. Making it NOT_TOUCHABLE or GONE would defeat
+the window-inventory experiment. Keep the same host through return, and prove
+identity/placement in an owned Cancel-only run with SYSTEM allowances disabled.
+If that does not eliminate churn, a future complete finite inventory/order proof
+would need to account for every survivor and only declared own-window changes;
+the current per-window diagnostic does not establish that global invariant.
+
+The retained-host/IME-v2 owned run subsequently accepted the original removal
+but still refused the unchanged bottom SystemUI layer change. The keyboard was
+also absent during this measured entry transition. The next design therefore
+checks complete bounded inventories and only finite declared IME transitions;
+it is not another owner-specific exemption. The same AOSP implementation sends
+all removals first, then iterates the new window list in order for additions and
+other changes. An unchanged survivor above a restored IME can receive its LAYER
+notification before that IME's ADDED notification. Public events do not include
+old/new layer values or an inventory revision. A current snapshot or timestamp
+alone cannot authenticate a past layer transition. The finite validator must
+account for the complete expected sequence, unknown/mixed/duplicate events,
+unchanged survivor identity/geometry/order, and the fixed entry deadline before
+granting readiness. AOSP ordering is source evidence; acceptance on the A35
+remains a separate measured gate.
+
+The finite OLD/TARGET host-preparation experiment then observed a third remote
+shape despite one explicit position-and-size `updateViewLayout` call. There is
+no explicit animation on that host in the preparation code; the recording pulse
+animates a child and is stopped before preparation. Android's public
+[`setCanPlayMoveAnimation(false)`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#setCanPlayMoveAnimation(boolean))
+(API34+) disables window position interpolation. The next minimal experiment
+sets it only on the leased overlay before that update, retaining exact endpoint,
+inventory and deadline guards. WindowManager move animation is a source-supported
+hypothesis for the mismatch, not its measured cause. The older session-dialog
+no-move experiment involved a different window and return failure; it does not
+establish the result for this retained overlay.
+
+**Practical limit of the finite ledger:** KoScribe's `notificationTimeout=0`
+avoids the same-type pending-event replacement path in AOSP's
+[`AbstractAccessibilityServiceConnection`](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android16-release/services/accessibility/java/com/android/server/accessibility/AbstractAccessibilityServiceConnection.java).
+However, the available inventory has no revision tied to the delivered event.
+The strict ledger can safely refuse a legitimate queued DOWN event if its current
+snapshot already shows UP. This is a framework-derived liveness risk, not the
+cause measured so far. Finish the focused original-loss fix and its entry gate;
+if the trace then shows skipped epochs, late DOWN against restored UP, or recurring
+extra transitions, reassess architecture instead of adding event exceptions.
+A focusable accessibility-overlay review could preserve original-window
+introspection and reduce replacement churn, but editable review would still
+transfer SwiftKey/input generation and need independent ownership/return proof.
+It remains a proposed fallback architecture, not an accepted path.
+
+## November5 outside-advice assessment and revised experiment
+
+Andrew supplied OpenAI-sidechat, Gemini and Claude suggestions and asked whether
+they should change the plan. The following are verified source findings and the
+overseer's decision, not new phone results. No third-party apps were installed,
+code copied, real-editor contents read or insertion attempted during this review.
+
+### API claims checked
+
+- Android documents that [`AccessibilityWindowInfo.getRoot(int)`](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo#getRoot(int))
+  may return null for an invalid connection. Our null result does not identify
+  its window or establish Knox, secure-window, SwiftKey or Samsung-specific cause.
+  [`getWindows()`](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#getWindows())
+  reports interactive windows; describing it as every visible window is inaccurate.
+- [`TYPE_ACCESSIBILITY_OVERLAY`](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#TYPE_ACCESSIBILITY_OVERLAY)
+  preserves introspection of covered windows. It is distinct from
+  TYPE_APPLICATION_OVERLAY. Editable focusable review still needs key/IME focus;
+  FLAG_NOT_TOUCH_MODAL concerns outside pointer routing, not preservation of the
+  underlying editor's input connection. Gemini's continuity guarantee is unsupported.
+- [`android.accessibilityservice.InputMethod`](https://developer.android.com/reference/android/accessibilityservice/InputMethod)
+  exposes the currently served editor. KoScribe already enables flagInputMethodEditor,
+  uses TrackingInputMethod generations, surrounding-text reads and one commitText
+  followed by verification. Claude's suggested API is not a missing implementation.
+- Neither a package/focus match, a recreated-field fingerprint nor two identical
+  reads proves the originally intended destination. Empty fields can share all
+  those values; the same composer view can be rebound to another conversation.
+  Our global ledger also cannot universally prove semantic conversation identity.
+  This reinforces explicit support boundaries, not omission of target checks.
+
+### Open-source comparisons verified
+
+ThumbFree was inspected at `b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2`:
+[`EditorPort.kt`](https://github.com/kabrapratik28/ThumbFree/blob/b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2/android/app/src/main/kotlin/io/github/kabrapratik28/thumbfree/a11y/EditorPort.kt),
+[`Inserter.kt`](https://github.com/kabrapratik28/ThumbFree/blob/b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2/android/app/src/main/kotlin/io/github/kabrapratik28/thumbfree/a11y/Inserter.kt), and
+[`VirtualNodePinTest.kt`](https://github.com/kabrapratik28/ThumbFree/blob/b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2/android/app/src/test/kotlin/io/github/kabrapratik28/thumbfree/a11y/VirtualNodePinTest.kt).
+Its explicit session/node separation and adversarial shared-connection tests are
+useful references. They include focus changes during a blocking read and delayed
+focus events; these are source-level tests, not verified Karrot/dot device results.
+The noneditable-host fallback skips exact editable-node focus refresh, so copying
+that policy would weaken KoScribe's field evidence. Its
+[`InsertionJudge.kt`](https://github.com/kabrapratik28/ThumbFree/blob/b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2/android/app/src/main/kotlin/io/github/kabrapratik28/thumbfree/core/insert/InsertionJudge.kt)
+accepts broader contextual/unknown-offset or old-plus-payload matching than our
+exact original-caret/context requirement. Its
+[`PreviewPanel.kt`](https://github.com/kabrapratik28/ThumbFree/blob/b79ce24c87bbdefcf0a5d3ccc3e30a36bef760f2/android/app/src/main/kotlin/io/github/kabrapratik28/thumbfree/a11y/PreviewPanel.kt)
+uses nonfocusable TextView-based preview; it avoids the editable-review handoff
+rather than demonstrating that handoff works. Borrow test ideas, not its policy wholesale.
+
+Ramblr at `10b38344dce1450758a786f2f3ba707cbc045f9b` explicitly treats a WebView
+selection0..1 as select-all and accepts collateral first-character-selection
+replacement. Its whole-field ACTION_SET_TEXT path is incompatible with our
+preservation requirement. [WebViewInjectionRules.kt](https://github.com/trevornk/ramblr/blob/10b38344dce1450758a786f2f3ba707cbc045f9b/app/src/main/kotlin/com/trevornk/ramblr/WebViewInjectionRules.kt),
+[AccessibilityTextDestination.kt](https://github.com/trevornk/ramblr/blob/10b38344dce1450758a786f2f3ba707cbc045f9b/app/src/main/kotlin/com/trevornk/ramblr/AccessibilityTextDestination.kt).
+Verbally at `8aadd6089b0c6a19e5c78721dc9e0c7a2a0f4111` can commit three times
+after surrounding-text contains checks fail; that conflicts with no retry after
+an ambiguous write. [AndroidInsertion.kt](https://github.com/chswei/verbally/blob/8aadd6089b0c6a19e5c78721dc9e0c7a2a0f4111/app/src/main/java/com/verbally/app/insertion/AndroidInsertion.kt).
+
+### Decision and discriminating experiment
+
+Pause expansion of the complete-window ledger. Preserve the reviewed candidate
+as the control. Design/review a hard no-write owned-fixture comparison of its
+ReviewActivity and focusable TYPE_ACCESSIBILITY_OVERLAY English review, using
+the same destination observer and normal SwiftKey edits. Fold the first-null-root
+role classifier into the control; record fixed role/identity/generation/caret-
+match categories from deciding reads, never titles, raw identifiers or user text.
+No missing-root success, terminal rearming, automatic Copy, extra read-as-write
+fallback, or unchanged-fingerprint retargeting follows from the advice.
+
+Observe whether the overlay preserves original-window introspection, whether the
+correct fresh input session returns, and whether original text/caret stay intact.
+Do not demand that the old connection survive editable review. Include a second
+identical-content field and same-view logical rebinding with fixture-only ground
+truth; the fixture oracle must not become production identity evidence. Any
+indistinguishable changed destination remains an explicit limitation, not a pass.
+If there is no continuity advantage, do not migrate the UI. A rendering success
+or successful blind write would not establish architectural correctness.
+
+Only a separately reviewed destination-specific proof and unchanged one-attempt
+writer may progress to actual automatic insertion tests. Existing precommit/
+postcommit requirements, manual Copy & close and external-app gates remain.
+The user's editable-English requirement rules out silently substituting a
+noneditable preview. No prototype has yet been implemented or accepted.

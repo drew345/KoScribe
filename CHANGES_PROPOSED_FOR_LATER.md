@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-19 (Asia/Seoul).
+Updated: 2026-11-22 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -9,13 +9,15 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
 
 ## Deferred changes
 
-1. **Approve English, then translate and insert automatically.** Deferred by
-   Andrew while establishing the MVP. Preserve the manual Insert and Copy & close
-   baseline. Resume only with a way to verify the original destination, caret,
-   surrounding text and continuity after review; otherwise offer manual Insert.
-   Existing experimental code is disabled. The proposed handling of the original
-   window disappearing/reappearing during review remains unimplemented and has
-   no automatic-insertion pass. See the [Phase 3 proposal](docs/PHASE3.md#stopped-october25-unimplemented-paired-occlusion-proposal).
+1. **Automatic insertion after English approval.** Deferred again on November 5
+   in favor of editable Korean in the manual MVP. The owned A35 test proved
+   changed-field refusal and manual recovery. Two unchanged-middle runs reached
+   the original field but refused before committing. The later trace identified
+   six queued window notifications, including an added system window of unknown
+   purpose. Preserve the default-OFF experiments and the records in
+   [DEVICE_TESTS](docs/DEVICE_TESTS.md#system-managed-swiftkey-and-first-guarded-return-on-november-5).
+   Any future attempt still requires owned empty/middle preservation, changed
+   destination and interruption checks, then separate external acceptance.
 
 2. **Make recording and processing states more obvious.** Andrew initially did
    not realize tapping a language choice immediately started recording. Improve
@@ -29,13 +31,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    deciding whether the extra signal merits touching the audio-read path.
    Optional vibration/sound and clearer processing feedback remain proposals.
 
-3. **Optional Korean preview before insertion.** Andrew considered seeing the
-   Korean result useful, but also wants fewer steps. Explore showing it within
-   the existing result control, with Insert and Copy & close, without requiring
-   another confirmation screen. This is an option to evaluate, not a settled
-   requirement or a replacement for the automatic-flow proposal. On October31
-   Andrew confirmed that no Korean preview has been worked out or implemented;
-   the revised design comparison omits it.
+3. **Korean preview and editing.** Delivered in the November 5 manual MVP
+   after four owned-fixture checks passed. The result panel shows the prepared
+   Korean and supports local edits before Insert or Copy & close. Current
+   implementation and acceptance status are in [PROGRESS](PROGRESS.md).
 
 4. **An option to skip English review.** Initially every message keeps editable
    English review, as agreed. Later offer an explicit preference for skipping
@@ -52,12 +51,22 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    KoScribe feature. Wispr's public setup guide attributes its ongoing notice
    to background operation, not to the insertion method (see docs/RESEARCH.md).
 
-6. **Better compatibility with unsupported editors, including Karrot and Instagram comments.** The
+6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
+   Andrew reported OpenAI dot as another failing destination on November4; no
+   focused-editor diagnosis has yet established its cause. This remains a
+   separate follow-up to the selected automatic-flow goal. The
    current metadata probe found that Karrot does not expose the focused/editable
    field information guarded Insert requires. Keep Copy & close followed by
    normal Paste as the MVP route. Any future integration needs preservation and
    destination evidence; a blinking cursor alone is not sufficient reason to
    remove the safeguards.
+
+   November5 source research verified ThumbFree's same-input-session virtual-field
+   tests, a useful future adapter test reference. Its noneditable-host fallback
+   and contextual postcheck are weaker than KoScribe's current destination/caret
+   contract, so they are not accepted compatibility fixes. Ramblr's whole-field
+   replacement and Verbally's unverified-write retries are unsuitable. No verified
+   Karrot/dot results were found in this research; current scopes remain unchanged.
 
    On 2026-10-29 Andrew tried Insert into an empty Karrot chat and then tapped
    the field and tried again. Both were refused; KoScribe's own counters show no
@@ -65,9 +74,12 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    even after a refresh. A later no-read diagnostic reached the pre-read
    boundary with stable input/root/node metadata, but did not establish the
    caret or safe insertion. A later approved single connection read returned
-   an empty sample with unknown absolute offset. An independently safe
-   alternative needs relative caret/context and postcommit evidence; no Karrot
-   write trial has been authorized.
+   an empty sample with unknown absolute offset. A safe alternative needs
+   relative caret/context and postcommit evidence. Two November 20 experimental
+   writes reached the unsent DM as observed by Andrew. KoScribe's postcommit
+   verification stopped on a node mismatch. The daily build still refuses
+   before writing even after refocus. Andrew paused the investigation on
+   November 21. [Resume record](https://github.com/drew345/KoScribe/blob/a634e8d64890feaf9f56e56387cd52979b18dc4b/PROGRESS.md).
 
    On 2026-10-28 Andrew reported that KoScribe would not paste text into
    Instagram comments, while Instagram DMs work. On October 29 he clarified

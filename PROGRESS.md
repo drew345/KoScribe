@@ -1,6 +1,14 @@
 # Current progress
 
-Updated: 2026-11-21 (Asia/Seoul).
+Updated: 2026-11-22 (Asia/Seoul).
+
+## Daily build source on main
+
+Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35's installed APK was last checked on November 21. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. [Daily build acceptance](docs/DEVICE_TESTS.md).
+
+To build the daily configuration from main, run `.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true`. The plain Gradle build uses the project's conservative debug defaults. For an in-place update, use the existing KoScribe signer through the local signing workflow and verify the resulting APK before installing. The archived daily APK is `correction-live-review-verified-signer.apk` in the insertion-regression worktree's ignored `app/build/insertion-regression-20261117/` directory.
+
+Routine session sync uses `main`. Karrot work is paused on [codex/karrot-android17 at a634e8d](https://github.com/drew345/KoScribe/blob/a634e8d64890feaf9f56e56387cd52979b18dc4b/PROGRESS.md). Its next signed-editor timing check still needs helper validation and a device run.
 
 **Investigation paused at Andrew’s request, November 21.** The connected A35 already had the verified November 17 Android 17 daily build, with speech, translation and SwiftKey active. The test helper was absent and KoScribe had no pending draft. The Instagram comment field tap worked on this build. Two experimental Karrot insertions delivered the phrase once each, with destination confirmation still unresolved. Handoff `a634e8d` on `codex/karrot-android17` records the next signed-editor comparison if Andrew asks to resume.
 
@@ -54,8 +62,9 @@ signer verified, test helper removed. Andrew subsequently confirmed Insert
 worked in KakaoTalk. Other apps remain unconfirmed after this update; no
 agent-operated real-app trial was run. This was not a computer handoff.
 
-This checkout remains on main, whose app source is older than the installed
-MVP. The installed correction is on `codex/insertion-regression`.
+The correction was first tested on `codex/insertion-regression` and is now on
+main. The [original build and acceptance handoff](https://github.com/drew345/KoScribe/blob/1c20a15d067f16f61798b17eb4945a6ad25951a4/PROGRESS.md)
+records the configuration and earlier test history.
 
 On November 19 Andrew requested the Karrot compatibility port and the five
 remaining owned-editor checks. The local worktree
@@ -76,11 +85,10 @@ separate follow-ups in the [standing proposal](CHANGES_PROPOSED_FOR_LATER.md).
 
 ## Historical November 6 checkout and paused Karrot work
 
-Andrew requested leaving this laptop on `main` while preserving the unfinished
-debugging effort. The checkout is now on `main`; no implementation was merged
-and no phone action was taken. The app source on `main` is older than the
-installed editable-Korean MVP. The October status below is historical and must
-not be used to choose a restore APK or the next development step.
+On November 6 Andrew returned the laptop to `main` while preserving the unfinished
+debugging work. At that point main's source was older than the installed
+editable-Korean MVP. Use the daily build and restart references at the top of
+this file for the current baseline.
 
 - **Preserved work:** `codex/karrot-insertion`, checkpoint
   `dc7f6a02e73b67bc783f56331910bcc3cbb95512`, verified on GitHub before switching.
@@ -101,11 +109,9 @@ not be used to choose a restore APK or the next development step.
   Its app checkpoint is `d40cd21`, with acceptance recorded at `9aee9cf`, both
   preserved on the debugging branch. Switching Git branches does not change
   the installed app. No fresh phone inspection was made for this housekeeping.
-- **Resume:** when Andrew requests it, first confirm a clean checkout, switch
-  with `git switch codex/karrot-insertion`, and read its AGENTS, PROGRESS and
-  latest SESSION_LOG. Follow the remaining owned-fixture gates and obtain
-  fresh phone availability before taking over the device. Do not rebuild or
-  install this older `main` as a substitute for the saved normal MVP.
+- **Later continuation:** the Android 17 investigation continued on
+  `codex/karrot-android17`. Its November 21 handoff above supersedes the original
+  November 6 resume plan.
 - **Sync handoff:** the original November 6 End receipt named
   `codex/karrot-insertion`. The current published CodexSync receipt determines
   which branch to receive. A successful End from this checkout records `main`.

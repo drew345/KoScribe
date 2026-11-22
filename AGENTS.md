@@ -7,15 +7,50 @@ Read this file, `PROGRESS.md`, and the latest `SESSION_LOG.md` entry. Read
 and `docs/RESEARCH.md` when a technical decision needs its evidence.
 `PROGRESS.md` is the single source of current state; keep history concise.
 
-**November 6 checkout handoff:** This checkout is intentionally on `main`;
-its app source predates the installed editable-Korean MVP. Karrot compatibility
-work is paused at Andrew's request and preserved on `codex/karrot-insertion`
-at `dc7f6a0`. Automatic insertion remains deferred. Older instructions below
-do not authorize resuming development or phone tests. See the handoff at the
-top of `PROGRESS.md` before building, installing, or continuing work.
+**Current baseline:** `main` contains the verified November 17 Android 17 daily
+build's source. Routine session sync uses `main`. Andrew paused Karrot
+compatibility work at `a634e8d` on `codex/karrot-android17`. Automatic insertion
+remains deferred. See `PROGRESS.md` for the daily build configuration and the
+recorded scope of the paused work before building, installing or testing.
 
 ## Work authorization and model roles
 
+- On 2026-11-17 Andrew requested investigating and correcting manual Insert
+  failing across previously supported apps, including KakaoTalk. This work is
+  isolated on `codex/insertion-regression` from accepted MVP checkpoint
+  `9aee9cf` (app source `d40cd21`); the main checkout and paused Karrot work at
+  `dc7f6a0` remain preserved. Diagnose the existing manual path first; do not
+  resume automatic insertion or the unaccepted Karrot writer. Andrew made the
+  USB-connected phone available for controlled tests, starting in the owned
+  fixture. Preserve the installed APK and live key; no uninstall/data clearing,
+  real conversation inspection, Send, or uncertain-write retry. Record fresh
+  results before claiming compatibility or installing a correction for use.
+- On 2026-11-05, after the automatic mid-caret experiment refused before write,
+  Andrew proposed returning to the proven manual workflow and checking/editing
+  the Korean on the result screen. This manual MVP is the current priority.
+  Show the prepared Korean, let the user save corrections with SwiftKey, and use
+  the saved version for explicit Insert or Copy & close. Only the user's Insert
+  tap captures a destination. Keep uncertain writes terminal, live credentials
+  private, and the regular baseline available. Park the automatic experiments
+  and external compatibility work until deliberately reopened. This supersedes
+  the earlier no-preview design choice.
+- On 2026-11-05 Andrew explicitly resumed the goal with the revised plan after
+  outside-advice review. The prior sleep pause no longer applies. Implement and
+  independently review the API-free, hard no-write owned-fixture comparison of
+  ReviewActivity and focusable accessibility-overlay English review described
+  in PROGRESS. Preserve actual SwiftKey editing, target/context/caret observations,
+  changed-field/rebinding negatives, and the existing writer/manual baseline.
+  This authorizes the probe, not a weaker insertion policy or external-app trials.
+  Build/review before fresh phone-readiness confirmation and device tests.
+- On 2026-11-04 Andrew reopened work on automatic insertion after English
+  approval and compatibility with Karrot, OpenAI dot and other failed editors,
+  asking us to choose one goal. The selected active goal is automatic
+  translate-and-insert. This supersedes the October26 automatic-work deferral
+  below. First implement/review the measured own-review window continuity fix
+  and test in the owned fixture; keep default/release OFF and the tested manual
+  fallback. External automatic eligibility still needs separate reviewed
+  acceptance. Prior real-app read/write trial scopes are not renewed. Preserve
+  SwiftKey, existing text, no-Send, one-attempt and credential/privacy rules.
 - On2026-10-26 Andrew deferred the difficult automatic Translate & insert work
   and prioritized an MVP. Keep manual Insert plus Copy & close (explicitly
   selected); do not resume paired-occlusion/automatic-destination work. Fix the
@@ -94,6 +129,9 @@ top of `PROGRESS.md` before building, installing, or continuing work.
   `gpt-6-sol` / `xhigh` (Extra High), and independent checking with
   `gpt-6-astra` / `xhigh`. Explicit model overrides require fresh-context
   subagents; provide their task, constraints, and authoritative file paths.
+- On 2026-11-04 Andrew additionally authorized Astra Ultra for coding or
+  checking when useful. Use it for difficult work at the overseer's discretion;
+  this permits upgrading those roles without another permission request.
 - Main agent is planner and overseer. Andrew requested Astra Ultra for that
   role; do not claim the active runtime setting was verified or changed
   merely because it is requested. Do not silently substitute GPT-6.1 Sol.

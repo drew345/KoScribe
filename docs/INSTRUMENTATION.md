@@ -1,5 +1,47 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Automatic approval-to-insertion candidate — November4
+
+Use the reviewed secure API-free REVIEW build with AUTO_INSERT=true. Speech,
+translation, visual and Karrot probe flags must be false. Eligibility remains
+`com.koscribe.smoke` only. Run while Andrew has confirmed the phone is free;
+one exact method and its sole flag at a time. Never run the entire instrumented
+suite. Inspect each outcome before continuing and restore the saved regular
+speech/translation APK afterward. No screenshots or external app inspection.
+
+Method prefix: `com.koscribe.smoke.AutomaticInsertSmokeTest#`.
+
+| Method | Sole flag |
+| --- | --- |
+| `unchangedEmptyOriginalAutoInsertsOnceAndDismisses` | `autoEmptyReady` |
+| `unchangedMiddleOriginalPreservesBothSides` | `autoMiddleReady` |
+| `changedOriginalFallsBackAndLateRestoreNeedsManualInsert` | `autoChangedReady` |
+| `changedOriginalCaretFallsBackWithoutLateAutoRetry` | `autoCaretReady` |
+| `changedOriginalFieldFallsBackWithoutWritingEitherField` | `autoFieldReady` |
+| `initialSelectedRangeRequiresManualFallbackWithoutWriting` | `autoSelectedReady` |
+| `reviewCancelNeverAutoCommits` | `autoCancelReady` |
+| `acceptedButUnobservedAutoCommitIsTerminalWithoutInsertRetry` | `autoUncertainReady` |
+
+Pass the flag with value `true` to the existing
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner`. Automatic success
+requires one confirmed commit, exact fixture text, SwiftKey retained, collapsed
+Ko visible, no result controls and zero increment in `Auto manual result renders`.
+Changed destination cases must fall back before writing. The uncertain fixture
+accepts a single commit call without applying it; the draft must remain terminal
+with no Insert retry. A sample pass is not proof of live translation processing
+or external-app automatic eligibility; those are separate acceptance gates.
+
+The retained-host harness additionally waits for the service's full retained
+review proof before normal automatic Confirm. Policy REVIEW alone proves the
+input/focus phase, not settled keyboard geometry. The ineligible selected-range
+case still follows its manual fallback path. The Cancel-only lifecycle diagnostic
+waits at most two seconds for full retained review proof or terminal fallback,
+reports READY/FALLBACK/TIMEOUT, then Cancels without Confirm or a write. This
+observational wait does not extend the app's entry deadline. A harness pass alone
+is not hypothesis acceptance: inspect readiness, refusal and no-write counters.
+
+## Existing instrumentation architecture
+
 The dedicated `:smoke` debug APK targets its **own** package, `com.koscribe.smoke`. Android restarts an instrumentation target process; self-targeting prevents the test command from restarting KoScribe's accessibility service. The smoke APK has no launcher, runtime permission, credential, or product code. AndroidX Test currently merges a normal `REORDER_TASKS` permission and test helper activities into its APK. Its one nonexported fixture Activity contains a standard EditText and no Send control. This creates a synthetic cross-app destination in a separate process from KoScribe. Do not use the earlier app-targeted AndroidTest command: on the A35 it stopped the service before any test action.
 
 Precondition: exactly one authorized physical A35 in user 0, with KoScribe accessibility and microphone permission already enabled; SwiftKey remains selected. The synthetic suite does not change permissions, accessibility settings, the keyboard, or any messaging app. It never sends a message or presses Enter. Product button selectors inspect only `com.koscribe.prototype` nodes; the editor selector inspects only the stable `local_test_editor` in `com.koscribe.smoke`. It finds unique enabled product buttons by exact label and uses `ACTION_SHOW_ON_SCREEN` for clipped own controls. `ACTION_SET_TEXT` and `ACTION_SET_SELECTION` prepare only the synthetic smoke editor; production insertion still uses its guarded accessibility input connection.
@@ -377,6 +419,145 @@ For subsequent authorized Kakao diagnostics on REVIEW, use the manual recording
 run KakaoReselectRecordingSmokeTest on REVIEW: it requires the RESELECT build.
 Keep focused-field privacy limits and the closed real-app insertion scope.
 
+## Review-surface comparison (2026-11-05)
+
+This is an API-free, hard no-write diagnostic. Build the product separately with
+`-PkoscribeStartupArm=REVIEW -PkoscribeReviewSurfaceProbe=ACTIVITY` and `OVERLAY`.
+Other experiment flags must be false; ordinary/release default to OFF. Save both
+APKs and their generated BuildConfig, plus the matching smoke APK, after source
+review. Preserve the secure installed MVP for restoration; never clear its data.
+The six November5 invocations completed; measurements and limitations are in
+[DEVICE_TESTS](DEVICE_TESTS.md#review-surface-comparison-2026-11-05).
+
+Both arms use fixed English, the same original-target observer and an unchanged
+collapsed bubble host. The Activity arm uses the existing ReviewActivity/theme
+through an isolated branch; it is not the November4 recording/global-ledger
+candidate. During review, the current input connection belongs to the review:
+original text/caret remain UNKNOWN. Read the original bounded context only after
+the owned target's input session, window, root and node agree again. The probe
+has no insertion permit, draft, microphone, API or clipboard path.
+
+After a fresh phone-readiness reply, install the reviewed matching arm and run
+one exact method with its sole readiness flag. Do not invoke the whole suite.
+All methods belong to `com.koscribe.smoke.ReviewSurfaceComparisonSmokeTest`:
+
+| Method | Sole flag | Human action |
+| --- | --- | --- |
+| `activityMiddleCaret` | `activityMiddleReady` | Append ` test` with SwiftKey, then tap Dismiss probe |
+| `overlayMiddleCaret` | `overlayMiddleReady` | Append ` test` with SwiftKey, then tap Dismiss probe |
+| `activityIdenticalAlternate` | `activityAlternateReady` | None |
+| `overlayIdenticalAlternate` | `overlayAlternateReady` | None |
+| `activitySameViewRebind` | `activityRebindReady` | None |
+| `overlaySameViewRebind` | `overlayRebindReady` | None |
+
+Example for the first case:
+
+```powershell
+adb -d shell am instrument --user 0 -w -r -e class 'com.koscribe.smoke.ReviewSurfaceComparisonSmokeTest#activityMiddleCaret' -e activityMiddleReady true com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner
+```
+
+The positive cases wait for actual user typing and user-controlled dismissal;
+never simulate typing with ACTION_SET_TEXT or automatically dismiss on the first
+keystroke. The four negatives mutate only the owned fixture, then dismiss. Both
+fields contain identical fixed text/caret. Same-view rebinding changes only a
+private fixture epoch, without an artificial input restart; the app cannot read
+that oracle. Observer MATCH with oracle CHANGED exposes an indistinguishable
+logical destination, not automatic eligibility or a failed test harness.
+
+Record per-arm target-root/node availability while the review owns focus,
+input-session changes, returned identity/caret/context, oracle agreement and
+cleanup. First-null role describes this probe's bounded inventory sample; it
+cannot identify the historical missing root. JUnit completion means the diagnostic
+ran, not that its observed comparison passed. `microphone=NEVER_STARTED` is not
+a recording-cleanup result. Require zero destination-capture/commit/automatic-
+attempt/recording-proof counters and unchanged SwiftKey. No screenshots, external
+editor actions or Send. Stop on interruption or unexpected effects and inspect
+the result before continuing. Restore the saved secure MVP when the session ends.
+
+## Manual Korean result review (2026-11-05)
+
+Use secure manual REVIEW with its fixed Korean sample. Speech, translation,
+auto insertion, visual mode and all probes must be off. The existing recording
+path briefly checks microphone availability and then stops. Tests use fixed
+English and Korean, make no API requests and never press Copy or Send.
+
+Run one `com.koscribe.smoke.ManualResultEditSmokeTest` method at a time in the
+owned fixture, with its single flag set to `true`. Inspect the JUnit result,
+destination/commit deltas, microphone stop and cleanup before proceeding.
+
+| Case | Method | Flag |
+| --- | --- | --- |
+| Discard a Korean correction, retain original, cancel with zero writes | `discardKeepsPreparedKoreanWithoutWriting` | `manualResultDiscardReady` |
+| Read a long result and reach its actions above SwiftKey | `longKoreanPreviewCanBeReadAndControlsReached` | `manualResultLongReady` |
+| Explicit Insert uses the prepared Korean unchanged | `uneditedPreparedKoreanIsVisibleAndInsertsOnce` | `manualResultUneditedReady` |
+| Save corrected Korean, choose a different fixture field, Insert at its middle caret | `editedKoreanInsertsOnlyFinalResultIntoChosenField` | `manualResultEditedReady` |
+
+Done returns to the nonfocusable result panel. Check the full saved text there
+before choosing a destination. For the long-layout case, first allow the
+keyboard to return naturally. If necessary, select the known fixture field to
+open SwiftKey, then require the preview and keyboard together before scrolling.
+Record how the keyboard returned. For the Insert cases, require the chosen
+cursor and keyboard before the explicit Insert.
+
+The tests edit only KoScribe's own result editor. Only the final manual Insert
+may open a destination transaction. The expected target string includes the
+original prefix and suffix. The source field must stay intact. Verify the Copy
+payload in source/unit checks without replacing the user's clipboard.
+
+## Stable-editor automatic sample (2026-11-05)
+
+Deferred after the move to manual Korean result review.
+
+This is a separate **write-capable**, API-free debug candidate. The six-case
+review-surface comparison above remains hard no-write. Build the new arm with
+`-PkoscribeStartupArm=REVIEW -PkoscribeStableOverlayAuto=true`; old AUTO, review
+surface probe, visual, speech, translation and the other probes must remain off.
+Save its signed APK, matching BuildConfig and exact smoke before any phone test.
+The synthetic editor's stable logical backing is a test contract, not evidence
+that a third-party composer has that property.
+
+After final source review, successful builds, and fresh phone availability, use
+only `com.koscribe.smoke.StableOverlayAutoSmokeTest`, one method and its sole
+readiness flag. Inspect each result before proceeding. The tests open fixed
+English directly and exercise one explicit sample approval or Cancel; they do
+not record, translate through an API, type into a real app, use the clipboard,
+press Enter or Send. A refusal or uncertain write is not a confirmed insertion.
+
+| Order | Method | Sole flag | Required evidence |
+| ---: | --- | --- | --- |
+| 1 | `changedIdenticalFieldFallsBackBeforeWrite` | `stableAlternateReady` | Armed before change; target-specific refusal, zero commits, explicit manual recovery |
+| 2 | `unchangedMiddleCaretInsertsOnce` | `stableMiddleReady` | One approval/confirmed commit; exact Korean/emoji prefix, suffix and caret; no manual result panel |
+| 3 | `unchangedEmptyInsertsOnce` | `stableEmptyReady` | One approval/confirmed commit in empty stable editor |
+| 4 | `reviewCancelNeverWrites` | `stableCancelReady` | Original and alternate untouched; clean Cancel |
+| 5 | `changedCaretFallsBackBeforeWrite` | `stableCaretReady` | Cursor contradiction refuses before writing; restoring old position cannot rearm |
+| 6 | `changedContextFallsBackBeforeWrite` | `stableContextReady` | Text contradiction refuses before writing; restoring old content cannot rearm |
+
+The November 5 sample C passed case 1. Case 2 matched the original editor
+twice but stopped at the transaction guard with zero commit requests. The
+subsequent diagnostic D identified six window events, including a system window
+added. Automatic testing is now deferred.
+Keep each positive case's exact field contents, caret, single commit,
+confirmation, zero intermediate result panels and clean completion as its
+success criteria. A reason code on a failed test is evidence about that
+failure. [Device record](DEVICE_TESTS.md#system-managed-swiftkey-and-first-guarded-return-on-november-5)
+
+Compare an event's framework timestamp to the fresh editor read and transaction
+creation using uptime. Android stamps accessibility events when dispatching
+them. A timestamp preceding capture can identify a queued notification. It
+alone cannot establish when an editor changed or make a write eligible.
+[Android 16 app event dispatch](https://github.com/aosp-mirror/platform_frameworks_base/blob/android16-release/core/java/android/view/accessibility/AccessibilityManager.java#L657-L666)
+and [system event dispatch](https://github.com/aosp-mirror/platform_frameworks_base/blob/android16-release/services/accessibility/java/com/android/server/accessibility/AccessibilityManagerService.java#L4387-L4393).
+
+For example, the first (negative) gate is:
+
+```powershell
+adb -d shell am instrument --user 0 -w -r -e class 'com.koscribe.smoke.StableOverlayAutoSmokeTest#changedIdenticalFieldFallsBackBeforeWrite' -e stableAlternateReady true com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner
+```
+
+Restore and verify the saved secure MVP after the session. Do not advance to a
+positive write because a negative test happened to refuse for an unrelated
+reason. Do not retry an ambiguous commit or claim this sample is a translation.
+
 ## Authorized save-prompt dismissal (2026-10-24)
 
 Andrew explicitly authorized clicking the visible save prompt's negative action.
@@ -462,3 +643,64 @@ then continue. The draft's existing three-minute deadline still applies; no
 ended draft is reused. Do not auto-poll screenshots while awaiting a reply:
 foreground metadata alone does not exclude an incoming-call/notification overlay.
 Stop visual work on an interruption and resume only when Andrew says ready.
+
+## All-app insertion regression: owned metadata check (November 17)
+
+Use branch `codex/insertion-regression`, based on accepted manual MVP9aee9cf.
+This check can run against the unchanged live product APK with a separately
+signed smoke APK. It does not click a product control or read editor text.
+It focuses only a freshly created owned fixture, requests its keyboard, binds
+root access to that fixture's known window ID, and emits fixed metadata bits
+before/after one same-node refresh. It preserves accessibility services and
+finishes the captured fixture in bounded cleanup. No mic/API/key/clipboard/
+commit/Send action is performed. It is not an insertion acceptance test.
+
+Build `:smoke:assembleDebug :smoke:lintDebug`, verify the current source and
+artifact, then confirm exactly one authorized unlocked physical phone in user0,
+SwiftKey selected and no active KoScribe draft/recording. Never run a whole suite.
+
+```powershell
+adb -d install --user 0 -r smoke/build/outputs/apk/debug/smoke-debug.apk
+adb -d shell am instrument --user 0 -w -r -e class 'com.koscribe.smoke.OwnedFocusedMetadataSmokeTest#focusedFixtureNodeBeforeAndAfterRefresh' -e ownedFocusedMetadataReady true com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner
+```
+
+Both the exact method and sole opt-in are enforced. Interpret the reported
+`koscribe_owned_focused_metadata` code, not JUnit OK alone. Missing fixture focus
+or ownership is a failed precondition; do not claim a metadata comparison ran.
+The final independently reviewed harness SHA-256 is
+`74B32D4697AA8B5CB716E7A029B6D698DA05BD49E46ED32A2A7D08F816AFE20A`;
+local APK is `289588E3C57510F1AEDBF592C69D80EF63EB553A0B95E8375BB4FA489E0B4B1A`.
+It subsequently passed on the phone in1.478s. Rebuilding/signing elsewhere may change the
+APK hash; record and inspect that build rather than assuming byte identity.
+
+The initial diagnostics-only service source SHA-256 was
+`A2E5E767A0875D41435F7F4641622993D1BB9895BF64C4C94D6A9FD026F29269`.
+It adds `Last editor mismatch` with fixed stage/bit details at the existing
+refusal points. All insertion guards and result recovery remain unchanged.
+Before any product update, verify the signer against the installed certificate
+recorded in PROGRESS and preserve the accepted live APK for restoration.
+The local `diagnostic-review-api-free-unmatched-signer.apk` (ACF25A4F) is not
+installable over the product; never uninstall or clear product data to bypass
+that mismatch. A correctly signed candidate needs secure REVIEW, speech/
+translation/auto/visual/all other experiments false and review surface probe OFF.
+
+The later Android17 correction is documented in RESEARCH and DEVICE_TESTS.
+Its bounded phone gate used the signed API-free correction sampleBDC56A80,
+then the normal liveA6B10E5F was installed after independent acceptance. The
+methods below were run individually, with the matching sole readiness argument;
+do not run the entire class/suite. These completed gates are historical evidence,
+not a request to repeat them on project load.
+
+| Exact method | Sole readiness argument |
+| --- | --- |
+| `ManualResultEditSmokeTest#uneditedPreparedKoreanIsVisibleAndInsertsOnce` | `manualResultUneditedReady=true` |
+| `ManualResultEditSmokeTest#editedKoreanInsertsOnlyFinalResultIntoChosenField` | `manualResultEditedReady=true` |
+| `ReviewFlowSmokeTest#selectedRangeRefusesAndPreservesResult` | `reviewSelectionReady=true` |
+| `ReviewFlowSmokeTest#acknowledgedButUnchangedCommitIsTerminallyUncertain` | `reviewUncertainReady=true` |
+| `ReviewFlowSmokeTest#fixedKoreanSampleInsertsIntoEmptyFixture` | `reviewKoreanReady=true` |
+
+Prefix each method with `com.koscribe.smoke.` for `-e class`. These tests require
+the secure API-free REVIEW sample, not the live speech/translation APK. The final
+edited-case harnessB226DC73/smoke74167290 waits passively for the exact Copy
+control without clicking it or retrying Insert. The uncertainty run's actual
+terminal cause was WINDOW_OR_FOCUS_CHANGED, not an isolated readback timeout.

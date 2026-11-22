@@ -1,5 +1,8 @@
 # Session log
 
+## 2026-11-22 — Bring the verified daily APK source into main
+
+Andrew selected main for the working phone build and routine session sync, with Karrot experiments on a separate branch. Merged the verified Android 17 daily app and build source, preserved both branches' session records and documented the daily build flags. The phone's last verified APK remains the November 17 build checked on November 21. The Karrot pause checkpoint is `a634e8d` on `codex/karrot-android17`.
 ## 2026-11-21 — Andrew paused KoScribe compatibility work
 
 Verified the A35’s installed daily APK by SHA-256. The normal speech and translation build and SwiftKey were active, and the test helper was absent. No installation was needed. The Android 17 investigation branch records the outcomes and deferred timing check in `a634e8d`.
@@ -177,6 +180,76 @@ development handoff**. On the original development computer, do only this:
 3. Confirm the copy is available, then stop. Do not switch development branches,
    build/install/test the app, touch the phone/API key, or start a sync/handoff
    workflow. Never print the signing file's private contents or commit it to Git.
+
+## 2026-11-17 — Android 17 Insert regression corrected and installed
+
+- Andrew supplied the original signing file through DeveloperStuff. A fresh
+  public certificate check matched the installed app; backup is now present.
+  He authorized continuing with that signer and the controlled test editor.
+- Owned metadata test passed1.478s. Two diagnostics-only manual tests refused
+  before write, finally measuring type XOR0x00200000. Official Android17 TextView
+  adds that suggestion flag to EditorInfo while node metadata stays raw.
+- Sol implemented the narrow API37+ directional comparison; Astra cleared
+  service3B620DE4/helperC96FF88E. All other insertion guards and exact session
+  snapshots remain. Both sample/live variants passed163 units, assembly and
+  lint0errors49warnings. Ordinary debug/release rebuilt OFF/allfalse afterward.
+- Corrected sampleBDC56A80 passed unedited middle6.830s, saved edited Korean5.961s,
+  selection refusal5.099s, terminal uncertainty5.379s and empty Korean5.217s.
+  The uncertainty cause was window/focus interruption, not isolated readback
+  timeout. An earlier edited-case harness failure occurred before Insert; a
+  reviewed passive own-control wait fixed that test (smoke74167290).
+- Installed the normal live correction in place; full installed hash
+  `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B` verified.
+  App data preserved, service idle, speech/translation on, auto/probes off,
+  SwiftKey selected and microphone stopped. Removed the smoke helper. No API-key
+  read/change, clipboard, paid API, messaging-app insertion or Send occurred.
+- Andrew subsequently reported that Insert worked in KakaoTalk. Recorded as
+  user-confirmed behavior, without an agent-operated trial or conversation
+  inspection. Other apps remain unconfirmed; no Karrot/automatic scope reopened.
+  PROGRESS is current; DEVICE_TESTS/RESEARCH hold evidence.
+
+## 2026-11-17 — Investigate all-app manual insertion regression
+
+- User report/authorization: previously supported editors now refuse Insert
+  with destination-verification guidance and Copy recovery. Andrew requested
+  diagnosis/correction and made the USB-connected A35 available for controlled
+  tests starting in the owned fixture.
+- Source finding: main predates the installed editable-Korean MVP. Fetched the
+  preserved Karrot branch for its handoff, then created a separate regression
+  worktree from accepted checkpoint `9aee9cf`; main and paused Karrot work remain
+  untouched. Sol/xhigh handles diagnostics/test code, Astra/xhigh independent
+  review, root alone operates the phone.
+- Measured read-only phone evidence: Android 17/API37, One UI property90000;
+  installed APK exactly matches saved MVP3FE8BE0F, service bound, SwiftKey
+  selected. Own diagnostics show repeated NODE_EDITOR_MISMATCH, 11 destination
+  captures, zero commits. This is a precommit refusal; update causality and the
+  specific failed predicate are not yet measured.
+- Preserved the public APK with full SHA verification without reading app
+  private data or the saved API key. Local JDK/SDK and original debug signing
+  file were missing; prepared tools. The prototype signing backup Andrew named
+  differs from KoScribe's signer; he can retrieve the original on the other
+  development computer. Its backup remains unconfirmed; back it up in Cryptomator
+  DeveloperStuff when recovered. No product installation or key mutation occurred.
+- Sol added fixed-code mismatch detail without weakening a guard, plus an owned
+  metadata harness. Astra independently cleared final serviceA2E5E767/harness74B32D46.
+  159 units passed; app lint0errors49warnings, smoke lint0errors5warnings; builds
+  passed. Diagnostic sampleACF25A4F is signed incorrectly for the installed app
+  and must not be installed over it. Final smoke289588E3 remains unrun.
+- Older reviewed smoke6293C153 stopped with FIXTURE_FOCUS_MISSING in4.169s before
+  any node metadata read; later phone inspection found it locked. Do not call
+  the JUnit OK a positive diagnostic result or infer an OS cause. No mic/API,
+  clipboard, product insertion or real-conversation inspection occurred.
+- Andrew requested a session note, then clarified that the other computer must
+  **only copy the original signing file into DeveloperStuff**. He will return
+  to this chat for continued debugging; no development handoff is intended.
+  Removed only the smoke helper; live MVP/service/SwiftKey unchanged, draftNONE,
+  cleanupfalse and capture/commit counters still11/0. Nothing is running.
+- **Continue here after the copy:** keep `codex/insertion-regression`, verify the original debug
+  signer's public SHA-256 `a02165d3f755d445fefb156ba1d7ce5b895ded557fffdb5db046bb267862e004`,
+  back up its private file outside Git, then rebuild/run the final owned metadata
+  test with fresh phone availability. After that, use a correctly signed secure
+  sample to identify the exact mismatch and develop a measured fix. PROGRESS
+  holds the current-computer next steps; INSTRUMENTATION holds the exact test command.
 
 ## 2026-11-06 — Park checkout on main; preserve paused debugging branch
 
@@ -1380,3 +1453,379 @@ development handoff**. On the original development computer, do only this:
   insertion, or Send. Rebuilt ordinary local debug output with all optional
   flags OFF. Future live review/translation quality use remains ordinary MVP
   feedback, not a claim from this sample-only layout check.
+
+## 2026-11-04 — Automatic approval-to-insertion goal resumed
+
+- **User decision:** reopened automatic insertion and failed-editor compatibility;
+  asked us to choose one goal. Selected automatic insertion after English
+  approval. Earlier deferral is superseded for this work; consumed external
+  read/write trial scopes remain closed. OpenAI dot is newly reported as failing,
+  without a measured cause. Karrot remains a separate compatibility follow-up.
+- **Implementation/review:** Sol/xhigh added one fully attested original-window
+  removal/addition, a status/Cancel return host, focused read-only translation
+  processing, and adversarial pure/owned-smoke tests. Astra/xhigh cleared the
+  final app and harness diffs after callback-order, pending-owner, conflicting
+  focus and paused-fixture fixes. Manual recovery and one-attempt rules remain;
+  automatic eligibility is still fixture-only and default/release OFF.
+- **Measured local checks:** 97 unit tests passed; app/smoke lint 0 errors
+  (38/4 warnings), both assembled. Saved sample9F5EC233/smoke987D40B1 and
+  speech/translationBA90AA2E candidates in ignored app/build/auto-insert-20261104.
+  Sample signer matches the saved live baseline. Ordinary outputs restored OFF.
+- **Research finding:** official Wispr/DictoKey docs support accessibility-based
+  insertion; Glaido describes desktop paste. AOSP allows unknown absolute offset,
+  but its fallback can conceal missing selected-text evidence. This is a future
+  adapter lead, not permission to loosen Karrot checks. Sources in RESEARCH.
+- **Pending device gate:** A35 is connected; readiness question sent because tests
+  take the screen. No candidate installed, content read, API call, new insertion,
+  screenshot or credential change. Run exact owned sample gates, then separate
+  actual translation gate; restore D266E911 after sample checks.
+- **Goal status:** marked blocked after the same unanswered phone-readiness gate
+  recurred across three goal turns. Clean local checkpoint and all saved APK
+  hashes were reverified; implementation/review agents are complete. Resume
+  when Andrew confirms the unlocked A35 is free. No device action occurred.
+
+## 2026-11-04 — First automatic device check; system-layer refusal
+
+- Andrew replied Ready. Root installed reviewed sample9F5EC233 and smoke987D40B1
+  in place over idle KoScribe. Exact owned empty method failed at
+  ORIGINAL_INTENT_NOT_ARMED_IN_REVIEW in5.538s, before confirmation or a write.
+- Own evidence: original removal attestation succeeded, then SYSTEM LAYER-only
+  mask16 event (nonfocused/inactive, own review sole focused window) triggered
+  UNEXPECTED_WINDOW_CHANGE during ENTERING_REVIEW. Intent/proof1;
+  attempts/captures/commits0, manual renders0, draftNONE/cleanupfalse after Cancel;
+  microphone stopped after650ms. This is a safe refusal, not acceptance.
+- Restored D266E911 in place; service reconnected as PID3258 with regular
+  speech/translation enabled, auto/probes false, idle draft and SwiftKey intact.
+  No screenshots, real-app content, API call, key change, Copy or Send.
+- Astra review recommends a single bounded Cancel-only diagnostic comparing
+  the refused system window with mode-click identity/region/focus metadata.
+  AOSP layer renumbering after removal is a plausible explanation, not a measured
+  Samsung cause. No arbitrary SYSTEM-window exception is approved.
+- Diagnostic-only service D3F3FF06 and corrected Cancel-only harness8CF4E237
+  were independently cleared. App97 units/lint0errors and smoke lint0errors/build
+  passed. Saved diagnostic5F4EF5F3/harnessC70B623C. Phone had locked during build;
+  Andrew explicitly unlocked again before installation and the sole run.
+- Cancel-only diagnostic passed5.575s. The first refused system window was
+  baseline-present SystemUI at the bottom edge, with same root/package/class,
+  bounds/Region/display/topology and false focus/active/PiP flags; layer DOWN was
+  its only measured change. Own review had complete proof and no bounding-box
+  overlap. Original identity returned unchanged after exactly1removed/1added.
+  Intent/proof1, attempts/captures/commits0, draftNONE/cleanupfalse, mic639ms ended.
+- Restored D266E911, servicePID12545 regular speech/translation on, auto off,
+  idle and SwiftKey intact. Astra architecture/review supports one narrowly
+  verified bottom-edge LAYER-only entry exception, not general system events.
+  Sol is implementing it with adversarial policy tests before the next device gate.
+
+- Reviewed sample-v2 (8E05CDD5) passed101 units/lint0errors/build. Exact empty
+  automatic test failed4.782s before Confirm: bottom-SystemUI allowance accepted,
+  then another unchanged right-edge SYSTEM window moved DOWN and was refused.
+  Its owner is unmeasured. Attempts/captures/commits0, manual renders0, clean
+  Cancel and mic722ms stopped. Restored D266E911, service25434 idle/regular flags
+  and SwiftKey retained. No automatic insertion has passed.
+- Architecture/review selected a cause-focused next experiment: retain the own
+  bubble host through review and return, with a small visible Cancel control in
+  proven owned UI space. Current source removes that window at review entry;
+  AOSP ordinal layers make renumbering plausible. Disable the narrow SystemUI
+  allowance, preserve all guards, review first, then run Cancel-only. This is
+  an implementation direction, not measured success or external-app acceptance.
+- Andrew explicitly authorized Astra Ultra for coding/checking when useful.
+  Existing Ultra architecture agent is also checking the retained-host change;
+  Sol/xhigh remains the implementation owner and Astra/xhigh reviews independently.
+- Retained-host source99075947/review50B61440 cleared both Astra reviews;97 units,
+  lint0errors41warnings and build passed. Saved CFCB26BB. Owned Cancel-only5.47s
+  completed cleanly but automatic eligibility refused ORIGINAL_REMOVAL_UNVERIFIED:
+  host acquired/review/return1/0/0. Identity survived1removed/1added;0writes,
+  clean Cancel, mic541ms stopped. Restored D266E911, service17802 idle/regular
+  flags/SwiftKey. Implement diagnostic-only predicate breakdown before any further
+  behavior change; missing IME insets is a hypothesis, not a measured cause.
+- Reviewed diagnosticF42CEEDE/042BDE86 passed97units/lint0errors/build; saved
+ 407F4959. Cancel-only5.179s measured actual OWN_HOST_PROOF refusal: full old
+ review identity and tight same host/slot/control geometry passed; own IME
+ visible=true/height0 and accessibilityIMEcount0.0writes, stable original,
+ cleanCancel/mic559ms stopped; restored D266E911. Under Andrew's Ultra permission,
+ architecture agent takes the focused implementation: bounded keyboard readiness
+ within existing entry deadline, preserved core identity, full proof before
+ automatic return, contradiction/early Confirm/timeout terminal. Astra/xhigh checks.
+- Ultra gate69A4EE40 passed101units/lint0errors/build; sample4190ACAD with reviewed
+  readiness harnessC84BD6FE completed Cancel-only6.681s but refused early at
+  AUTO_HOST_REVIEW_GEOMETRY_LOST (host1/0/0, noIME_PENDING/REMOVED marker).
+ 0writes, stableoriginal1removed/1added, cleanCancel/mic836ms. Source review
+ found INITIAL observer regression; corrected70F9508B reviewed/built, saved
+ 00C115A8 for next Cancel-only gate. No automatic phone insertion pass yet.
+- Baseline reinstall waits at Play Protect security-check prompt. Andrew asked
+  to look/explain choices; agent recommended Send this time and selected nothing.
+  Requested temporary screenshot showed the system prompt and was removed from
+  phone/PC. Wait for restoration completion before another install/test.
+- Andrew selected Send this time himself; restoration completed and regular
+  service5306 was verified idle. Installed reviewed00C115A8 with C84BD6FE.
+  Cancel-only6.702s now accepted IME_PENDING and ORIGINAL_REMOVED_ONCE, then
+  refused unchanged bottom-SystemUI LAYER_DOWN with full bound review proof.
+  Host1/0/0,0writes/manual renders, stableoriginal1removed/1added, mic803ms ended.
+  This supports complete declared keyboard/window transition verification next;
+  retaining the own host alone did not remove all layer churn. Ultra designs and
+  implements; Astra/xhigh independently checks. No package/edge exemptions.
+- Restoration again encountered Play Protect; Andrew again selected Send this
+  time. D266E911 restoration completed; service9686 idle with regular flags,
+  SwiftKey unchanged. Ordinary debug/release outputs restored OFF/allfalse.
+
+## 2026-11-04 — Finite inventory and preparation timing diagnostic
+
+- Ultra implemented the bounded inventory/order protocol; Astra/xhigh and a
+  second Astra/Ultra independently cleared sourceFA6D2118/FA14163F/BC9DB93D.
+  120 units, app lint0errors41warnings and assembly passed. Sol's inventory-aware
+  smoke5FACB13A/61BBF8DA was cleared; smoke lint/build passed. Saved E3108A9D
+  sample and BA587844 harness. No-original-removal route remains manual fallback;
+  return layer changes are a separate strict gate.
+- Exact Cancel-only run6.215s (PID31208) refused PREPARATION_BOUNDS_EVENT,
+  host0/0/0 inventoryFAILED/completions0, attempts/captures/commits0. Original
+  returned stable after1removed/1added; cleanCancel/mic701ms ended. Restored
+  D266E911, service837 idle/regular flags.
+- Diagnostic-only exact predicate split9BE9392C/1C93966E/1D80D24C independently
+  cleared and unit/lint/build passed; saved F859DC6A. Exact same Cancel-only run
+  (PID4401) measured actual PREPARATION_HOST_UNPROVED / HOST_REMOTE_BOUNDS,
+  phaseSETTLING, lease ageLT250ms and event after lease creation. Secondary
+  recheck retained local holder/identity/flags, but remote bounds mismatched and
+  touch Region was not confined. Not a duplicate. Host0/0/0 inventoryFAILED,
+  attempts/captures/commits0, draftNONE/cleanupfalse and mic581ms stopped. The
+  instrumentation output was unavailable after truncation; no harness-pass or
+  elapsed-time claim is made. Own service confirms REVIEW_CANCELLED cleanup.
+- Restored D266E911 in place successfully; service5544 idle, normal flags and
+  SwiftKey unchanged. No API, credentials, external editor, Copy or Send used.
+  Next: measured bounded preparation protocol, independently reviewed before
+  another owned Cancel-only gate. No automatic phone insertion has passed.
+- Ultra implemented finite OLD-to-TARGET preparation with unchanged500ms limit,
+  full inventory on every event/poll, no third shape/regression and one notice per
+  endpoint. Both independent reviewers cleared5048CF94/A1705D54/4412CF1A;
+  128units0failures, lint0errors41warnings, assembly passed. Saved2016CA5A.
+  Exact Cancel-only completed5.195s, PID10927: OLD_CAPTURED then
+  PREPARATION_REMOTE_THIRD_SHAPE before any endpoint acknowledgment or acquired
+  host. Actual targetREMOTE_BOUNDS/SETTLING/AFTERlease/ageLT250; local target
+  rectangleYES, remote bounds/Region-confinementNO.0writes, stableoriginal,
+  cleanCancel/mic525ms stopped. Restored D266E911, service12163 idle/regularflags.
+  Next investigates removing intermediate resize/move geometry at its source;
+  animation is unproven and arbitrary third-shape allowances are not justified.
+- Public API34+ no-move control applied only to retained overlay; exact source
+  45FEBE57 cleared by both reviewers,128units/lint0errors/build passed. Saved
+  D3CBDC2D. Cancel-only5.709s PID16713 accepted TARGET bounds and acquired host,
+  then refused entry CURRENT_OWNED_PROOF before accepted originalREMOVED/IME
+  markers. Host1/0/0;0writes, stableoriginal1removed1added, cleanCancel/mic707ms.
+  Restored D266E911, service18583 idle/regularflags. Next needs actual first
+  pre-anchor event/proof predicate; no whole-class event exception is justified.
+- Exact-frame diagnostic0E1C4097 was reviewed with identical decision reads and
+  predicates;128units/lint0errors/build passed, saved5EF08DE6. Cancel5.556s,
+  PID22768: actual first event ORIGINAL_FOCUS/mask96 AFTERlaunch LT250, original
+  present/unfocused, reviewabsent, no sole focus; reviewBound0, hoststepOWNER_FOCUS,
+  entryActive1. Preparation again acquired host;0writes, stableoriginal,
+  cleanCancel/mic634ms. Restored D266E911, service24255 regular/idle. Implement
+  narrow provisional original-focus transition with full original/host/survivor
+  checks, no readiness authority; existing final review/destination proof remains.
+
+## 2026-11-04 — Sleep handoff: focus-loss step passes; remote root unavailable
+
+- **User decision:** Andrew asked around20:25 KST for a clean stopping point within
+  20minutes and clear restart notes for roughly9hours later. Finish the current
+  build and one Cancel-only run, restore normal phone/local configurations, then
+  pause. No further experiment or automatic scheduled phone action.
+- **Reviewed source:** Ultra implemented exact96 focus-loss bookkeeping with
+  local identity pinning, full original/host/survivor proof and event/poll history.
+  Astra/xhigh and Astra/Ultra independently cleared39EC2A5D/85D9B60D/E438AF69/
+  BD8418D8.135 units passed; lint0errors41warnings and assembly passed.
+  Saved AUTO-prefocus-v1.apk9D5B00D6; harnessBA587844 unchanged.
+- **Measured:** exact Cancel-only5.175s, PID29021, accepted retained-target host
+  and ORIGINAL_FOCUS_LOSS_PENDING_ONCE, then POLL refused WINDOW_ROOT_MISSING.
+  Metadata0 means the failing window identity/counts are unknown; do not infer
+  original/review/IME. Host/preAnchor proofs1, local review ownership/input1,
+  remote/bound0. Host1/0/0, inventoryFAILED/0; attempts/captures/commits0.
+  Original returned stable1removed/1added, cleanCancel and mic560ms stopped.
+- **Left safe:** normal secure D266E911 restored and exact installed hash checked;
+  service30001 idle with regular flags, SwiftKey unchanged. Removed only owned
+  smoke package from user0. Main app/key preserved. Ordinary debug/release flags
+  rebuilt/verified OFF/allfalse. No external content, API call, clipboard or Send.
+- **Restart:** PROGRESS now contains exact source/APKs/state and next step: classify
+  the FIRST unavailable root by fixed role from the deciding read, diagnostic-only,
+  before any rule change. Then reviewed owned Cancel-only after fresh readiness.
+  Complete entry/return/automatic insertion are still unproven. No more edits or
+  tests tonight; local reviewed checkpoint only, no push.
+
+## 2026-11-05 — Independent-model consultation prepared
+
+- Andrew resumed and asked for a reusable question with current GitHub files to
+  seek Claude/Gemini ideas. Frame architectural choices as open to challenge,
+  distinguish user-facing safety requirements from the current strict validator,
+  and accurately retain the unknown missing-root role/no automatic success.
+- Verified private repository/current main; scanned all four outgoing commits
+  and21 changed files for credential/generated-file patterns, then published
+  reviewed checkpoint80b1eb9 to `codex/approve-translate-insert`. Main unchanged.
+  No message sent to another model, PR opened, code changed or phone operated.
+- PROGRESS updated for this consultation. Supply pinned GitHub links and a
+  source-only archive for models without access to the private repository.
+  Await independent advice; the exact diagnostic restart step remains pending.
+
+## 2026-11-05 — Outside advice assessed; next experiment changed
+
+- **User request:** evaluate pasted OpenAI-sidechat/Gemini/Claude advice and decide
+  whether it changes today's plan. No implementation or phone action in this review.
+- **Verified findings:** all three cited open-source apps/files exist. ThumbFree
+  has real input-session/node tests and one automatic commit, but noneditable
+  preview and weaker host/postcheck fallbacks. Ramblr uses whole-field replacement;
+  Verbally can retry unverified commits. Android docs contradict Gemini's promise
+  that editable focusable overlays preserve the original input connection.
+  KoScribe already implements Claude's accessibility InputMethod/commitText route.
+  The missing-root role and alleged Samsung/Knox/Karrot/dot causes remain unknown.
+- **Overseer decision:** preserve the current candidate; stop growing global
+  inventory exceptions. Next design/review a hard no-write owned comparison of
+  Activity versus focusable accessibility-overlay English review, using the same
+  target observer, real SwiftKey edits and changed-destination negatives. Fold the
+  first-root role diagnostic into the baseline. Matching text/caret is insufficient;
+  keep the existing writer unchanged and unreachable in the probe. No production
+  migration, automatic clipboard action or external trial has been accepted.
+- **Memory:** updated PROGRESS, IMPLEMENTATION, standing backlog and RESEARCH with
+  source links and concrete success/stop conditions. Verified repository now public
+  after Andrew's pasted account of his change; agent made no visibility change.
+  Code/device results remain November4's135 tests and incomplete entry gate.
+
+## 2026-11-05 — Revised no-write comparison authorized and started
+
+- Andrew explicitly requested continuing the goal with today's revised plan,
+  ending the sleep pause. Ultra owns app/probe implementation, Sol/xhigh the owned
+  fixture/harness, and Astra/xhigh independent design/source review. Root owns
+  builds, phone operation and memory. No new writer policy or external trial.
+- Keep the experiment API-free and hard no-write, with default/release OFF and
+  the normal secure baseline preserved. Two positive arms need actual SwiftKey
+  edits; negative cases use only controlled fixture changes. Hidden same-view
+  rebinding is a limitation to measure, not an oracle the app may consume.
+- **Implemented/reviewed:** isolated Activity/overlay arms share a fixed editor,
+  original-target observer and Dismiss. Source review corrected Activity sizing,
+  input-connection wrapper assumptions, bubble placement readiness and late-return
+  reporting. One baseline capture, bounded500ms host preparation,120s review and
+  2s return; all legacy effects blocked build-wide. Final serviceB8B3E145/controller
+  266D6D7F cleared by Astra/xhigh; smoke31AF37FC independently cleared.
+- **Local validation:**144 unit tests passed; app lint0errors44warnings and both
+  assemblies passed; final smoke lint0errors4warnings/build passed. Initial compile
+  and harness indentation failures were corrected before final successful builds.
+  Saved Activity453F8C89, overlay1B615020 and smokeBAD61EC8 with configs. No phone
+  action or automatic success; fresh A35 availability requested after builds/review.
+
+## 2026-11-05 — Six A35 review comparisons completed
+
+- After fresh readiness, Andrew edited both fixed English reviews with SwiftKey
+  and tapped Dismiss. Both restored original identity/caret/context with fresh
+  TARGET input. The original root/node was available in both overlay positive
+  samples and neither Activity positive sample. Distinct identical fields were
+  detected; hidden same-view logical rebinding was indistinguishable in both arms.
+  This measures sampled introspection, not continuous semantic identity. Exact
+  times/counts and six-case table are in DEVICE_TESTS.
+- All six cases completed with clean UI/draft state,0 transaction captures,
+  commits, auto attempts and recording proofs. No mic/API/key/clipboard/Send.
+  First-null IME only in the two positives; the historical November4 null role
+  remains unknown. Normal D266E911 restored and installed hash checked, service
+  28713 idle, SwiftKey unchanged; removed only the smoke package from user0.
+  Ordinary debug/release verified OFF/allfalse. Andrew can use the phone normally.
+- Independent reviewers support a separate default-OFF stable-owned-editor
+  candidate integrating editable overlay approval with the existing guarded
+  writer. Preserve this no-write probe. Confirm-to-commit, actual translation
+  and any external support are unproven. No external trial is reopened.
+- Saved reviewed probe and measurements in local commit `0c2c94b` after staged
+  source/artifact/secret-pattern checks. Began the separate stable-editor candidate
+  under the existing automatic-fixture authorization. App and smoke ownership
+  remain split, with independent prewrite design/source review. No new phone use.
+- **Implemented/reviewed:** distinct secure default-OFF stable fixture automatic
+  overlay, exact owner/input handoff, signed package/stable field admission, fresh
+  return plus independent precommit and existing single guarded commit/readback.
+  English approval prepares the disclosed fixed Korean test result; no speech/API.
+  Manual recovery remains fixture-fenced. Source review cleared service637B2B99/
+  adapterE1B44BD0 and harnessD383EDDA after deadline, stale-callback, fallback
+  timing and manual-render accounting fixes. Final150 tests passed; app lint0/50,
+  smoke lint0/5; assemblies passed. Saved app8D8F27BC/smoke353EED3B. Verified
+  ordinary/release OFF/allfalse. Fresh phone availability requested for the first
+  changed-field negative; this build has no device-success claim yet.
+
+## 2026-11-05 — First stable-editor write gate
+
+- Ran v1 app 8D8F27BC and smoke 353EED3B after Andrew's readiness reply.
+  The first negative stopped before mutation in 5.250s, INPUT_UNEXPECTED_FINISH.
+  Fallback count 1, transaction captures/attempts/commits/recording proofs 0.
+  Harness Cancel cleared the draft. Positive cases remain pending.
+- Restored and verified secure MVP D266E911, service PID 24728 idle, SwiftKey
+  selected, smoke removed from user 0. Reviewing a bounded trace to identify the
+  session and phase at refusal. Further phone work follows reviewed evidence.
+- Built and independently reviewed v2 with a bounded callback trace retained
+  across harness Cancel. APK 053DD8DA, unchanged smoke 353EED3B. All 153 tests
+  passed and lint reported zero errors. The capture and write decisions match v1.
+- Saved A at local commit 490ce42. To use the next A35 window efficiently,
+  also built the one-line visibility-hint control B, independently reviewed
+  for the specific same-review input replacement described in PROGRESS. Saved
+  APK B3032F12, adapter 02F4C021, and its patch, then restored tracked source A.
+  B passed 153 tests and lint. Requested availability once both builds were ready.
+
+## 2026-11-05 — Changed-field recovery passed; unchanged return refused before write
+
+- On the A35, diagnostic A showed the explicit keyboard request preceded full
+  review focus. Reviewed C lets Android show SwiftKey using the existing window
+  hint. B's trigger was absent. On C the review opened with SwiftKey and the
+  actual field switch was detected. A one-shot harness check missed the recovery
+  panel before layout completed. Bounded same-window control checks fixed that.
+- C 636BD6CE and smoke FE40499D passed the changed-field test in 4.659s with
+  zero writes, usable manual recovery and clean Cancel. The middle-caret test
+  recovered the original editor at G2 after one approval. Six event notifications
+  invalidated the fresh transaction. Zero commit calls. The test failed at
+  10.512s. Stop the remaining cases until the first invalidating event is known.
+- Returned phone within Andrew's ten-minute window. Verified normal MVP
+  D266E911 installed in place, PID 5575 idle, fixture removed and SwiftKey
+  selected. Full measurements and hashes are in DEVICE_TESTS.
+- Reviewed diagnostic D records up to eight invalidating events and the actual
+  decision at commit reservation. Its guard behavior is identical to C's. All
+  156 unit tests passed, app lint 0 errors/50 warnings and assembly succeeded.
+  Saved D 6757F300 with its BuildConfig and verified the original signer. A
+  separate phone window is needed after returning Andrew's phone.
+- In the subsequent five-minute window D passed the changed-field gate in
+  5.088s. It refused the unchanged middle in 10.716s. All six notifications
+  were timestamped before the fresh read: bubble layer, three system-layer
+  changes, system window added, and IME bounds. RESERVE_TARGET_CHANGED, zero
+  commits, clean Cancel. D266E911 restored in place, PID 13370 verified idle,
+  SwiftKey selected, fixture removed. No further automatic gate ran.
+
+## 2026-11-05 — Manual MVP with editable Korean
+
+- Andrew proposed returning to the successful manual Insert workflow, showing
+  the Korean result for checking and allowing correction before Insert or Copy.
+  Switched the active work to that MVP. Preserve automatic experiments for
+  later. Karrot/OpenAI dot retain the explicit Copy & close / manual Paste path.
+- Implemented the preview in the same nonfocusable result panel. Only Edit
+  opens a focusable Korean editor. Done and Discard return to the panel and
+  leave destination choice to the next explicit Insert. The edited draft is
+  the shared payload for Copy and Insert. Preserve the last attempted result
+  after uncertainty. Added stale/invalid edit and exact-result regressions.
+- Astra independently cleared app E4BB7D07/draft 754C641C/tests 165F4017 and
+  harness 4CD5DFE5/fixture 39ABFE78. Both secure manual variants passed 159
+  unit tests; app lint 0 errors/50 warnings and smoke lint 0 errors/5 warnings.
+  Sample AE1D1C6B, live translation 3FE8BE0F and smoke 69A663B4 saved in the
+  ignored manual-korean-result-20261105 build directory. Both app signatures
+  match the normal MVP. Ordinary debug and release configurations are OFF.
+  Requested a new phone window for the manual tests and installation choice.
+- Andrew chose to leave the revised live MVP only after the four checks pass.
+  A35 Discard passed, 7.700s, no captures/commits. The long-preview setup
+  stopped before review with OVERLAY_MIC_SILENCED, 1ms and zero proof. No
+  destination transaction. Requested status, then restored D266E911 within
+  the five-minute window (PID 31731 idle, normal settings and SwiftKey,
+  fixture removed). Long preview, unedited Insert and edited Insert are pending.
+- A fresh long case on the same sample reached the saved Korean preview.
+  Microphone proof passed (571ms) and no write occurred. Its immediate
+  keyboard-visibility assertion failed at 6.352s after Done. Scroll and both
+  Inserts remained pending. Restored D266E911, PID 6412 idle. Correct the test
+  to separate saved-text visibility from keyboard visibility for the manual
+  destination workflow.
+- New harness E54189D6 (APK B7962357) passed independent review, assembly and
+  lint. The long test reports whether SwiftKey returned naturally or the
+  fixture reopened it. Both Insert cases verify preview, field, cursor and
+  keyboard together after the deliberate destination selection. The app and
+  fixture are unchanged, so the Discard result still applies.
+- All three remaining A35 gates passed on sample AE1D1C6B and revised harness
+  B7962357. Long preview scrolled to the end with natural SwiftKey return
+  (6.306s). Unedited (3.918s) and edited Korean with emoji (4.754s) each
+  committed once to the selected middle cursor. Both preserved the source,
+  prefix and suffix. The earlier Discard pass completes the four checks.
+- Honored Andrew's installation choice. Verified the live MVP 3FE8BE0F
+  installed in place, service PID 12646 idle, speech/translation on, auto off,
+  SwiftKey selected and owned fixture removed. Device tests used fixed samples.
+  No clipboard operation or live API request was made during these checks.

@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Region
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Build
@@ -25,6 +26,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserHandle
 import android.text.InputType
+import android.text.InputFilter
 import android.text.Spanned
 import android.view.Gravity
 import android.view.Display
@@ -38,8 +40,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -58,6 +62,37 @@ class KoScribeService : AccessibilityService() {
     private val guard = SessionGuard()
     private val startupExperiment = StartupExperiment.configured
     private val main = Handler(Looper.getMainLooper())
+    private var probeInputRestarting = false
+    private fun captureSurfaceProbeTarget(): ReviewSurfaceProbe.Target? = runCatching {
+        observeEditor(requiredPackage = ReviewSurfaceProbe.FIXTURE)?.let {
+            ReviewSurfaceProbe.Target(it.snapshot, it.node, it.root, it.generation)
+        }
+    }.getOrNull()
+    private val surfaceProbe by lazy {
+        ReviewSurfaceProbe(this, capture = { captureSurfaceProbeTarget() }, input = {
+            val method = inputMethod as? TrackingInputMethod
+            ReviewSurfaceProbe.Input(probeInputRole(), method?.generation ?: -1, probeInputRestarting)
+        }, usable = {
+            serviceConnected &&
+                !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked &&
+                (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        }, finished = { expanded = false; scheduleIdleBubbleRefresh() })
+    }
+    private fun probeInputRole(): String {
+        val method = inputMethod as? TrackingInputMethod ?: return "NONE"
+        if (!method.currentInputStarted) return "NONE"
+        return when (method.currentInputEditorInfo?.packageName) {
+            ReviewSurfaceProbe.FIXTURE -> "TARGET"
+            packageName -> "OWN"
+            null -> "NONE"
+            else -> "OTHER"
+        }
+    }
+    internal fun bindSurfaceProbe(activity: android.app.Activity, id: String?): Boolean =
+        ReviewSurfaceProbeMode.enabled && surfaceProbe.bindActivity(activity, id)
+    internal fun surfaceProbeActivityLost(activity: android.app.Activity) {
+        if (ReviewSurfaceProbeMode.enabled) surfaceProbe.activityLost(activity)
+    }
     private val karrotProbeBusy = AtomicBoolean(false)
     private data class KarrotProbeToken(val active: AtomicBoolean, val deadlineUptimeMs: Long)
     private val karrotProbeToken = AtomicReference<KarrotProbeToken?>(null)
@@ -132,6 +167,9 @@ class KoScribeService : AccessibilityService() {
     private val bubblePrefs by lazy { getSharedPreferences("bubble_position", Context.MODE_PRIVATE) }
     private var status = "Focus a text field, then choose a mode."
     private var compactResultNotice: String? = null
+    private class ResultEdit(val draftId: String, val original: String, val holder: LinearLayout,
+        val editor: EditText, val feedback: TextView)
+    private var resultEdit: ResultEdit? = null
     private var recoveryText: String? = null
     private var pendingId: String? = null
     private var reviewVisible = false
@@ -177,34 +215,193 @@ class KoScribeService : AccessibilityService() {
         var checks: Int = 0,
         var callback: Runnable? = null
     )
+    /** Process-only window metadata. No SYSTEM node text, descendants, or coordinates are logged. */
+    private data class AutoSystemWindowMetadata(
+        val id: Int, val type: Int, val displayId: Int, val layer: Int,
+        val focused: Boolean, val active: Boolean, val accessibilityFocused: Boolean,
+        val pictureInPicture: Boolean,
+        val root: AccessibilityNodeInfo?, val rootPackage: String?, val rootClass: String?,
+        val bounds: Rect?, val region: Region?, val parentId: Int?,
+        val childIds: List<Int>?
+    )
     private data class AutoDestinationIntent(
         val nonce: String,
         val mode: OutputMode,
-        val policy: OriginalDestinationIntent,
+        override val policy: OriginalDestinationIntent,
         val original: EditorSnapshot,
-        val node: AccessibilityNodeInfo,
-        val root: AccessibilityNodeInfo,
-        val generation: Int,
+        override val node: AccessibilityNodeInfo,
+        override val root: AccessibilityNodeInfo,
+        override val generation: Int,
         val benignWindowIds: MutableSet<Int>,
+        val systemWindowsAtCapture: List<AutoSystemWindowMetadata>,
+        val systemBaselineComplete: Boolean,
+        val originalWindowBoundsAtCapture: Rect?,
+        val entryInventory: EntryWindowInventory,
+        var originalRemovalAccepted: Boolean = false,
+        var inventoryLaunched: Boolean = false,
+        var inventoryLaunchedUptimeMs: Long? = null,
+        var inventoryCompletionRecorded: Boolean = false,
+        var inventoryDeadline: Runnable? = null,
+        var inventoryFrameRefusalRecorded: Boolean = false,
+        var preparationRefusalRecorded: Boolean = false,
+        var systemRefusalRecorded: Boolean = false,
+        var removalRefusalRecorded: Boolean = false,
+        var removalAttestationStep: String = "NOT_CALLED",
         var recordingId: String? = null,
-        var draftId: String? = null,
+        override var draftId: String? = null,
         var reviewOwner: Any? = null,
         var reviewWindowId: Int? = null,
         var reviewRoot: AccessibilityNodeInfo? = null,
         var reviewNode: AccessibilityNodeInfo? = null,
+        var preAnchorLocalIdentity: LocalReviewIdentity? = null,
         var entryWait: ReviewEntryWait? = null,
         var expiry: Runnable? = null,
         var returnPoll: Runnable? = null,
         var returnStartedMs: Long? = null,
         var returnAttempted: Boolean = false
-    )
+    ) : OriginalWriteBinding
     private var autoDestination: AutoDestinationIntent? = null
+    private var stableSession: StableOverlayAuto? = null
+    private var stableLastPhase = "IDLE"
+    private var stableLastReason = "NONE"
+    @Volatile private var stableLastInputTrace = "NONE"
+    @Volatile private var stableLastPrecommitTrace: StablePrecommitTrace? = null
+
+    internal fun stableInputDiagnostic(session: StableOverlayAuto, summary: String) {
+        if (stableSession === session) stableLastInputTrace = summary
+    }
+
+    private fun stableFieldResource(fieldId: Int): String? = runCatching {
+        packageManager.getResourcesForApplication(StableFixtureField.PACKAGE).getResourceName(fieldId)
+    }.getOrNull()
+
+    private fun startStableSample(mode: OutputMode) {
+        if (stableSession != null || freshDestination != null || unboundDraft.current() != null) return
+        stableLastInputTrace = "NONE"
+        stableLastPrecommitTrace = null
+        val started = SystemClock.uptimeMillis()
+        val capturedAt = SystemClock.elapsedRealtime()
+        val first = if (mode == OutputMode.ENGLISH) null else runCatching {
+            observeEditor(requiredStableField = true)
+        }.getOrNull()
+        val intent = first?.takeIf { StableFixtureField.eligible(it.snapshot,
+            stableFieldResource(it.snapshot.editorFieldId)) }?.let {
+            OriginalDestinationIntent.capture(it.snapshot, it.generation, capturedAt, mode)
+        }
+        if (first == null || intent == null) {
+            stableLastPhase = "REFUSED"; stableLastReason = "STABLE_FIXTURE_REQUIRED"
+            status = "Choose a Korean mode in the stable test editor."
+            renderBubble(); return
+        }
+        expanded = false
+        renderBubble()
+        val draft = unboundDraft.begin(mode) ?: return
+        val session = StableOverlayAuto(this, first.snapshot, first.node, first.root,
+            first.generation, intent, draft.id, started, collapsedHostResolver(), input = {
+                val method = inputMethod as? TrackingInputMethod
+                if (method?.currentInputStarted == true) method.currentInputEditorInfo?.let {
+                    StableOverlayAuto.Served(it, method.generation)
+                } else null
+            }, usable = {
+                serviceConnected && !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked &&
+                    (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+            })
+        stableSession = session; draftReviewOwner = session
+        autoCapturedCount++; autoFallbackDraftId = null
+        stableLastReason = "CAPTURED"; autoLastReason = "STABLE_OVERLAY_CAPTURED"
+        session.start()
+    }
+
+    internal fun stablePrepareResult(session: StableOverlayAuto, english: String): Boolean =
+        stableSession === session && draftReviewOwner === session &&
+            unboundDraft.edit(session.draftId, english) &&
+            unboundDraft.confirmFixedOverlaySample(session.draftId) == UnboundDraftState.Confirm.READY
+
+    internal fun stableWrite(session: StableOverlayAuto) {
+        if (stableSession !== session || draftReviewOwner !== session || session.windowAttached ||
+            unboundDraft.current()?.let { it.id == session.draftId && it.phase == UnboundDraftState.Phase.READY } != true) {
+            session.disarm("RETURN_OWNER_CHANGED"); return
+        }
+        draftReviewOwner = null
+        insertDraft(session.draftId, session)
+    }
+
+    internal fun stableDisarmed(session: StableOverlayAuto, reason: String) {
+        if (stableSession !== session) return
+        autoFallbackCount++; autoFallbackDraftId = session.draftId
+        stableLastPhase = "FALLBACK"; stableLastReason = reason
+        autoLastPhase = "FALLBACK"; autoLastReason = reason
+        freshDestination?.takeIf { it.autoIntent === session && it.phase == DestinationPhase.PRECOMMIT }?.let {
+            it.stablePrecommitTrace?.finish("ADAPTER_DISARMED_${reason}")
+            guard.invalidate(it.id); guard.end(it.id); freshDestination = null; resetFreshComposition()
+        }
+        note("STABLE_AUTO_FALLBACK_$reason")
+    }
+
+    internal fun stableRemovalFailed(session: StableOverlayAuto) {
+        if (stableSession === session) { stableLastReason = "PANEL_REMOVE_FAILED"; note("STABLE_AUTO_PANEL_REMOVE_FAILED") }
+    }
+
+    internal fun stableFinished(session: StableOverlayAuto, reason: String) {
+        if (stableSession !== session) return
+        stableSession = null; draftReviewOwner = null
+        if (reason == "MANUAL_READY" && unboundDraft.current()?.phase == UnboundDraftState.Phase.READY) {
+            expanded = true; status = "Check the intended field and cursor, then tap Insert."
+            compactResultNotice = "Automatic insertion unavailable. Choose the field, then tap Insert."
+            refreshIdleBubble(forceRender = true)
+        } else {
+            if (reason != "PREPARATION_REFUSED") {
+                stableLastPhase = "CANCELLED"; stableLastReason = reason
+                autoLastPhase = "FALLBACK"; autoLastReason = reason
+            } else stableLastPhase = "REFUSED"
+            endDraft(session.draftId, reason)
+        }
+    }
+
+    private fun originalIsCurrent(binding: OriginalWriteBinding): Boolean =
+        if (binding is StableOverlayAuto) stableSession === binding else autoDestination === binding
+
+    private fun originalCanWrite(binding: OriginalWriteBinding): Boolean = originalIsCurrent(binding) &&
+        (binding !is StableOverlayAuto || binding.canWrite())
+
+    private fun finishOriginal(binding: OriginalWriteBinding, reason: String, fallback: Boolean = true) {
+        if (!originalIsCurrent(binding)) return
+        if (binding is StableOverlayAuto) {
+            if (fallback) binding.disarm(reason)
+            else {
+                binding.consumed(); stableSession = null
+                stableLastPhase = "CONSUMED"; stableLastReason = reason
+                autoLastPhase = "CONSUMED"; autoLastReason = reason
+            }
+        } else clearAutoIntent(reason, fallback)
+    }
     private var autoFallbackDraftId: String? = null
     private var autoLastReason = "NONE"
     private var autoLastPhase = "NONE"
     private var autoCapturedCount = 0
     private var autoAttemptCount = 0
     private var autoFallbackCount = 0
+    private var autoManualReadyRenderCount = 0
+    private var autoInventoryLastState = "NONE"
+    private var autoInventoryCompletions = 0
+    private enum class OwnHostPhase { SETTLING, REVIEW, RETURN }
+    private data class OwnHostLease(
+        val draftId: String, val holder: LinearLayout,
+        val params: WindowManager.LayoutParams, val token: IBinder, val windowId: Int,
+        val desired: Rect, val originalRect: Rect, val startedUptimeMs: Long,
+        var phase: OwnHostPhase = OwnHostPhase.SETTLING,
+        var reviewGeometryVerified: Boolean = false,
+        var returnSameLogged: Boolean = false,
+        var releasePending: Boolean = false,
+        var imeReadiness: ReviewImeReadiness? = null,
+        var imeCheck: Runnable? = null,
+        var check: Runnable? = null,
+        var onSettled: ((Boolean) -> Unit)? = null
+    )
+    private var ownHostLease: OwnHostLease? = null
+    private var ownHostAcquiredCount = 0
+    private var ownHostReviewProofCount = 0
+    private var ownHostReturnSameCount = 0
     private enum class DestinationPhase { PRECOMMIT, OBSERVING }
     private data class FreshDestination(
         val draftId: String,
@@ -216,9 +413,10 @@ class KoScribeService : AccessibilityService() {
         val host: View,
         val hostToken: IBinder?,
         val hostWindowId: Int,
-        val autoIntent: AutoDestinationIntent? = null,
+        val autoIntent: OriginalWriteBinding? = null,
         var phase: DestinationPhase = DestinationPhase.PRECOMMIT,
-        var commitRequestedUptimeMs: Long = 0L
+        var commitRequestedUptimeMs: Long = 0L,
+        var stablePrecommitTrace: StablePrecommitTrace? = null
     )
     private var freshDestination: FreshDestination? = null
     private enum class PostCommitProbeKind(val prefix: String) {
@@ -264,6 +462,55 @@ class KoScribeService : AccessibilityService() {
         BuildConfig.AUTO_INSERT && startupExperiment == StartupExperiment.REVIEW &&
         !VisualTestMode.enabled && mode != OutputMode.ENGLISH
 
+    private fun autoSystemWindowMetadata(window: AccessibilityWindowInfo): AutoSystemWindowMetadata? =
+        runCatching {
+            val root = window.getRoot(0)
+            val bounds = Rect().also(window::getBoundsInScreen)
+            val region = Region().also(window::getRegionInScreen)
+            val children = if (window.childCount in 0..16) {
+                (0 until window.childCount).map { window.getChild(it)?.id ?: return@runCatching null }
+            } else null
+            AutoSystemWindowMetadata(window.id, window.type, window.displayId, window.layer,
+                window.isFocused, window.isActive, window.isAccessibilityFocused,
+                window.isInPictureInPictureMode,
+                root, root?.packageName?.toString(), root?.className?.toString(),
+                bounds, region, window.parent?.id, children)
+        }.getOrNull()
+
+    private data class EntryInventoryRead(
+        val windows: List<EntryWindowInventory.Window>?,
+        val metadata: List<AutoSystemWindowMetadata>, val failure: String?
+    )
+
+    /** Bounded root metadata only: never node text, titles, descriptions, or descendants. */
+    private fun readEntryInventory(current: List<AccessibilityWindowInfo>): EntryInventoryRead {
+        if (current.isEmpty() || current.size > EntryWindowInventory.MAX_WINDOWS)
+            return EntryInventoryRead(null, emptyList(), "WINDOW_COUNT")
+        val metadata = mutableListOf<AutoSystemWindowMetadata>()
+        val complete = mutableListOf<EntryWindowInventory.Window>()
+        for (window in current) {
+            val value = autoSystemWindowMetadata(window)
+                ?: return EntryInventoryRead(null, metadata, "WINDOW_METADATA_MISSING")
+            metadata.add(value)
+            val root = value.root ?: return EntryInventoryRead(null, metadata, "WINDOW_ROOT_MISSING")
+            val rootPackage = value.rootPackage?.takeIf { it.isNotBlank() }
+                ?: return EntryInventoryRead(null, metadata, "ROOT_PACKAGE_MISSING")
+            val rootClass = value.rootClass?.takeIf { it.isNotBlank() }
+                ?: return EntryInventoryRead(null, metadata, "ROOT_CLASS_MISSING")
+            val bounds = value.bounds?.takeUnless { it.isEmpty }
+                ?: return EntryInventoryRead(null, metadata, "WINDOW_BOUNDS_MISSING")
+            val region = value.region?.takeUnless { it.isEmpty }
+                ?: return EntryInventoryRead(null, metadata, "WINDOW_REGION_MISSING")
+            val children = value.childIds
+                ?: return EntryInventoryRead(null, metadata, "WINDOW_TOPOLOGY_MISSING")
+            complete.add(EntryWindowInventory.Window(value.id, value.type, value.displayId,
+                value.layer, root, rootPackage, rootClass, Rect(bounds), Region(region),
+                value.parentId, children.toList(), value.pictureInPicture, value.focused,
+                value.active, value.accessibilityFocused))
+        }
+        return EntryInventoryRead(complete, metadata, null)
+    }
+
     /** Read-only intent at the mode click; no InputConnection or insertion session is retained. */
     private fun captureAutoIntent(mode: OutputMode) {
         if (!autoEnabled(mode) || pendingId != null || unboundRecording.current() != null ||
@@ -290,15 +537,40 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val ownBubbleId = ownHostWindowId()
-        val benignWindows = windows.filter {
+        val captureWindows = windows
+        val inventoryRead = readEntryInventory(captureWindows)
+        val inventoryCapture = EntryWindowInventory.capture(inventoryRead.windows,
+            observed.snapshot.windowId, ownBubbleId ?: -1,
+            Rect(windowManager.currentWindowMetrics.bounds), inventoryRead.failure)
+        val inventory = inventoryCapture.proof
+        if (inventory == null || inventoryRead.windows?.singleOrNull {
+                it.id == observed.snapshot.windowId
+            }?.root != observed.root) {
+            autoInventoryLastState = "FAILED"
+            autoLastPhase = "NONE"
+            autoLastReason = if (inventory == null) "CAPTURE_INVENTORY_${inventoryCapture.reason}"
+                else "CAPTURE_INVENTORY_ORIGINAL_ROOT"
+            note("AUTO_$autoLastReason")
+            return
+        }
+        val systemBaseline = inventoryRead.metadata.filter {
+            it.type == AccessibilityWindowInfo.TYPE_SYSTEM
+        }
+        val systemBaselineComplete = true
+        val originalWindowBounds = captureWindows.singleOrNull {
+            it.id == observed.snapshot.windowId
+        }?.let { window -> runCatching { Rect().also(window::getBoundsInScreen) }.getOrNull() }
+        val benignWindows = captureWindows.filter {
             it.displayId == Display.DEFAULT_DISPLAY && !it.isFocused &&
                 (it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
                     (it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
                         it.id == ownBubbleId))
         }.mapTo(mutableSetOf()) { it.id }
         val binding = AutoDestinationIntent(UUID.randomUUID().toString(), mode, policy,
-            observed.snapshot, observed.node, observed.root, observed.generation, benignWindows)
+            observed.snapshot, observed.node, observed.root, observed.generation, benignWindows,
+            systemBaseline, systemBaselineComplete, originalWindowBounds, inventory)
         autoDestination = binding
+        autoInventoryLastState = "BASELINE"
         autoFallbackDraftId = null
         val expiry = Runnable {
             if (autoDestination === binding) clearAutoIntent("INTENT_DEADLINE")
@@ -314,11 +586,14 @@ class KoScribeService : AccessibilityService() {
     private fun clearAutoIntent(reason: String, fallback: Boolean = true,
         renderReady: Boolean = true) {
         val binding = autoDestination ?: return
+        var showReadyAfterRelease = false
         clearReviewEntryWait(binding)
         binding.expiry?.let(main::removeCallbacks)
         binding.expiry = null
         binding.returnPoll?.let(main::removeCallbacks)
         binding.returnPoll = null
+        binding.inventoryDeadline?.let(main::removeCallbacks)
+        binding.inventoryDeadline = null
         if (fallback && binding.policy.phase != OriginalDestinationIntent.Phase.CONSUMED) {
             binding.policy.invalidate(reason)
             autoFallbackDraftId = binding.draftId
@@ -335,15 +610,18 @@ class KoScribeService : AccessibilityService() {
             if (ready != null) {
                 status = "Check the intended field and cursor, then tap Insert."
                 compactResultNotice = "Automatic insertion unavailable. Choose the field, then tap Insert."
-                if (renderReady && draftReviewOwner == null)
-                    refreshIdleBubble(forceRender = true)
+                showReadyAfterRelease = renderReady && draftReviewOwner == null
             }
         } else {
             autoLastPhase = binding.policy.phase.name
             autoLastReason = reason
         }
+        autoInventoryLastState = if (binding.entryInventory.complete) "COMPLETE" else "FAILED"
         autoDestination = null
+        if (fallback) releaseOwnHostLease("AUTO_FALLBACK")
         binding.draftId?.let(ReviewActivity::autoUnavailable)
+        if (showReadyAfterRelease && freshDestination == null)
+            refreshIdleBubble(forceRender = true)
     }
 
     private fun clearReviewEntryWait(binding: AutoDestinationIntent) {
@@ -364,6 +642,343 @@ class KoScribeService : AccessibilityService() {
         if (autoDestination?.recordingId == null) clearAutoIntent(reason)
     }
 
+    private fun ownHostRect(host: View): Rect? = if (!host.isAttachedToWindow ||
+        host.width <= 0 || host.height <= 0) null else {
+        val point = IntArray(2)
+        host.getLocationOnScreen(point)
+        Rect(point[0], point[1], point[0] + host.width, point[1] + host.height)
+    }
+
+    private fun ownHostIdentityStable(lease: OwnHostLease): Boolean =
+        ownHostLease === lease && bubble === lease.holder && bubbleParams === lease.params &&
+            lease.holder.isAttachedToWindow && lease.holder.isShown && lease.holder.isEnabled &&
+            lease.holder.windowToken == lease.token &&
+            runCatching { lease.holder.createAccessibilityNodeInfo().windowId }
+                .getOrDefault(-1) == lease.windowId &&
+            lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0 &&
+            lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+
+    private fun ownHostStable(lease: OwnHostLease): Boolean =
+        ownHostIdentityStable(lease) && ownHostRect(lease.holder) == lease.desired
+
+    /** The framework's actual overlay/touch region must have shrunk with the visible chip. */
+    private fun ownHostInventoryTight(lease: OwnHostLease,
+        currentWindows: List<AccessibilityWindowInfo>): Boolean =
+        ownHostInventoryTightFailure(lease, currentWindows) == null
+
+    /** Fixed first-failure codes use the same reads and predicate order as the Boolean proof. */
+    private fun ownHostInventoryTightFailure(lease: OwnHostLease,
+        currentWindows: List<AccessibilityWindowInfo>, expected: Rect = lease.desired): String? {
+        return runCatching {
+            val overlay = currentWindows.singleOrNull {
+                it.id == lease.windowId && it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    it.displayId == Display.DEFAULT_DISPLAY && !it.isFocused
+            } ?: return@runCatching "REMOTE_ELIGIBLE_COUNT"
+            val bounds = Rect().also(overlay::getBoundsInScreen)
+            val region = Region().also(overlay::getRegionInScreen)
+            val touchBounds = Rect().also { region.getBounds(it) }
+            when {
+                bounds != expected -> "REMOTE_BOUNDS"
+                region.isEmpty -> "REMOTE_REGION_EMPTY"
+                touchBounds.isEmpty -> "REMOTE_REGION_BOUNDS_EMPTY"
+                !expected.contains(touchBounds) -> "REMOTE_REGION_OUTSIDE"
+                else -> null
+            }
+        }.getOrElse { "REMOTE_UNAVAILABLE" }
+    }
+
+    private data class OwnHostPreparationRead(
+        val frame: EntryWindowInventory.PreparationFrame, val targetFailure: String?
+    )
+
+    private fun readOwnHostPreparation(lease: OwnHostLease,
+        current: List<AccessibilityWindowInfo>): OwnHostPreparationRead {
+        val read = readEntryInventory(current)
+        val screen = Rect(windowManager.currentWindowMetrics.bounds)
+        val identity = ownHostIdentityStable(lease) && serviceConnected &&
+            unboundDraft.current()?.takeIf {
+                it.id == lease.draftId && it.phase == UnboundDraftState.Phase.REVIEW
+            } != null && freshDestination == null && overlayCleanupPending == null &&
+            runCatching { !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked }
+                .getOrDefault(false)
+        val localRect = ownHostRect(lease.holder)
+        val targetFailure = ownHostInventoryTightFailure(lease, current)
+        // The immutable deadline includes every inventory, node and geometry read.
+        val now = SystemClock.uptimeMillis()
+        return OwnHostPreparationRead(EntryWindowInventory.PreparationFrame(read.windows,
+            screen, now, identity, localRect == lease.originalRect, localRect == lease.desired,
+            targetFailure == null), if (!identity) "LOCAL_IDENTITY" else targetFailure)
+    }
+
+    private fun releaseOwnHostLease(reason: String) {
+        val lease = ownHostLease ?: return
+        lease.check?.let(main::removeCallbacks)
+        lease.check = null
+        lease.imeCheck?.let(main::removeCallbacks)
+        lease.imeCheck = null
+        val pendingLaunch = lease.onSettled
+        lease.onSettled = null
+        if (freshDestination?.host === lease.holder) {
+            lease.releasePending = true
+            note("AUTO_HOST_RELEASE_DEFERRED_$reason")
+            return
+        }
+        ownHostLease = null
+        if (bubble === lease.holder) {
+            val removed = try { windowManager.removeView(lease.holder); true }
+            catch (_: Exception) {
+                lease.holder.visibility = View.GONE
+                lease.holder.isEnabled = false
+                false
+            }
+            if (removed) {
+                bubble = null
+                bubbleParams = null
+                idleBubbleGeometry = null
+            }
+        }
+        note("AUTO_HOST_RELEASED_$reason")
+        pendingLaunch?.invoke(false)
+    }
+
+    /** Shrink and place the exact recording host before starting the own review Activity. */
+    private fun prepareOwnHostLease(draftId: String, settled: (Boolean) -> Unit): Boolean {
+        val binding = autoForDraft(draftId) ?: return false
+        val host = bubble ?: return false
+        val params = bubbleParams ?: return false
+        val token = host.windowToken ?: return false
+        val windowId = runCatching { host.createAccessibilityNodeInfo().windowId }
+            .getOrDefault(-1)
+        if (!host.isAttachedToWindow || !host.isShown || windowId < 0 ||
+            ownHostLease != null || freshDestination != null || overlayCleanupPending != null ||
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0 ||
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) return false
+        val frame = bubbleFrame()
+        val targetLeft = frame.bounds.left + frame.bars.left + dp(16)
+        val targetTop = frame.area.top
+        val desired = Rect(targetLeft, targetTop, targetLeft + dp(88), targetTop + dp(48))
+        if (desired.left < frame.area.left || desired.right > frame.area.right ||
+            desired.bottom > frame.area.bottom || desired.top < frame.bounds.top + frame.bars.top)
+            return false
+        val oldPoint = ownHostRect(host) ?: return false
+        val lease = OwnHostLease(draftId, host, params, token, windowId, desired, Rect(oldPoint),
+            SystemClock.uptimeMillis(), onSettled = settled)
+        val before = windows
+        val beforeRead = readEntryInventory(before)
+        val beforeScreen = Rect(windowManager.currentWindowMetrics.bounds)
+        val beforeFailure = when {
+            bubble !== host || bubbleParams !== params || !host.isAttachedToWindow ||
+                !host.isShown || !host.isEnabled || host.windowToken != token ||
+                ownHostRect(host) != oldPoint ||
+                runCatching { host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1) != windowId ->
+                "LOCAL_IDENTITY_OR_SHAPE"
+            else -> ownHostInventoryTightFailure(lease, before, oldPoint)
+        }
+        val preparation = binding.entryInventory.beginPreparation(beforeRead.windows, beforeScreen,
+            lease.startedUptimeMs, SystemClock.uptimeMillis(), beforeFailure == null)
+        noteInventoryDecision(binding, preparation)
+        if (!preparation.accepted) {
+            note("AUTO_PREPARATION_BEGIN_HOST_${beforeFailure ?: "PROVED"}")
+            clearAutoIntent("ENTRY_INVENTORY_${preparation.reason}")
+            return false
+        }
+        note("AUTO_PREPARATION_OLD_CAPTURED")
+        ownHostLease = lease
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                // Keep this owned relocation out of the platform's separate surface move animation.
+                params.setCanPlayMoveAnimation(false)
+                note("AUTO_PREPARATION_MOVE_ANIMATION_REQUESTED_OFF")
+            }
+            host.removeAllViews()
+            host.background = null
+            host.elevation = 0f
+            host.setPadding(0, 0, 0, 0)
+            host.addView(bubbleButton("Cancel", Color.WHITE,
+                0xFF5C6C66.toInt(), 0xFFDCE6DF.toInt(), 12f) {
+                    if (ownHostLease === lease && unboundDraft.current()?.id == draftId)
+                        endDraft(draftId, "USER_CANCELLED")
+                }.apply {
+                    id = R.id.auto_return_cancel
+                    contentDescription = "Cancel KoScribe review"
+                }, LinearLayout.LayoutParams(dp(88), dp(48)))
+            params.width = dp(88)
+            params.height = dp(48)
+            params.x = targetLeft - (oldPoint.left - params.x)
+            params.y = targetTop - (oldPoint.top - params.y)
+            windowManager.updateViewLayout(host, params)
+            fun poll() {
+                if (ownHostLease !== lease || unboundDraft.current()?.id != draftId ||
+                    freshDestination != null) return
+                if (autoForDraft(draftId) !== binding) return
+                val observation = readOwnHostPreparation(lease, windows)
+                val decision = binding.entryInventory.observePreparation(observation.frame)
+                noteInventoryDecision(binding, decision)
+                if (!decision.accepted) {
+                    clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+                } else if (binding.entryInventory.preparationReady) {
+                    lease.phase = OwnHostPhase.REVIEW
+                    ownHostAcquiredCount++
+                    note("AUTO_HOST_LEASE_ACQUIRED")
+                    lease.onSettled?.also { lease.onSettled = null; it(true) }
+                } else {
+                    val next = Runnable { poll() }
+                    lease.check = next
+                    main.postDelayed(next, 16L)
+                }
+            }
+            val first = Runnable { poll() }
+            lease.check = first
+            main.post(first)
+            true
+        } catch (_: Exception) {
+            lease.onSettled = null
+            releaseOwnHostLease("PREPARE_FAILED")
+            false
+        }
+    }
+
+    private fun ownHostReviewPlacementSafe(draftId: String, owner: Any,
+        currentWindows: List<AccessibilityWindowInfo>): Boolean =
+        ownHostReviewPlacementFailure(draftId, owner, currentWindows) == null
+
+    /** Same placement predicate, retaining its first failed step for the deciding frame. */
+    private fun ownHostReviewPlacementFailure(draftId: String, owner: Any,
+        currentWindows: List<AccessibilityWindowInfo>): String? {
+        val lease = ownHostLease?.takeIf {
+            it.draftId == draftId && it.phase == OwnHostPhase.REVIEW
+        } ?: return "LEASE_OR_PHASE"
+        if (!ReviewActivity.ownsFocusedReview(draftId, owner)) return "OWNER_FOCUS"
+        if (!ownHostStable(lease)) return "LOCAL_HOST"
+        ownHostInventoryTightFailure(lease, currentWindows)?.let { return it }
+        val geometry = ReviewActivity.ownGeometry(draftId, owner) ?: return "GEOMETRY_UNAVAILABLE"
+        val hostRect = ownHostRect(lease.holder) ?: return "LOCAL_RECT_UNAVAILABLE"
+        if (!geometry.slot.contains(hostRect)) return "SLOT_CONTAINMENT"
+        if (Rect.intersects(hostRect, geometry.card)) return "CARD_OVERLAP"
+        if (Rect.intersects(hostRect, geometry.editor)) return "EDITOR_OVERLAP"
+        if (Rect.intersects(hostRect, geometry.actions)) return "ACTIONS_OVERLAP"
+        val imeWindows = currentWindows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        if (imeWindows.size > 1) return "IME_COUNT"
+        for (ime in imeWindows) {
+            if (ime.displayId != Display.DEFAULT_DISPLAY) return "IME_DISPLAY"
+            if (ime.isFocused) return "IME_FOCUSED"
+            val failure = runCatching {
+                val bounds = Rect().also(ime::getBoundsInScreen)
+                val region = Region().also(ime::getRegionInScreen)
+                when {
+                    bounds.isEmpty -> "IME_BOUNDS_EMPTY"
+                    region.isEmpty -> "IME_REGION_EMPTY"
+                    Rect.intersects(hostRect, bounds) -> "IME_BOUNDS_OVERLAP"
+                    Region(region).op(hostRect, Region.Op.INTERSECT) -> "IME_REGION_OVERLAP"
+                    else -> null
+                }
+            }.getOrElse { "IME_UNAVAILABLE" }
+            if (failure != null) return failure
+        }
+        return null
+    }
+
+    private fun ownHostReviewEvidence(draftId: String, owner: Any,
+        currentWindows: List<AccessibilityWindowInfo>): ReviewImeReadiness.Evidence {
+        val refused = ReviewImeReadiness.Evidence.CONTRADICTION
+        if (!ownHostReviewPlacementSafe(draftId, owner, currentWindows)) return refused
+        val geometry = ReviewActivity.ownGeometry(draftId, owner) ?: return refused
+        val lease = ownHostLease ?: return refused
+        val hostRect = ownHostRect(lease.holder) ?: return refused
+        if (geometry.imeTop != null && hostRect.bottom <= geometry.imeTop)
+            return ReviewImeReadiness.Evidence.READY
+        return if (geometry.imeVisible && geometry.imeBottom == 0 && currentWindows.none {
+                it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            })
+            ReviewImeReadiness.Evidence.MEASURED_ENTRY_GAP else refused
+    }
+
+    /** A measured keyboard gap never weakens the separate destination/window identity proof. */
+    private fun checkOwnHostReview(binding: AutoDestinationIntent, owner: Any,
+        currentWindows: List<AccessibilityWindowInfo>, allowInitialGap: Boolean = false
+    ): ReviewImeReadiness.Verdict {
+        val id = binding.draftId ?: return ReviewImeReadiness.Verdict.FALLBACK
+        val lease = ownHostLease?.takeIf { it.draftId == id }
+            ?: return ReviewImeReadiness.Verdict.FALLBACK
+        val readiness = lease.imeReadiness ?: return ReviewImeReadiness.Verdict.FALLBACK
+        val wasPending = readiness.pending
+        val pendingProof = !wasPending || autoReviewProof(binding, currentWindows).fullyBound
+        if (!pendingProof) note("AUTO_HOST_REVIEW_PENDING_PROOF_LOST")
+        val evidence = if (pendingProof) ownHostReviewEvidence(id, owner, currentWindows)
+            else ReviewImeReadiness.Evidence.CONTRADICTION
+        val verdict = readiness.check(evidence, SystemClock.elapsedRealtime(), allowInitialGap)
+        if (verdict == ReviewImeReadiness.Verdict.READY) {
+            lease.imeCheck?.let(main::removeCallbacks)
+            lease.imeCheck = null
+            if (!lease.reviewGeometryVerified) {
+                lease.reviewGeometryVerified = true
+                ownHostReviewProofCount++
+                note("AUTO_HOST_REVIEW_GEOMETRY_AND_INVENTORY_VERIFIED")
+            }
+        } else if (verdict == ReviewImeReadiness.Verdict.WAIT) {
+            if (!wasPending) note("AUTO_HOST_REVIEW_IME_PENDING")
+            if (lease.imeCheck == null) {
+                val callback = Runnable {
+                    if (autoDestination !== binding || ownHostLease !== lease) return@Runnable
+                    lease.imeCheck = null
+                    if (binding.reviewOwner !== owner || draftReviewOwner !== owner ||
+                        lease.phase != OwnHostPhase.REVIEW || freshDestination != null) {
+                        clearAutoIntent("AUTO_HOST_REVIEW_OWNER_CHANGED")
+                        return@Runnable
+                    }
+                    val current = windows
+                    if (checkOwnHostReview(binding, owner, current) == ReviewImeReadiness.Verdict.FALLBACK)
+                        clearAutoIntent(if (readiness.expired(SystemClock.elapsedRealtime()))
+                            "AUTO_HOST_REVIEW_IME_TIMEOUT" else "AUTO_HOST_REVIEW_GEOMETRY_LOST")
+                }
+                lease.imeCheck = callback
+                if (!main.postDelayed(callback, 50L)) {
+                    lease.imeCheck = null
+                    return ReviewImeReadiness.Verdict.FALLBACK
+                }
+            }
+        }
+        return verdict
+    }
+
+    private fun ownHostReviewSafe(draftId: String, owner: Any,
+        currentWindows: List<AccessibilityWindowInfo>): Boolean {
+        val binding = autoForDraft(draftId) ?: return false
+        return checkOwnHostReview(binding, owner, currentWindows) == ReviewImeReadiness.Verdict.READY
+    }
+
+    internal fun autoReviewGeometryChanged(draftId: String, owner: Any) {
+        val lease = ownHostLease?.takeIf {
+            it.draftId == draftId && it.phase == OwnHostPhase.REVIEW
+        } ?: return
+        val binding = autoForDraft(draftId) ?: return
+        if (freshDestination != null || binding.reviewOwner !== owner) return
+        if (!ReviewActivity.ownsFocusedReview(draftId, owner)) return
+        val readiness = lease.imeReadiness ?: return
+        val current = windows
+        if (!verifyPreAnchorContinuity(binding, current)) return
+        // An ancillary layout callback cannot reject an incomplete initial transition.
+        // It may establish full readiness only after the exact review is bound. The
+        // REMOVED handler alone may admit the measured provisional keyboard gap.
+        if (readiness.initial && (!autoReviewProof(binding, current).fullyBound ||
+                ownHostReviewEvidence(draftId, owner, current) !=
+                    ReviewImeReadiness.Evidence.READY)) return
+        if (checkOwnHostReview(binding, owner, current) == ReviewImeReadiness.Verdict.FALLBACK)
+            clearAutoIntent(if (readiness.expired(SystemClock.elapsedRealtime()))
+                "AUTO_HOST_REVIEW_IME_TIMEOUT" else "AUTO_HOST_REVIEW_GEOMETRY_LOST")
+    }
+
+    private fun ownHostReturnSame(draftId: String): Boolean {
+        val lease = ownHostLease?.takeIf {
+            it.draftId == draftId && it.phase == OwnHostPhase.RETURN
+        } ?: return false
+        val area = bubbleFrame().area
+        val safeArea = lease.desired.left >= area.left && lease.desired.top >= area.top &&
+            lease.desired.right <= area.right && lease.desired.bottom <= area.bottom
+        return ownHostStable(lease) && safeArea && ownHostInventoryTight(lease, windows) &&
+            lease.holder.findViewById<Button>(R.id.auto_return_cancel)?.isEnabled == true
+    }
+
     private fun autoGenerationClass(binding: AutoDestinationIntent, generation: Int): String =
         when (generation) {
             binding.generation -> "ORIGINAL"
@@ -381,14 +996,616 @@ class KoScribeService : AccessibilityService() {
         else -> "OTHER"
     }
 
+    private data class AutoReviewProof(
+        val code: String, val fullyBound: Boolean, val window: AccessibilityWindowInfo?,
+        val full: Boolean
+    )
+
+    private data class LocalReviewKey(val owner: Any, val decor: View, val editor: android.widget.EditText)
+    private data class LocalReviewIdentity(val key: LocalReviewKey, val token: IBinder?, val windowId: Int?)
+    private data class LocalReviewRead(val identity: LocalReviewIdentity?, val failure: String?)
+
+    private fun readLocalReviewIdentity(binding: AutoDestinationIntent): LocalReviewRead {
+        val id = binding.draftId ?: return LocalReviewRead(null, "DRAFT_MISSING")
+        val owner = binding.reviewOwner ?: return LocalReviewRead(null, "OWNER_MISSING")
+        if (draftReviewOwner !== owner) return LocalReviewRead(null, "OWNER_CHANGED")
+        val (decor, editor) = ReviewActivity.localReviewViews(id, owner)
+            ?: return LocalReviewRead(null, "LOCAL_VIEWS_MISSING")
+        val decorToken = decor.windowToken
+        val editorToken = editor.windowToken
+        val decorId = runCatching { decor.createAccessibilityNodeInfo().windowId }.getOrNull()?.takeIf { it >= 0 }
+        val editorId = runCatching { editor.createAccessibilityNodeInfo().windowId }.getOrNull()?.takeIf { it >= 0 }
+        if (decor.isAttachedToWindow != editor.isAttachedToWindow)
+            return LocalReviewRead(null, "LOCAL_ATTACHMENT_SPLIT")
+        if (decor.isAttachedToWindow && (decorToken == null || editorToken == null || decorId == null || editorId == null))
+            return LocalReviewRead(null, "ATTACHED_METADATA_MISSING")
+        if (decorToken != null && editorToken != null && decorToken != editorToken)
+            return LocalReviewRead(null, "LOCAL_TOKEN_MISMATCH")
+        if (decorId != null && editorId != null && decorId != editorId)
+            return LocalReviewRead(null, "LOCAL_WINDOW_MISMATCH")
+        val identity = LocalReviewIdentity(LocalReviewKey(owner, decor, editor),
+            decorToken ?: editorToken, decorId ?: editorId)
+        if (identity.windowId == binding.original.windowId)
+            return LocalReviewRead(null, "LOCAL_ORIGINAL_COLLISION")
+        val pinned = binding.preAnchorLocalIdentity
+        if (pinned != null && (identity.key != pinned.key ||
+                pinned.token != null && identity.token != pinned.token ||
+                pinned.windowId != null && identity.windowId != pinned.windowId))
+            return LocalReviewRead(null, "LOCAL_PIN_CHANGED")
+        return LocalReviewRead(identity, null)
+    }
+
+    private fun preAnchorLocalMatches(binding: AutoDestinationIntent, owner: Any?, decor: View?,
+        editor: android.widget.EditText?, token: IBinder?, windowId: Int?): Boolean {
+        val pinned = binding.preAnchorLocalIdentity ?: return true
+        return owner === pinned.key.owner && decor === pinned.key.decor && editor === pinned.key.editor &&
+            (pinned.token == null || token == pinned.token && editor?.windowToken == pinned.token) &&
+            (pinned.windowId == null || windowId == pinned.windowId)
+    }
+
+    /** Read-only local/remote proof; never binds an owner or advances the policy. */
+    private fun autoReviewProof(binding: AutoDestinationIntent,
+        currentWindows: List<AccessibilityWindowInfo>, allowReadyDraft: Boolean = false): AutoReviewProof {
+        fun bit(value: Boolean) = if (value) 1 else 0
+        val id = binding.draftId
+        val owner = binding.reviewOwner
+        val ownerReady = id != null && owner != null && draftReviewOwner === owner &&
+            ReviewActivity.ownsFocusedReview(id, owner) &&
+            unboundDraft.current()?.takeIf {
+                it.id == id && (it.phase == UnboundDraftState.Phase.REVIEW ||
+                    allowReadyDraft && it.phase == UnboundDraftState.Phase.READY)
+            } != null
+        val views = if (ownerReady) ReviewActivity.focusedReviewViews(id!!, owner!!) else null
+        val decor = views?.first
+        val editor = views?.second
+        val token = decor?.windowToken
+        val localId = decor?.let {
+            runCatching { it.createAccessibilityNodeInfo().windowId }.getOrNull()
+        }
+        val editorNode = editor?.let { runCatching { it.createAccessibilityNodeInfo() }.getOrNull() }
+        val localReady = views != null && token != null && editor?.windowToken == token &&
+            localId != null && localId >= 0 && localId != binding.original.windowId &&
+            editorNode?.windowId == localId &&
+            (binding.reviewWindowId == null || binding.reviewWindowId == localId) &&
+            preAnchorLocalMatches(binding, owner, decor, editor, token, localId)
+        val inputReady = editor != null && reviewEntryInputMatches(binding, editor)
+        val wait = binding.entryWait
+        val waitReady = wait == null || (id == wait.draftId && owner === wait.owner &&
+            decor === wait.decor && editor === wait.editor && token == wait.token &&
+            localId == wait.windowId && SystemClock.elapsedRealtime().let {
+                it >= wait.startedMs && it - wait.startedMs < 1_000L
+            })
+        val remote = if (localReady) currentWindows.singleOrNull {
+            it.id == localId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                it.displayId == Display.DEFAULT_DISPLAY && it.isFocused
+        } else null
+        val root = remote?.getRoot(0)
+        val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val rootReady = root != null && root.packageName?.toString() == packageName &&
+            (binding.reviewRoot == null || root == binding.reviewRoot)
+        val editorReady = focused != null && focused == editorNode && focused.isFocused &&
+            focused.isEditable && focused.packageName?.toString() == packageName &&
+            focused.viewIdResourceName == "$packageName:id/review_english" &&
+            (binding.reviewNode == null || focused == binding.reviewNode)
+        val uniqueFocus = currentWindows.count { it.isFocused } == 1
+        val unlocked = runCatching {
+            !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+        }.getOrDefault(false)
+        val full = serviceConnected && unlocked && ownerReady && localReady && inputReady && waitReady &&
+            remote != null && rootReady && editorReady && uniqueFocus
+        val bound = full && binding.reviewWindowId != null && binding.reviewRoot != null &&
+            binding.reviewNode != null && binding.reviewWindowId == localId &&
+            binding.reviewRoot == root && binding.reviewNode == focused &&
+            binding.policy.reviewFocusAttested
+        val code = "SERVICE_${bit(serviceConnected)}_UNLOCKED_${bit(unlocked)}" +
+            "_OWN_${bit(ownerReady)}_LOCAL_${bit(localReady)}_INPUT_${bit(inputReady)}" +
+            "_WAIT_${bit(waitReady)}_REMOTE_${bit(remote != null)}" +
+            "_ROOT_${bit(rootReady)}_EDITOR_${bit(editorReady)}" +
+            "_SOLE_FOCUS_${bit(uniqueFocus)}_FULL_${bit(full)}_BOUND_${bit(bound)}"
+        return AutoReviewProof(code, bound, remote, full)
+    }
+
+    private data class EntryInventoryObservation(val frame: EntryWindowInventory.Frame, val code: String,
+        val localIdentity: LocalReviewIdentity?)
+
+    private fun entryInventoryFrame(binding: AutoDestinationIntent,
+        current: List<AccessibilityWindowInfo>, allowReadyDraft: Boolean = false,
+        requireFullGeometry: Boolean = false): EntryInventoryObservation {
+        val id = binding.draftId
+        val owner = binding.reviewOwner
+        val local = readLocalReviewIdentity(binding)
+        val proof = autoReviewProof(binding, current, allowReadyDraft)
+        val reviewId = binding.reviewWindowId ?: if (id != null && owner != null)
+            ReviewActivity.expectedWindowId(id, owner) else null
+        val reviewRoot = binding.reviewRoot ?: proof.window?.getRoot(0)
+        val hostFailure = if (id == null || owner == null) "DRAFT_OR_OWNER_MISSING"
+            else if (requireFullGeometry) ownHostReviewEvidence(id, owner, current).let {
+                if (it == ReviewImeReadiness.Evidence.READY) null else "READINESS_${it.name}"
+            } else ownHostReviewPlacementFailure(id, owner, current)
+        val read = readEntryInventory(current)
+        val phase = unboundDraft.current()?.takeIf { it.id == id }?.phase
+        val active = autoDestination === binding && serviceConnected &&
+            phase != null && (phase == UnboundDraftState.Phase.REVIEW ||
+                allowReadyDraft && phase == UnboundDraftState.Phase.READY) &&
+            binding.policy.phase in setOf(OriginalDestinationIntent.Phase.ENTERING_REVIEW,
+                OriginalDestinationIntent.Phase.REVIEW)
+        val lease = ownHostLease
+        val preAnchorFailure = when {
+            local.failure != null -> local.failure
+            !active || phase != UnboundDraftState.Phase.REVIEW ||
+                binding.policy.phase != OriginalDestinationIntent.Phase.ENTERING_REVIEW ||
+                binding.reviewWindowId != null || binding.originalRemovalAccepted -> "ENTRY_STAGE"
+            runCatching { (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked }
+                .getOrDefault(true) -> "LOCKED"
+            local.identity == null || !reviewEntryInputMatches(binding, local.identity.key.editor) -> "INPUT"
+            lease == null || lease.draftId != id || lease.phase != OwnHostPhase.REVIEW ||
+                !ownHostStable(lease) || freshDestination != null || overlayCleanupPending != null -> "RETAINED_HOST"
+            else -> ownHostInventoryTightFailure(lease, current)
+        }
+        val screen = Rect(windowManager.currentWindowMetrics.bounds)
+        fun bit(value: Boolean) = if (value) 1 else 0
+        val code = "POLICY_${binding.policy.phase.name}_DRAFT_${phase?.name ?: "NONE"}" +
+            "_LEASE_${ownHostLease?.phase?.name ?: "NONE"}" +
+            "_OWNER_PRESENT_${bit(owner != null)}_OWNER_SAME_${bit(owner != null && draftReviewOwner === owner)}" +
+            "_REVIEW_BOUND_${bit(binding.reviewWindowId != null)}" +
+            "_PREANCHOR_STEP_${preAnchorFailure ?: "PROVED"}" +
+            "_HOST_STEP_${hostFailure ?: "PROVED"}_REVIEW_${proof.code}"
+        // All Binder/root/geometry reads precede both clocks and the fixed-deadline decision.
+        val elapsed = SystemClock.elapsedRealtime()
+        val uptime = SystemClock.uptimeMillis()
+        return EntryInventoryObservation(EntryWindowInventory.Frame(read.windows, read.failure, reviewId, reviewRoot,
+            binding.originalRemovalAccepted, if (binding.originalRemovalAccepted)
+                proof.fullyBound else proof.full, hostFailure == null, active, screen, elapsed, uptime,
+            preAnchorFailure == null, local.identity?.key), code, local.identity)
+    }
+
+    private fun noteInventoryDecision(binding: AutoDestinationIntent,
+        decision: EntryWindowInventory.Decision) {
+        autoInventoryLastState = binding.entryInventory.state.name
+        if (!decision.accepted) {
+            note("AUTO_ENTRY_INVENTORY_REFUSED_${decision.reason}")
+            return
+        }
+        if (decision.layerAcknowledged)
+            note("AUTO_ENTRY_INVENTORY_LAYER_ACK_${binding.entryInventory.state.name}")
+        if (decision.reason == "ORIGINAL_FOCUS_LOSS_PENDING")
+            note("AUTO_ENTRY_ORIGINAL_FOCUS_LOSS_PENDING_ONCE")
+        if (binding.entryInventory.complete && !binding.inventoryCompletionRecorded) {
+            binding.inventoryCompletionRecorded = true
+            autoInventoryCompletions++
+            binding.inventoryDeadline?.let(main::removeCallbacks)
+            binding.inventoryDeadline = null
+            note("AUTO_ENTRY_INVENTORY_COMPLETE")
+        }
+    }
+
+    /** Every entry window notice reaches the finite ledger before any benign-window bypass. */
+    private fun trackEntryInventory(binding: AutoDestinationIntent, event: AccessibilityEvent,
+        current: List<AccessibilityWindowInfo>): EntryWindowInventory.Decision? {
+        val lease = ownHostLease
+        val hostId = lease?.windowId
+        if (!binding.inventoryLaunched) {
+            if (lease != null) {
+                if (event.windowId != hostId ||
+                    event.windowChanges != AccessibilityEvent.WINDOWS_CHANGE_BOUNDS) {
+                    val decision = binding.entryInventory.unexpectedPreparationEvent()
+                    noteInventoryDecision(binding, decision)
+                    clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+                    return decision
+                }
+                val observation = readOwnHostPreparation(lease, current)
+                val decision = binding.entryInventory.observePreparation(observation.frame, event.eventTime)
+                noteInventoryDecision(binding, decision)
+                if (!decision.accepted) {
+                    notePreparationRefusal(binding, lease, event, current, decision.reason,
+                        observation.targetFailure, observation.frame.uptimeMs)
+                    clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+                } else note("AUTO_PREPARATION_BOUNDS_ACK_${if (observation.frame.remoteAtTarget) "TARGET" else "OLD"}")
+                return decision
+            }
+            return null
+        }
+        val draft = unboundDraft.current()
+        if (binding.policy.phase !in setOf(OriginalDestinationIntent.Phase.ENTERING_REVIEW,
+                OriginalDestinationIntent.Phase.REVIEW)) return null
+        if (draft == null || draft.id != binding.draftId || draft.phase != UnboundDraftState.Phase.REVIEW) {
+            clearAutoIntent("ENTRY_INVENTORY_WINDOW_AFTER_REVIEW")
+            return EntryWindowInventory.Decision(false, false, "WINDOW_AFTER_REVIEW")
+        }
+        val mask = event.windowChanges
+        val focusMask = AccessibilityEvent.WINDOWS_CHANGE_ACTIVE or AccessibilityEvent.WINDOWS_CHANGE_FOCUSED
+        val reviewMask = focusMask or AccessibilityEvent.WINDOWS_CHANGE_BOUNDS or
+            AccessibilityEvent.WINDOWS_CHANGE_TITLE
+        val reviewId = binding.reviewWindowId ?: binding.draftId?.let { id ->
+            binding.reviewOwner?.let { ReviewActivity.expectedWindowId(id, it) }
+        }
+        var focusBits = 0
+        var controlBits = 0
+        val kind = when {
+            mask == AccessibilityEvent.WINDOWS_CHANGE_ADDED -> EntryWindowInventory.Kind.ADDED
+            mask == AccessibilityEvent.WINDOWS_CHANGE_REMOVED -> EntryWindowInventory.Kind.REMOVED
+            mask == AccessibilityEvent.WINDOWS_CHANGE_LAYER -> EntryWindowInventory.Kind.LAYER
+            event.windowId == hostId && mask == AccessibilityEvent.WINDOWS_CHANGE_BOUNDS ->
+                EntryWindowInventory.Kind.HOST_BOUNDS
+            event.windowId == binding.original.windowId && mask != 0 && mask and focusMask == mask -> {
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_ACTIVE != 0) focusBits = focusBits or 1
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0) focusBits = focusBits or 2
+                EntryWindowInventory.Kind.ORIGINAL_FOCUS
+            }
+            event.windowId == reviewId && mask != 0 && mask and reviewMask == mask -> {
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_BOUNDS != 0) controlBits = controlBits or 1
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_ACTIVE != 0) controlBits = controlBits or 2
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_FOCUSED != 0) controlBits = controlBits or 4
+                if (mask and AccessibilityEvent.WINDOWS_CHANGE_TITLE != 0) controlBits = controlBits or 8
+                EntryWindowInventory.Kind.REVIEW_CONTROL
+            }
+            else -> EntryWindowInventory.Kind.OTHER
+        }
+        val observation = entryInventoryFrame(binding, current)
+        val inventoryState = binding.entryInventory.state.name
+        val decision = binding.entryInventory.observe(EntryWindowInventory.Event(event.windowId,
+            kind, event.eventTime, focusBits, controlBits), observation.frame)
+        if (decision.accepted) retainPreAnchorLocalIdentity(binding, observation)
+        noteInventoryDecision(binding, decision)
+        if (!decision.accepted) {
+            noteEntryInventoryFrameRefusal(binding, observation, event, kind, inventoryState, hostId)
+            clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+        }
+        return decision
+    }
+
+    private fun retainPreAnchorLocalIdentity(binding: AutoDestinationIntent,
+        observation: EntryInventoryObservation) {
+        if (!binding.entryInventory.originalFocusLossObserved) return
+        val observed = observation.localIdentity ?: return
+        val old = binding.preAnchorLocalIdentity
+        binding.preAnchorLocalIdentity = if (old == null) observed else old.copy(
+            token = old.token ?: observed.token, windowId = old.windowId ?: observed.windowId)
+    }
+
+    private fun verifyPreAnchorContinuity(binding: AutoDestinationIntent,
+        current: List<AccessibilityWindowInfo>): Boolean {
+        if (binding.entryInventory.originalFocusLossObserved && binding.policy.phase in setOf(
+                OriginalDestinationIntent.Phase.ENTERING_REVIEW, OriginalDestinationIntent.Phase.REVIEW)) {
+            val original = current.singleOrNull { it.id == binding.original.windowId }
+            if (original != null && (binding.originalRemovalAccepted || original.isFocused || original.isActive)) {
+                clearAutoIntent("ORIGINAL_REGRESSED_AFTER_FOCUS_LOSS")
+                return false
+            }
+        }
+        if (!binding.entryInventory.awaitingRemovalAfterFocusLoss) return true
+        val observation = entryInventoryFrame(binding, current)
+        val inventoryState = binding.entryInventory.state.name
+        val decision = binding.entryInventory.observePreAnchorFrame(observation.frame)
+        if (decision.accepted) retainPreAnchorLocalIdentity(binding, observation)
+        else {
+            noteInventoryDecision(binding, decision)
+            noteEntryInventoryFrameRefusal(binding, observation, null, null, inventoryState, ownHostLease?.windowId)
+            clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+        }
+        return decision.accepted
+    }
+
+    private fun verifyEntryInventoryComplete(binding: AutoDestinationIntent,
+        current: List<AccessibilityWindowInfo>, allowReadyDraft: Boolean = false): Boolean {
+        val verified = binding.entryInventory.verifyComplete(entryInventoryFrame(binding, current,
+            allowReadyDraft = allowReadyDraft, requireFullGeometry = true).frame)
+        if (!verified) {
+            autoInventoryLastState = binding.entryInventory.state.name
+            note("AUTO_ENTRY_INVENTORY_REFUSED_${binding.entryInventory.reason}")
+        }
+        return verified
+    }
+
+    /** Exactly the deciding frame: no node, window, geometry or owner re-read for this note. */
+    private fun noteEntryInventoryFrameRefusal(binding: AutoDestinationIntent,
+        observation: EntryInventoryObservation, event: AccessibilityEvent?,
+        kind: EntryWindowInventory.Kind?, inventoryState: String, hostId: Int?) {
+        if (binding.inventoryFrameRefusalRecorded) return
+        binding.inventoryFrameRefusalRecorded = true
+        fun bit(value: Boolean) = if (value) 1 else 0
+        val frame = observation.frame
+        val current = frame.windows
+        fun count(id: Int?): String = if (current == null || id == null) "UNKNOWN" else
+            when (current.count { it.id == id }) { 0 -> "ZERO"; 1 -> "ONE"; else -> "MULTIPLE" }
+        fun focused(id: Int?): String = current?.singleOrNull { it.id == id }?.focused
+            ?.let { if (it) "YES" else "NO" } ?: "UNKNOWN"
+        val eventId = event?.windowId
+        val role = when {
+            event == null -> "POLL"
+            eventId == binding.original.windowId -> "ORIGINAL"
+            eventId == hostId -> "HOST"
+            eventId == frame.reviewId -> "REVIEW"
+            eventId in binding.benignWindowIds -> "KNOWN_BENIGN"
+            current?.any { it.id == eventId } == true -> "OTHER_PRESENT"
+            else -> "OTHER_ABSENT"
+        }
+        val launch = binding.inventoryLaunchedUptimeMs
+        val eventLaunch = when {
+            launch == null || event == null -> "UNKNOWN"
+            event.eventTime < launch -> "BEFORE"
+            event.eventTime == launch -> "SAME"
+            else -> "AFTER"
+        }
+        val age = launch?.let { frame.uptimeMs - it }
+        val ageCode = when { age == null -> "UNKNOWN"; age < 0 -> "FUTURE";
+            age < 250 -> "LT250"; age < 1_000 -> "LT1000"; else -> "EXPIRED" }
+        note("AUTO_ENTRY_FRAME_V1_STATE_$inventoryState" +
+            "_KIND_${kind?.name ?: "POLL"}_ROLE_${role}_MASK_${event?.windowChanges ?: "NONE"}" +
+            "_EVENT_LAUNCH_${eventLaunch}_LAUNCH_AGE_$ageCode" +
+            "_METADATA_${bit(current != null)}_ANCHOR_${bit(frame.originalRemovalAccepted)}" +
+            "_REVIEW_PROVED_${bit(frame.reviewProved)}_HOST_PROVED_${bit(frame.hostProved)}" +
+            "_PREANCHOR_PROVED_${bit(frame.preAnchorProved)}" +
+            "_ENTRY_ACTIVE_${bit(frame.entryActive)}_ORIGINAL_COUNT_${count(binding.original.windowId)}" +
+            "_REVIEW_COUNT_${count(frame.reviewId)}_HOST_COUNT_${count(hostId)}" +
+            "_ORIGINAL_FOCUSED_${focused(binding.original.windowId)}_REVIEW_FOCUSED_${focused(frame.reviewId)}" +
+            "_SOLE_FOCUS_${if (current == null) "UNKNOWN" else if (current.count { it.focused } == 1) "YES" else "NO"}" +
+            "_${observation.code}")
+    }
+
+    /** One failed preparation only; supplemental re-reads never change the recorded decision. */
+    private fun notePreparationRefusal(binding: AutoDestinationIntent, lease: OwnHostLease,
+        event: AccessibilityEvent, current: List<AccessibilityWindowInfo>, reason: String,
+        hostFailure: String?, proofUptime: Long) {
+        if (binding.preparationRefusalRecorded) return
+        binding.preparationRefusalRecorded = true
+        fun bit(value: Boolean) = if (value) 1 else 0
+        fun tri(value: Boolean?) = when (value) { true -> "YES"; false -> "NO"; null -> "UNKNOWN" }
+        val eventLease = when {
+            event.eventTime < lease.startedUptimeMs -> "BEFORE"
+            event.eventTime == lease.startedUptimeMs -> "SAME"
+            else -> "AFTER"
+        }
+        val age = proofUptime - lease.startedUptimeMs
+        val ageCode = when { age < 0 -> "FUTURE"; age < 50 -> "LT50";
+            age < 250 -> "LT250"; age < 500 -> "LT500"; else -> "GE500" }
+        note("AUTO_PREPARATION_REFUSAL_V1_REASON_$reason" +
+            "_ACTUAL_TARGET_${hostFailure ?: "PROVED"}_PHASE_${lease.phase.name}" +
+            "_EVENT_LEASE_$eventLease" +
+            "_EVENT_NOT_FUTURE_${bit(event.eventTime <= proofUptime)}_LEASE_AGE_$ageCode")
+        try {
+            val host = lease.holder
+            val localRect = ownHostRect(host)
+            val localId = runCatching { host.createAccessibilityNodeInfo().windowId }.getOrNull()
+            val candidates = current.filter { it.id == lease.windowId }
+            val remote = candidates.singleOrNull()
+            val bounds = remote?.let {
+                runCatching { Rect().also(it::getBoundsInScreen) }.getOrNull()
+            }
+            val region = remote?.let {
+                runCatching { Region().also(it::getRegionInScreen) }.getOrNull()
+            }
+            val regionBounds = region?.let { value -> Rect().also { value.getBounds(it) } }
+            note("AUTO_PREPARATION_RECHECK_V1" +
+                "_LEASE_SAME_${bit(ownHostLease === lease)}" +
+                "_DRAFT_SAME_${bit(binding.draftId == lease.draftId)}" +
+                "_HOLDER_SAME_${bit(bubble === host)}_PARAMS_SAME_${bit(bubbleParams === lease.params)}" +
+                "_ATTACHED_${bit(host.isAttachedToWindow)}_SHOWN_${bit(host.isShown)}" +
+                "_ENABLED_${bit(host.isEnabled)}_TOKEN_${bit(host.windowToken == lease.token)}" +
+                "_WINDOW_${tri(localId?.let { it == lease.windowId })}" +
+                "_FLAGS_${bit(lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0 &&
+                    lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0)}" +
+                "_LOCAL_RECT_${tri(localRect?.let { it == lease.desired })}" +
+                "_REMOTE_COUNT_${when { candidates.isEmpty() -> "ZERO"; candidates.size == 1 -> "ONE"; else -> "MULTIPLE" }}" +
+                "_TYPE_${tri(remote?.let { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY })}" +
+                "_DEFAULT_${tri(remote?.let { it.displayId == Display.DEFAULT_DISPLAY })}" +
+                "_UNFOCUSED_${tri(remote?.let { !it.isFocused })}" +
+                "_BOUNDS_${tri(bounds?.let { it == lease.desired })}" +
+                "_REGION_NONEMPTY_${tri(region?.let { !it.isEmpty })}" +
+                "_REGION_CONFINED_${tri(regionBounds?.let { !it.isEmpty && lease.desired.contains(it) })}")
+        } catch (_: Exception) {
+            note("AUTO_PREPARATION_RECHECK_V1_UNAVAILABLE")
+        }
+    }
+
+    /** One refusal snapshot. All geometry and identity values stay in process memory. */
+    private fun noteOriginalRemovalRefusal(binding: AutoDestinationIntent,
+        currentWindows: List<AccessibilityWindowInfo>, phaseAtEvent: OriginalDestinationIntent.Phase,
+        exact: Boolean, absent: Boolean, attested: Boolean) {
+        if (binding.removalRefusalRecorded) return
+        binding.removalRefusalRecorded = true
+        try {
+            fun bit(value: Boolean) = if (value) "1" else "0"
+            fun tri(value: Boolean?) = when (value) { true -> "YES"; false -> "NO"; null -> "UNKNOWN" }
+            val wait = binding.entryWait
+            val waitAge = wait?.let {
+                val delta = SystemClock.elapsedRealtime() - it.startedMs
+                when { delta < 0 -> "FUTURE"; delta < 250 -> "LT250";
+                    delta < 1_000 -> "LT1000"; else -> "EXPIRED" }
+            } ?: "NONE"
+            note("AUTO_REMOVAL_REFUSAL_V1_PHASE_${phaseAtEvent.name}" +
+                "_EXACT_${bit(exact)}_ABSENT_${bit(absent)}_ATTESTED_${bit(attested)}" +
+                "_STEP_${binding.removalAttestationStep}_WAIT_AGE_$waitAge" +
+                "_REVIEW_${autoReviewProof(binding, currentWindows).code}")
+            val lease = ownHostLease
+            val host = lease?.holder
+            val localRect = host?.let(::ownHostRect)
+            val localId = host?.let {
+                runCatching { it.createAccessibilityNodeInfo().windowId }.getOrNull()
+            }
+            val sameDraft = lease != null && lease.draftId == binding.draftId
+            val localSame = lease != null && ownHostLease === lease && bubble === lease.holder &&
+                bubbleParams === lease.params
+            val localToken = lease != null && host?.windowToken == lease.token
+            val localWindow = lease != null && localId == lease.windowId
+            val localFlags = lease != null &&
+                lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0 &&
+                lease.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+            val overlays = if (lease == null) emptyList() else currentWindows.filter {
+                it.id == lease.windowId
+            }
+            val remote = overlays.singleOrNull()
+            val remoteBounds = remote?.let {
+                runCatching { Rect().also(it::getBoundsInScreen) }.getOrNull()
+            }
+            val remoteRegion = remote?.let {
+                runCatching { Region().also(it::getRegionInScreen) }.getOrNull()
+            }
+            val regionBounds = remoteRegion?.let {
+                Rect().also { bounds -> it.getBounds(bounds) }
+            }
+            note("AUTO_REMOVAL_HOST_V1_LEASE_${bit(lease != null)}" +
+                "_DRAFT_${bit(sameDraft)}_PHASE_${lease?.phase?.name ?: "NONE"}" +
+                "_LOCAL_SAME_${bit(localSame)}_ATTACHED_${bit(host?.isAttachedToWindow == true)}" +
+                "_SHOWN_${bit(host?.isShown == true)}_ENABLED_${bit(host?.isEnabled == true)}" +
+                "_TOKEN_${bit(localToken)}_WINDOW_${bit(localWindow)}_FLAGS_${bit(localFlags)}" +
+                "_RECT_${bit(lease != null && localRect == lease.desired)}" +
+                "_REMOTE_COUNT_${when { overlays.isEmpty() -> "ZERO"; overlays.size == 1 -> "ONE"; else -> "MULTIPLE" }}" +
+                "_TYPE_${bit(remote?.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)}" +
+                "_DEFAULT_${bit(remote?.displayId == Display.DEFAULT_DISPLAY)}" +
+                "_UNFOCUSED_${bit(remote?.isFocused == false)}" +
+                "_BOUNDS_${bit(lease != null && remoteBounds == lease.desired)}" +
+                "_REGION_NONEMPTY_${bit(remoteRegion?.isEmpty == false)}" +
+                "_REGION_CONFINED_${bit(lease != null && regionBounds != null &&
+                    !regionBounds.isEmpty && lease.desired.contains(regionBounds))}")
+            val id = binding.draftId
+            val owner = binding.reviewOwner
+            val geometry = if (id != null && owner != null)
+                ReviewActivity.ownGeometryProbe(id, owner) else null
+            val desired = lease?.desired
+            fun contains(rect: Rect?) = if (rect == null || desired == null) null
+                else rect.contains(desired)
+            fun overlaps(rect: Rect?) = if (rect == null || desired == null) null
+                else Rect.intersects(rect, desired)
+            val imeTop = geometry?.imeTop
+            val aboveIme = if (imeTop == null || desired == null) null
+                else desired.bottom <= imeTop
+            val imes = currentWindows.filter {
+                it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+                    it.displayId == Display.DEFAULT_DISPLAY
+            }
+            val ime = imes.singleOrNull()
+            val imeBounds = ime?.let { runCatching {
+                Rect().also(it::getBoundsInScreen)
+            }.getOrNull() }
+            val imeRegion = ime?.let { runCatching {
+                Region().also(it::getRegionInScreen)
+            }.getOrNull() }
+            val imeRegionBounds = imeRegion?.let { region ->
+                Rect().also { bounds -> region.getBounds(bounds) }
+            }
+            note("AUTO_REMOVAL_GEOMETRY_V1_${geometry?.code ?: "ACTIVITY_OR_OWNER"}" +
+                "_SLOT_CONTAINS_${tri(contains(geometry?.slot))}" +
+                "_ABOVE_INSET_IME_${tri(aboveIme)}" +
+                "_CARD_OVERLAP_${tri(overlaps(geometry?.card))}" +
+                "_EDITOR_OVERLAP_${tri(overlaps(geometry?.editor))}" +
+                "_ACTIONS_OVERLAP_${tri(overlaps(geometry?.actions))}" +
+                "_IME_COUNT_${when { imes.isEmpty() -> "ZERO"; imes.size == 1 -> "ONE"; else -> "MULTIPLE" }}" +
+                "_IME_BOUNDS_NONEMPTY_${bit(imeBounds?.isEmpty == false)}" +
+                "_IME_REGION_NONEMPTY_${bit(imeRegion?.isEmpty == false)}" +
+                "_IME_BOUNDS_DISJOINT_${tri(if (imeBounds == null || desired == null) null
+                    else !Rect.intersects(imeBounds, desired))}" +
+                "_IME_REGION_DISJOINT_${tri(if (imeRegionBounds == null || desired == null) null
+                    else !Rect.intersects(imeRegionBounds, desired))}")
+        } catch (_: Exception) {
+            note("AUTO_REMOVAL_REFUSAL_V1_SNAPSHOT_UNAVAILABLE")
+        }
+    }
+
+    /** First terminal SYSTEM event only; raw IDs, packages, geometry and nodes stay in RAM. */
+    private fun noteAutoSystemRefusal(binding: AutoDestinationIntent, event: AccessibilityEvent,
+        current: AccessibilityWindowInfo?, currentWindows: List<AccessibilityWindowInfo>,
+        phaseAtEvent: OriginalDestinationIntent.Phase?) {
+        if (binding.systemRefusalRecorded || event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            (current?.type != AccessibilityWindowInfo.TYPE_SYSTEM &&
+                binding.systemWindowsAtCapture.none { it.id == event.windowId })) return
+        binding.systemRefusalRecorded = true
+        try {
+            val before = binding.systemWindowsAtCapture.singleOrNull { it.id == event.windowId }
+            val now = current?.let(::autoSystemWindowMetadata)
+            fun bit(value: Boolean) = if (value) 1 else 0
+            fun compare(a: Any?, b: Any?): String = when {
+                a == null || b == null -> "UNKNOWN"
+                a == b -> "SAME"
+                else -> "CHANGED"
+            }
+            fun knownSystemUi(value: String?): String = when (value) {
+                null -> "UNKNOWN"
+                "com.android.systemui" -> "YES"
+                else -> "NO"
+            }
+            fun coverage(bounds: Rect?, target: Rect?): String = when {
+                bounds == null || target == null || target.isEmpty -> "UNKNOWN"
+                !Rect.intersects(bounds, target) -> "NONE"
+                bounds.contains(target) -> "FULL"
+                else -> "PARTIAL"
+            }
+            val screen = runCatching { windowManager.currentWindowMetrics.bounds }.getOrNull()
+            fun edgeCode(bounds: Rect?): String = if (bounds == null || screen == null)
+                "UNKNOWN" else "T_${bit(bounds.top <= screen.top)}" +
+                    "_B_${bit(bounds.bottom >= screen.bottom)}" +
+                    "_L_${bit(bounds.left <= screen.left)}" +
+                    "_R_${bit(bounds.right >= screen.right)}"
+            val reviewWindowId = binding.reviewWindowId ?: binding.draftId?.let { id ->
+                binding.reviewOwner?.let { owner -> ReviewActivity.expectedWindowId(id, owner) }
+            }
+            val reviewBounds = currentWindows.singleOrNull { it.id == reviewWindowId }
+                ?.let { window -> runCatching { Rect().also(window::getBoundsInScreen) }.getOrNull() }
+            val membership = when {
+                before != null -> "PRESENT"
+                binding.systemBaselineComplete -> "ABSENT"
+                else -> "UNKNOWN"
+            }
+            val layer = when {
+                before == null || now == null -> "UNKNOWN"
+                now.layer > before.layer -> "UP"
+                now.layer < before.layer -> "DOWN"
+                else -> "SAME"
+            }
+            val rootIdentity = when {
+                before?.root == null || now?.root == null -> "UNKNOWN"
+                before.root == now.root -> "SAME"
+                else -> "CHANGED"
+            }
+            fun focusCode(value: AutoSystemWindowMetadata): String =
+                "F_${bit(value.focused)}_A_${bit(value.active)}_AF_${bit(value.accessibilityFocused)}"
+            val previousFocus = before?.let(::focusCode)
+                ?: "UNKNOWN"
+            val currentFocus = now?.let(::focusCode)
+                ?: "UNKNOWN"
+            note("AUTO_SYSTEM_REFUSAL_V1_PHASE_${phaseAtEvent?.name ?: binding.policy.phase.name}" +
+                "_MASK_LAYER_ONLY_${bit(event.windowChanges == AccessibilityEvent.WINDOWS_CHANGE_LAYER)}" +
+                "_BASELINE_${membership}_BASELINE_COMPLETE_${bit(binding.systemBaselineComplete)}" +
+                "_WINDOW_PRESENT_${bit(current != null)}_METADATA_${bit(now != null)}" +
+                "_TYPE_${compare(before?.type, now?.type)}" +
+                "_DISPLAY_${compare(before?.displayId, now?.displayId)}" +
+                "_CURRENT_DEFAULT_${bit(now?.displayId == Display.DEFAULT_DISPLAY)}" +
+                "_LAYER_${layer}_ROOT_ID_${rootIdentity}" +
+                "_BASE_PIP_${before?.let { bit(it.pictureInPicture) } ?: "UNKNOWN"}" +
+                "_NOW_PIP_${now?.let { bit(it.pictureInPicture) } ?: "UNKNOWN"}" +
+                "_PIP_${compare(before?.pictureInPicture, now?.pictureInPicture)}" +
+                "_ROOT_PACKAGE_${compare(before?.rootPackage, now?.rootPackage)}" +
+                "_ROOT_CLASS_${compare(before?.rootClass, now?.rootClass)}" +
+                "_BOUNDS_${compare(before?.bounds, now?.bounds)}" +
+                "_REGION_${compare(before?.region, now?.region)}" +
+                "_BASE_EDGE_${edgeCode(before?.bounds)}_NOW_EDGE_${edgeCode(now?.bounds)}" +
+                "_BASE_ORIGINAL_BBOX_${coverage(before?.bounds, binding.originalWindowBoundsAtCapture)}" +
+                "_NOW_ORIGINAL_BBOX_${coverage(now?.bounds, binding.originalWindowBoundsAtCapture)}" +
+                "_NOW_REVIEW_BBOX_${coverage(now?.bounds, reviewBounds)}" +
+                "_PARENT_${if (before == null || now == null) "UNKNOWN" else
+                    if (before.parentId == now.parentId) "SAME" else "CHANGED"}" +
+                "_CHILDREN_${compare(before?.childIds, now?.childIds)}" +
+                "_BASE_${previousFocus}_NOW_${currentFocus}" +
+                "_BASE_SYSTEMUI_${knownSystemUi(before?.rootPackage)}" +
+                "_NOW_SYSTEMUI_${knownSystemUi(now?.rootPackage)}" +
+                "_EVENT_SYSTEMUI_${knownSystemUi(event.packageName?.toString())}" +
+                "_REVIEW_${autoReviewProof(binding, currentWindows).code}")
+        } catch (_: Exception) {
+            note("AUTO_SYSTEM_REFUSAL_V1_UNAVAILABLE")
+        }
+    }
+
     /** One code-only snapshot at the first terminal event. Never reads node text or context. */
     private fun noteAutoEventRefusal(binding: AutoDestinationIntent, reason: String,
         event: AccessibilityEvent, expectedReviewWindowId: Int?,
         rootWasRead: Boolean = false, checkedRoot: AccessibilityNodeInfo? = null,
-        sourceWasRead: Boolean = false, checkedSource: AccessibilityNodeInfo? = null) {
+        sourceWasRead: Boolean = false, checkedSource: AccessibilityNodeInfo? = null,
+        eventWindows: List<AccessibilityWindowInfo>? = null,
+        phaseAtEvent: OriginalDestinationIntent.Phase? = null) {
         try {
-        val currentWindows = windows
+        val currentWindows = eventWindows ?: windows
         val current = currentWindows.firstOrNull { it.id == event.windowId }
+        noteAutoSystemRefusal(binding, event, current, currentWindows, phaseAtEvent)
         val localReviewWindowId = binding.draftId?.let { id ->
             binding.reviewOwner?.let { owner -> ReviewActivity.expectedWindowId(id, owner) }
         }
@@ -459,7 +1676,7 @@ class KoScribeService : AccessibilityService() {
             first == second -> "YES"
             else -> "NO"
         }
-        note("AUTO_REFUSE_${reason}_PHASE_${binding.policy.phase.name}" +
+        note("AUTO_REFUSE_${reason}_PHASE_${phaseAtEvent?.name ?: binding.policy.phase.name}" +
             "_SNAP_POST_DECISION" +
             "_WAIT_${bit(wait != null)}_WAIT_C_${wait?.checks ?: 0}" +
             "_WAIT_MS_${waitAgeMs ?: "NONE"}_REVIEW_BOUND_${bit(binding.reviewWindowId != null)}" +
@@ -574,6 +1791,110 @@ class KoScribeService : AccessibilityService() {
         }
     }
 
+    /** Full own-review proof at the original REMOVED callback; no destination text is read. */
+    private fun attestReviewAtRemoval(binding: AutoDestinationIntent,
+        currentWindows: List<AccessibilityWindowInfo>): Boolean {
+        fun fail(step: String): Boolean { binding.removalAttestationStep = step; return false }
+        binding.removalAttestationStep = "START"
+        val id = binding.draftId ?: return fail("DRAFT_ID")
+        val owner = binding.reviewOwner ?: return fail("OWNER")
+        if (draftReviewOwner !== owner || !ReviewActivity.ownsFocusedReview(id, owner) ||
+            !serviceConnected ||
+            (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked ||
+            unboundDraft.current()?.takeIf {
+                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
+            } == null) return fail("OWNER_OR_LIVE_DRAFT")
+        val (decor, editor) = ReviewActivity.focusedReviewViews(id, owner)
+            ?: return fail("LOCAL_FOCUSED_VIEWS")
+        if (!reviewEntryInputMatches(binding, editor)) return fail("INPUT_CALLBACK")
+        val token = decor.windowToken ?: return fail("LOCAL_TOKEN")
+        if (editor.windowToken != token) return fail("EDITOR_TOKEN")
+        val windowId = runCatching { decor.createAccessibilityNodeInfo().windowId }
+            .getOrDefault(-1)
+        val editorNode = runCatching { editor.createAccessibilityNodeInfo() }.getOrNull()
+        if (windowId < 0 || windowId == binding.original.windowId ||
+            editorNode?.windowId != windowId ||
+            (binding.reviewWindowId != null && binding.reviewWindowId != windowId))
+            return fail("LOCAL_WINDOW_OR_EDITOR")
+        if (!preAnchorLocalMatches(binding, owner, decor, editor, token, windowId))
+            return fail("PREANCHOR_LOCAL_CHANGED")
+        binding.entryWait?.let { wait ->
+            val now = SystemClock.elapsedRealtime()
+            if (wait.draftId != id || wait.owner !== owner || wait.decor !== decor ||
+                wait.editor !== editor || wait.token != token || wait.windowId != windowId ||
+                now < wait.startedMs || now - wait.startedMs >= 1_000L)
+                return fail("ENTRY_WAIT")
+        }
+        val ownWindow = currentWindows.singleOrNull {
+            it.id == windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                it.displayId == Display.DEFAULT_DISPLAY && it.isFocused
+        } ?: return fail("REMOTE_OWN_WINDOW")
+        if (currentWindows.count { it.isFocused } != 1) return fail("SOLE_FOCUS")
+        val root = ownWindow.getRoot(0) ?: return fail("REMOTE_ROOT")
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return fail("REMOTE_EDITOR")
+        if (root.packageName?.toString() != packageName ||
+            (binding.reviewRoot != null && binding.reviewRoot != root) ||
+            focused != editorNode || !focused.isFocused || !focused.isEditable ||
+            focused.packageName?.toString() != packageName ||
+            focused.viewIdResourceName != "$packageName:id/review_english" ||
+            (binding.reviewNode != null && binding.reviewNode != focused))
+            return fail("REMOTE_ROOT_OR_EDITOR_MATCH")
+        if (checkOwnHostReview(binding, owner, currentWindows, allowInitialGap = true) ==
+            ReviewImeReadiness.Verdict.FALLBACK) return fail("OWN_HOST_PROOF")
+        binding.reviewWindowId = windowId
+        binding.reviewRoot = root
+        binding.reviewNode = focused
+        clearReviewEntryWait(binding)
+        // The Activity focus callback may already have supplied this proof before g+1.
+        // Reattest the same live views above, but record the policy focus edge once.
+        if (!binding.policy.reviewFocusAttested &&
+            !binding.policy.reviewFocused(id, SystemClock.elapsedRealtime()))
+            return fail("POLICY_REVIEW_FOCUS")
+        val permitted = binding.policy.phase in setOf(OriginalDestinationIntent.Phase.ENTERING_REVIEW,
+            OriginalDestinationIntent.Phase.REVIEW)
+        binding.removalAttestationStep = if (permitted) "PASSED" else "POLICY_PHASE"
+        return permitted
+    }
+
+    private fun addedOriginalEvidence(binding: AutoDestinationIntent,
+        currentWindows: List<AccessibilityWindowInfo>): OriginalDestinationIntent.AdditionEvidence {
+        val matches = currentWindows.filter { it.id == binding.original.windowId }
+        if (matches.isEmpty()) {
+            val focused = currentWindows.filter { it.isFocused }
+            if (focused.size > 1 || focused.singleOrNull()?.let {
+                    it.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
+                        it.displayId != Display.DEFAULT_DISPLAY ||
+                        it.id != binding.reviewWindowId ||
+                        it.getRoot(0) != binding.reviewRoot
+                } == true) return OriginalDestinationIntent.AdditionEvidence.CONTRADICTION
+            return OriginalDestinationIntent.AdditionEvidence.MISSING
+        }
+        val window = matches.singleOrNull() ?: return OriginalDestinationIntent.AdditionEvidence.CONTRADICTION
+        if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
+            window.displayId != Display.DEFAULT_DISPLAY || !window.isFocused ||
+            currentWindows.count { it.isFocused } != 1)
+            return OriginalDestinationIntent.AdditionEvidence.CONTRADICTION
+        val root = window.getRoot(0) ?: return OriginalDestinationIntent.AdditionEvidence.MISSING
+        if (root != binding.root || !root.refresh() ||
+            root.windowId != binding.original.windowId ||
+            root.packageName?.toString() != binding.original.packageName)
+            return OriginalDestinationIntent.AdditionEvidence.CONTRADICTION
+        val editor = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return OriginalDestinationIntent.AdditionEvidence.MISSING
+        val original = binding.original
+        if (editor != binding.node || !editor.refresh() || !editor.isFocused ||
+            !editor.isEditable || !editor.isEnabled || editor.isPassword ||
+            editor.windowId != original.windowId ||
+            editor.packageName?.toString() != original.packageName ||
+            editor.viewIdResourceName != original.viewId ||
+            editor.className?.toString() != original.className ||
+            editor.inputType != original.inputType ||
+            (editor.uniqueId?.takeIf(String::isNotBlank) ?: "source-node") !=
+                original.uniqueNodeId) return OriginalDestinationIntent.AdditionEvidence.CONTRADICTION
+        return OriginalDestinationIntent.AdditionEvidence.MATCH
+    }
+
     private fun trackAutoEvent(event: AccessibilityEvent) {
         val binding = autoDestination ?: return
         if ((getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
@@ -583,6 +1904,18 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val eventPackage = event.packageName?.toString()
+        val currentWindows = windows
+        if (binding.entryInventory.originalFocusLossObserved && binding.policy.phase in setOf(
+                OriginalDestinationIntent.Phase.ENTERING_REVIEW, OriginalDestinationIntent.Phase.REVIEW) &&
+            event.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_VIEW_FOCUSED)) {
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+                event.windowId == binding.original.windowId) {
+                clearAutoIntent("ORIGINAL_VIEW_FOCUS_REGAINED_AFTER_LOSS")
+                return
+            }
+            if (!verifyPreAnchorContinuity(binding, currentWindows)) return
+        }
         val fromOriginal = eventPackage == binding.original.packageName &&
             event.windowId == binding.original.windowId
         val phase = binding.policy.phase
@@ -594,43 +1927,82 @@ class KoScribeService : AccessibilityService() {
                 event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
             noteAutoEventRefusal(binding, "ORIGINAL_CONTENT_OR_SELECTION_EVENT", event,
-                expectedReviewWindowId)
+                expectedReviewWindowId, eventWindows = currentWindows)
             clearAutoIntent("ORIGINAL_CONTENT_OR_SELECTION_EVENT")
             return
         }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
-            val focusedApps = windows.filter {
+            val focusedApps = currentWindows.filter {
                 it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
             }
             val focused = focusedApps.singleOrNull()
+            val pendingOriginalAddition = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                event.windowId == binding.original.windowId &&
+                event.windowChanges == AccessibilityEvent.WINDOWS_CHANGE_ADDED &&
+                phase == OriginalDestinationIntent.Phase.RETURNING
             val expectedFocus = focused == null ||
                 (focused.displayId == Display.DEFAULT_DISPLAY &&
                     (focused.id == binding.original.windowId &&
-                        focused.getRoot(0) == binding.root ||
+                        (focused.getRoot(0) == binding.root ||
+                            (pendingOriginalAddition || binding.policy.additionPending) &&
+                                focused.getRoot(0) == null) ||
                         expectedReviewWindowId != null && focused.id == expectedReviewWindowId &&
                         focused.getRoot(0)?.packageName?.toString() == packageName &&
                         (binding.reviewRoot == null ||
                             focused.getRoot(0) == binding.reviewRoot)))
             if (focusedApps.size > 1 || !expectedFocus) {
                 noteAutoEventRefusal(binding, "UNEXPECTED_FOCUSED_APP", event,
-                    expectedReviewWindowId)
+                    expectedReviewWindowId, eventWindows = currentWindows)
                 clearAutoIntent("UNEXPECTED_FOCUSED_APP")
                 return
             }
-            val originalWindow = windows.firstOrNull { it.id == binding.original.windowId }
+            val originalWindow = currentWindows.firstOrNull { it.id == binding.original.windowId }
             val originalRoot = originalWindow?.getRoot(0)
             if (originalRoot != null && originalRoot != binding.root) {
                 noteAutoEventRefusal(binding, "ORIGINAL_ROOT_CHANGED", event,
-                    expectedReviewWindowId, rootWasRead = true, checkedRoot = originalRoot)
+                    expectedReviewWindowId, rootWasRead = true, checkedRoot = originalRoot,
+                    eventWindows = currentWindows)
                 clearAutoIntent("ORIGINAL_ROOT_CHANGED")
                 return
             }
         }
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
-                val current = windows.firstOrNull { it.id == event.windowId }
+                if (event.windowId == binding.original.windowId &&
+                    event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) {
+                    val phaseAtEvent = binding.policy.phase
+                    val exact = event.windowChanges == AccessibilityEvent.WINDOWS_CHANGE_REMOVED
+                    val absent = currentWindows.none { it.id == binding.original.windowId }
+                    val attested = exact && absent && attestReviewAtRemoval(binding, currentWindows)
+                    if (autoDestination !== binding || !binding.policy.originalRemoved(
+                            SystemClock.elapsedRealtime(), exact, absent, attested)) {
+                        noteOriginalRemovalRefusal(binding, currentWindows, phaseAtEvent,
+                            exact, absent, attested)
+                        clearAutoIntent("ORIGINAL_REMOVAL_UNVERIFIED")
+                    } else {
+                        binding.originalRemovalAccepted = true
+                        note("AUTO_ORIGINAL_REMOVED_ONCE")
+                        trackEntryInventory(binding, event, currentWindows)
+                    }
+                    return
+                }
+                if (event.windowId == binding.original.windowId &&
+                    event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ADDED != 0) {
+                    val verdict = binding.policy.originalAdded(SystemClock.elapsedRealtime(),
+                        event.windowChanges == AccessibilityEvent.WINDOWS_CHANGE_ADDED,
+                        addedOriginalEvidence(binding, currentWindows))
+                    if (verdict == OriginalDestinationIntent.ReturnVerdict.FALLBACK)
+                        clearAutoIntent("ORIGINAL_ADDITION_UNVERIFIED")
+                    else note(if (verdict == OriginalDestinationIntent.ReturnVerdict.READY)
+                        "AUTO_ORIGINAL_ADDED_ONCE" else "AUTO_ORIGINAL_ADD_PENDING")
+                    return
+                }
+                val inventoryDecision = trackEntryInventory(binding, event, currentWindows)
+                if (inventoryDecision?.accepted == false ||
+                    inventoryDecision?.layerAcknowledged == true) return
+                val current = currentWindows.firstOrNull { it.id == event.windowId }
                 val verifiedBenignWindow = current != null &&
                     current.displayId == Display.DEFAULT_DISPLAY && !current.isFocused &&
                     (current.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
@@ -662,7 +2034,8 @@ class KoScribeService : AccessibilityService() {
                     (phase == OriginalDestinationIntent.Phase.RETURNING &&
                         event.windowId == binding.reviewWindowId && current == null)) return
                 noteAutoEventRefusal(binding, "UNEXPECTED_WINDOW_CHANGE", event,
-                    expectedReviewWindowId)
+                    expectedReviewWindowId, eventWindows = currentWindows,
+                    phaseAtEvent = phase)
                 clearAutoIntent("UNEXPECTED_WINDOW_CHANGE")
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -680,7 +2053,7 @@ class KoScribeService : AccessibilityService() {
                         phase == OriginalDestinationIntent.Phase.RETURNING &&
                         windows.none { it.id == event.windowId })) return
                 noteAutoEventRefusal(binding, "UNEXPECTED_WINDOW_STATE", event,
-                    expectedReviewWindowId)
+                    expectedReviewWindowId, eventWindows = currentWindows)
                 clearAutoIntent("UNEXPECTED_WINDOW_STATE")
             }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
@@ -712,6 +2085,8 @@ class KoScribeService : AccessibilityService() {
     }
     @Volatile
     private var observationCode = ObservationCode.NOT_CHECKED
+    @Volatile
+    private var editorMismatchDetail = "NONE"
     private val trace = ArrayDeque<String>()
     private var traceSequence = 0
     private val invalidationCodes = mutableSetOf<String>()
@@ -862,7 +2237,16 @@ class KoScribeService : AccessibilityService() {
     }
 
     fun diagnostics(): String = synchronized(trace) {
+        (if (ReviewSurfaceProbeMode.enabled) surfaceProbe.diagnostics() else
+            "Review surface probe: arm=OFF state=IDLE samples=0 edits=0 blocked=0\n") +
+        "Stable overlay auto enabled: ${BuildConfig.STABLE_OVERLAY_AUTO}\n" +
+        "Stable overlay auto phase: ${stableSession?.phase ?: stableLastPhase}\n" +
+        "Stable overlay auto reason: $stableLastReason\n" +
+        (if (BuildConfig.STABLE_OVERLAY_AUTO) "Stable overlay input trace: $stableLastInputTrace\n" else "") +
+        (if (BuildConfig.STABLE_OVERLAY_AUTO)
+            "Stable overlay precommit trace: ${stableLastPrecommitTrace?.summary() ?: "NONE"}\n" else "") +
         "Last observation: ${observationCode.name}\n" +
+        "Last editor mismatch: $editorMismatchDetail\n" +
             "First invalidation: ${lastInvalidationCode ?: "none"}\n" +
             "First content timing: ${firstTargetContentTimeCode ?: "none"}\n" +
             "First content state: ${firstTargetContentStateCode ?: "none"}\n" +
@@ -879,11 +2263,16 @@ class KoScribeService : AccessibilityService() {
             "Karrot no-read probe enabled: ${BuildConfig.KARROT_NO_READ_PROBE}\n" +
             "Speech input enabled: ${BuildConfig.SPEECH_INPUT}\n" +
             "Translation input enabled: ${BuildConfig.TRANSLATION_INPUT}\n" +
-            "Original intent phase: ${autoDestination?.policy?.phase?.name ?: autoLastPhase}\n" +
+            "Original intent phase: ${autoDestination?.policy?.phase?.name ?: stableSession?.phase ?: autoLastPhase}\n" +
             "Original intent last reason: $autoLastReason\n" +
             "Original intent captured count: $autoCapturedCount\n" +
             "Auto insert attempt count: $autoAttemptCount\n" +
             "Auto insert fallback count: $autoFallbackCount\n" +
+            "Auto manual result renders: $autoManualReadyRenderCount\n" +
+            "Auto retained host acquired/review/return: $ownHostAcquiredCount/$ownHostReviewProofCount/$ownHostReturnSameCount\n" +
+            "Auto retained host phase: ${ownHostLease?.phase?.name ?: "NONE"}\n" +
+            "Auto entry inventory: ${autoDestination?.entryInventory?.state?.name ?: autoInventoryLastState}\n" +
+            "Auto entry inventory completions: $autoInventoryCompletions\n" +
             "Speech Stop to review created ms: ${speechLastStopToReviewMs ?: "none"}\n" +
             "Translation requests/success/errors/cancels: $translationRequests/$translationSuccesses/$translationErrors/$translationCancels\n" +
             "Last translation request duration ms: ${translationLastDurationMs ?: "none"}\n" +
@@ -1624,6 +3013,19 @@ class KoScribeService : AccessibilityService() {
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            if (ReviewSurfaceProbeMode.enabled) {
+                generation++
+                composition.reset()
+                probeInputRestarting = restarting
+                val role = when (attribute.packageName) {
+                    ReviewSurfaceProbe.FIXTURE -> "TARGET"
+                    packageName -> "OWN"
+                    else -> "OTHER"
+                }
+                surfaceProbe.onInput(true, role, restarting)
+                if (!surfaceProbe.active) scheduleIdleBubbleRefresh(IdleRefreshReason.INPUT_STARTED)
+                return
+            }
             if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
             karrotEmptyToken.get()?.let { karrotEmptyComplete(it, "INTERRUPTED",
                 KarrotEmptyReadTrace.Source.INPUT_START) }
@@ -1638,11 +3040,15 @@ class KoScribeService : AccessibilityService() {
             if (startupExperiment == StartupExperiment.REVIEW) {
                 generation++
                 composition.reset()
+                stableSession?.inputStarted(attribute, generation, restarting)
                 trackAutoInputStarted(attribute, generation, restarting)
                 abortPostCommitProbe("INPUT_STARTED")
                 freshDestination?.let {
-                    if (it.phase == DestinationPhase.PRECOMMIT) guard.invalidate(it.id)
-                    else finishUncertain(it, "INPUT_STARTED")
+                    if (it.phase == DestinationPhase.PRECOMMIT) {
+                        guard.invalidate(it.id)
+                        it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_START,
+                            StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
+                    } else finishUncertain(it, "INPUT_STARTED")
                     note("FRESH_INPUT_STARTED")
                 }
                 scheduleIdleBubbleRefresh(IdleRefreshReason.INPUT_STARTED)
@@ -1654,6 +3060,12 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            if (ReviewSurfaceProbeMode.enabled) {
+                composition.reset()
+                surfaceProbe.onInput(false, probeInputRole())
+                if (!surfaceProbe.active) scheduleIdleBubbleRefresh(IdleRefreshReason.INPUT_FINISHED)
+                return
+            }
             if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
             karrotEmptyToken.get()?.let { karrotEmptyComplete(it, "INTERRUPTED",
                 KarrotEmptyReadTrace.Source.INPUT_FINISH) }
@@ -1670,12 +3082,16 @@ class KoScribeService : AccessibilityService() {
                 return
             }
             if (startupExperiment == StartupExperiment.REVIEW) {
+                stableSession?.inputFinished(generation, currentInputEditorInfo)
                 trackAutoInputFinished(generation)
                 composition.reset()
                 abortPostCommitProbe("INPUT_FINISHED")
                 freshDestination?.let {
-                    if (it.phase == DestinationPhase.PRECOMMIT) guard.invalidate(it.id)
-                    else finishUncertain(it, "INPUT_FINISHED")
+                    if (it.phase == DestinationPhase.PRECOMMIT) {
+                        guard.invalidate(it.id)
+                        it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_FINISH,
+                            StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
+                    } else finishUncertain(it, "INPUT_FINISHED")
                     note("FRESH_INPUT_FINISHED")
                 }
                 // Android clears currentInputStarted after this callback returns.
@@ -1698,6 +3114,10 @@ class KoScribeService : AccessibilityService() {
             oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
             candidatesStart: Int, candidatesEnd: Int
         ) {
+            if (ReviewSurfaceProbeMode.enabled) {
+                composition.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                return
+            }
             if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
             karrotEmptyToken.get()?.let { karrotEmptyComplete(it, "INTERRUPTED",
                 KarrotEmptyReadTrace.Source.INPUT_SELECTION) }
@@ -1706,6 +3126,7 @@ class KoScribeService : AccessibilityService() {
             }
             if (startupExperiment == StartupExperiment.RESELECT) return
             if (startupExperiment == StartupExperiment.REVIEW) {
+                stableSession?.selection(generation, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
                 if (freshDestination == null)
                     trackAutoSelection(generation, currentInputEditorInfo,
                         newSelStart, newSelEnd, candidatesStart, candidatesEnd)
@@ -1780,6 +3201,8 @@ class KoScribeService : AccessibilityService() {
     private fun refreshIdleBubble(
         forceRender: Boolean = false, reason: IdleRefreshReason = IdleRefreshReason.DIRECT
     ) {
+        if (stableSession != null || (ReviewSurfaceProbeMode.enabled && surfaceProbe.active)) return
+        resultEdit?.let { placeResultEditor(it); return }
         var gate = IdleRefreshGate.NONE
         var stage = IdleCheckStage.NOT_CHECKED
         var ime = IdleBubblePolicy.Ime.UNKNOWN
@@ -1803,7 +3226,8 @@ class KoScribeService : AccessibilityService() {
             gate = IdleRefreshGate.DRAFT_RESULT
             if (!idleBubbleVisible || forceRender) {
                 idleBubbleVisible = true
-                expanded = true
+                expanded = autoForDraft(draft.id)?.policy?.phase !=
+                    OriginalDestinationIntent.Phase.RETURNING
                 renderBubble()
             } else if (bubble == null) {
                 renderBubble()
@@ -1925,6 +3349,16 @@ class KoScribeService : AccessibilityService() {
     override fun onCreateInputMethod(): InputMethod = TrackingInputMethod(this)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        val precommitReceipt = if (BuildConfig.STABLE_OVERLAY_AUTO &&
+            freshDestination?.phase == DestinationPhase.PRECOMMIT && freshDestination?.stablePrecommitTrace != null)
+            SystemClock.uptimeMillis() else null
+        if (ReviewSurfaceProbeMode.enabled && surfaceProbe.active) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                surfaceProbe.onSignal()
+            return // No legacy observer, draft, or writer is involved in a probe session.
+        }
         if (karrotProbeBusy.get() && event.eventType in setOf(
                 AccessibilityEvent.TYPE_WINDOWS_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -1961,6 +3395,7 @@ class KoScribeService : AccessibilityService() {
             }
         }
         if (unboundArm()) {
+            stableSession?.event(event, tracePrecommitWindow = precommitReceipt != null)
             if (autoDestination != null) trackAutoEvent(event)
             postCommitProbe?.let { probe ->
                 if ((event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
@@ -1990,6 +3425,24 @@ class KoScribeService : AccessibilityService() {
                             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))) {
                 guard.invalidate(destination.id)
+                if (precommitReceipt != null && destination.autoIntent is StableOverlayAuto) {
+                    val kind = when (event.eventType) {
+                        AccessibilityEvent.TYPE_WINDOWS_CHANGED -> StablePrecommitTrace.Kind.WINDOWS
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> StablePrecommitTrace.Kind.WINDOW_STATE
+                        AccessibilityEvent.TYPE_VIEW_FOCUSED -> StablePrecommitTrace.Kind.VIEW_FOCUS
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> StablePrecommitTrace.Kind.TARGET_TEXT
+                        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> StablePrecommitTrace.Kind.TARGET_SELECTION
+                        else -> StablePrecommitTrace.Kind.TARGET_CONTENT
+                    }
+                    val mask = when (kind) {
+                        StablePrecommitTrace.Kind.WINDOWS -> event.windowChanges
+                        StablePrecommitTrace.Kind.WINDOW_STATE, StablePrecommitTrace.Kind.TARGET_CONTENT ->
+                            event.contentChangeTypes
+                        else -> null
+                    }
+                    destination.stablePrecommitTrace?.invalidated(kind, destination.autoIntent.diagnosticRole(event),
+                        mask, event.eventTime, precommitReceipt)
+                }
                 note("FRESH_TARGET_EVENT")
                 return
             }
@@ -2346,6 +3799,8 @@ class KoScribeService : AccessibilityService() {
     }.getOrDefault("LOCAL_CONTENT_UNKNOWN")
 
     override fun onInterrupt() {
+        stableSession?.interrupt("SERVICE_INTERRUPTED")
+        if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_INTERRUPTED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
         karrotEmptyToken.get()?.let { karrotEmptyComplete(it, "INTERRUPTED",
             KarrotEmptyReadTrace.Source.SERVICE_INTERRUPT) }
@@ -2361,6 +3816,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        stableSession?.interrupt("SERVICE_DESTROYED")
+        if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_DESTROYED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
         karrotEmptyToken.get()?.let { karrotEmptyComplete(it, "SERVICE_LOST",
             KarrotEmptyReadTrace.Source.SERVICE_DESTROY) }
@@ -2384,6 +3841,9 @@ class KoScribeService : AccessibilityService() {
         freshDestination = null
         stopOverlayOwnership()
         overlayCleanupPending?.close()
+        ownHostLease?.check?.let(main::removeCallbacks)
+        ownHostLease?.imeCheck?.let(main::removeCallbacks)
+        ownHostLease = null
         capturedTargetChildWindows = null
         capturedHostWindowId = null
         pendingId?.let { guard.cancel(it); guard.end(it) }
@@ -2424,6 +3884,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     fun bindSessionPanel(id: String, owner: Any): Boolean {
+        if (ReviewSurfaceProbeMode.block()) return false
         if (pendingId != id || guard.session(id) == null) return false
         val bound = modalOcclusion?.bind(owner) == true
         if (!bound) invalidate(id, "PANEL_OWNER_CHANGED")
@@ -2489,7 +3950,48 @@ class KoScribeService : AccessibilityService() {
         main.postDelayed({ attemptInsertion(id) }, 750)
     }
 
+    private fun collapsedHostResolver(): () -> Int? {
+        val host = bubble
+        val params = bubbleParams
+        var token: IBinder? = null
+        var windowId: Int? = null
+        var rect: Rect? = null
+        return {
+            if (host == null || bubble !== host || params == null || bubbleParams !== params ||
+                expanded || !host.isAttachedToWindow || !host.isShown || !host.isEnabled ||
+                host.width <= 0 || host.height <= 0 || host.windowToken == null ||
+                params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0) null
+            else {
+                val currentId = ownHostWindowId()
+                val xy = IntArray(2).also(host::getLocationOnScreen)
+                val currentRect = Rect(xy[0], xy[1], xy[0] + host.width, xy[1] + host.height)
+                val geometry = idleBubbleGeometry
+                // updateViewLayout returns before traversal applies its requested origin.
+                if (currentId == null || geometry == null ||
+                    xy[0] != params.x + geometry.screenOffset.x ||
+                    xy[1] != params.y + geometry.screenOffset.y ||
+                    (token != null && (token != host.windowToken ||
+                        windowId != currentId || rect != currentRect))) null
+                else {
+                    token = host.windowToken; windowId = currentId; rect = currentRect
+                    currentId
+                }
+            }
+        }
+    }
+
     private fun startMode(mode: OutputMode) {
+        if (BuildConfig.STABLE_OVERLAY_AUTO) { startStableSample(mode); return }
+        if (ReviewSurfaceProbeMode.enabled) {
+            if (surfaceProbe.active) return
+            val started = SystemClock.uptimeMillis()
+            // One deliberate original-context capture, before either arm changes its own host.
+            val captured = captureSurfaceProbeTarget()
+            expanded = false
+            renderBubble()
+            surfaceProbe.start(captured, started, collapsedHostResolver())
+            return
+        }
         if (unboundArm()) {
             startUnboundRecording(mode)
             return
@@ -2612,6 +4114,7 @@ class KoScribeService : AccessibilityService() {
 
     /** Debug-only destination-free session. No target APIs are called until a later explicit action. */
     private fun startUnboundRecording(mode: OutputMode) {
+        if (ReviewSurfaceProbeMode.block()) return
         if (BuildConfig.SPEECH_INPUT) {
             if (mode != OutputMode.ENGLISH && !BuildConfig.TRANSLATION_INPUT) {
                 status = "Korean translation arrives in the next phase. Choose EN for speech input."
@@ -2659,6 +4162,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startUnboundRecordingReady(mode: OutputMode) {
+        if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != null || unboundRecording.current() != null ||
             unboundDraft.current() != null || SessionActivity.isVisible ||
             overlayCleanupPending != null) {
@@ -2800,6 +4304,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startSpeechTranscription(recordingId: String, wav: ByteArray) {
+        if (ReviewSurfaceProbeMode.block()) { wav.fill(0); return }
         if (!BuildConfig.SPEECH_INPUT || startupExperiment != StartupExperiment.REVIEW ||
             !unboundRecording.owns(recordingId) || overlayPanel?.hostStable() != true ||
             speechJob != null || !speechGate.stoppedAndReleased(recordingId)) {
@@ -2840,6 +4345,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun beginDraftReview(recordingId: String, mode: OutputMode, transcript: String? = null) {
+        if (ReviewSurfaceProbeMode.block()) return
         if (!unboundRecording.end(recordingId)) return
         val originalIntent = autoForRecording(recordingId)
         stopOverlayOwnership()
@@ -2869,7 +4375,6 @@ class KoScribeService : AccessibilityService() {
         idleBubbleVisible = false
         expanded = false
         experimentPhase = "REVIEW_EDITING"
-        renderBubble()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF) endDraft(draft.id, "SCREEN_OFF")
@@ -2887,16 +4392,66 @@ class KoScribeService : AccessibilityService() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(ReviewActivity.EXTRA_DRAFT_ID, draft.id)
         }
-        if (originalIntent != null) {
-            originalIntent.draftId = draft.id
-            if (!originalIntent.policy.beginReview(draft.id, SystemClock.elapsedRealtime()))
-                clearAutoIntent("REVIEW_BEGIN_REFUSED")
+        var launched = false
+        fun launchReview() {
+            if (launched || unboundDraft.current()?.takeIf {
+                    it.id == draft.id && it.phase == UnboundDraftState.Phase.REVIEW
+                } == null) return
+            if (!serviceConnected ||
+                (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+                endDraft(draft.id, "REVIEW_LAUNCH_UNAVAILABLE")
+                return
+            }
+            launched = true
+            if (originalIntent != null && autoForDraft(draft.id) === originalIntent) {
+                val launchedAt = SystemClock.elapsedRealtime()
+                val launchedUptime = SystemClock.uptimeMillis()
+                val lease = ownHostLease?.takeIf { it.draftId == draft.id }
+                lease?.imeReadiness = ReviewImeReadiness(launchedAt)
+                if (!originalIntent.policy.beginReview(draft.id, launchedAt))
+                    clearAutoIntent("REVIEW_BEGIN_REFUSED")
+                else if (lease == null || !originalIntent.entryInventory.start(launchedAt,
+                        launchedUptime, lease.startedUptimeMs))
+                    clearAutoIntent("ENTRY_INVENTORY_LAUNCH_REFUSED")
+                else {
+                    originalIntent.inventoryLaunched = true
+                    originalIntent.inventoryLaunchedUptimeMs = launchedUptime
+                    val deadline = Runnable {
+                        if (autoDestination !== originalIntent) return@Runnable
+                        originalIntent.inventoryDeadline = null
+                        val decision = originalIntent.entryInventory.expireIncomplete()
+                        noteInventoryDecision(originalIntent, decision)
+                        if (!decision.accepted) clearAutoIntent("ENTRY_INVENTORY_${decision.reason}")
+                    }
+                    originalIntent.inventoryDeadline = deadline
+                    if (!main.postDelayed(deadline,
+                            (launchedAt + 1_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)))
+                        clearAutoIntent("ENTRY_INVENTORY_DEADLINE_UNAVAILABLE")
+                }
+            }
+            try { startActivity(intent) }
+            catch (_: Exception) { endDraft(draft.id, "REVIEW_LAUNCH_FAILED") }
         }
-        try { startActivity(intent) }
-        catch (_: Exception) { endDraft(draft.id, "REVIEW_LAUNCH_FAILED") }
+        if (originalIntent != null && autoDestination === originalIntent) {
+            originalIntent.draftId = draft.id
+            val preparing = prepareOwnHostLease(draft.id) { ready ->
+                if (!ready && autoForDraft(draft.id) === originalIntent)
+                    clearAutoIntent("AUTO_HOST_LEASE_NOT_SETTLED")
+                if (unboundDraft.current()?.id == draft.id) {
+                    if (!ready) renderBubble()
+                    launchReview()
+                }
+            }
+            if (preparing) return
+            if (autoForDraft(draft.id) === originalIntent)
+                clearAutoIntent("AUTO_HOST_LEASE_UNAVAILABLE")
+        }
+        renderBubble()
+        launchReview()
     }
 
     internal fun bindDraftReview(id: String, owner: Any): UnboundDraftState.Draft? {
+        if (ReviewSurfaceProbeMode.block()) return null
         val draft = unboundDraft.current() ?: return null
         if (startupExperiment != StartupExperiment.REVIEW || draft.id != id ||
             draft.phase != UnboundDraftState.Phase.REVIEW || draftReviewOwner != null ||
@@ -2987,6 +4542,10 @@ class KoScribeService : AccessibilityService() {
         val ownWindowId = runCatching { decor.createAccessibilityNodeInfo().windowId }
             .getOrDefault(-1)
         val editorNode = runCatching { editor.createAccessibilityNodeInfo() }.getOrNull()
+        if (!preAnchorLocalMatches(binding, owner, decor, editor, decor.windowToken, ownWindowId)) {
+            clearAutoIntent("PREANCHOR_LOCAL_CHANGED")
+            return
+        }
         val entryWait = binding.entryWait
         val now = SystemClock.elapsedRealtime()
         if (entryWait != null) {
@@ -3014,6 +4573,7 @@ class KoScribeService : AccessibilityService() {
             }
         }
         val currentWindows = windows
+        if (!verifyPreAnchorContinuity(binding, currentWindows)) return
         val ownWindow = currentWindows.singleOrNull {
             it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused &&
                 it.displayId == Display.DEFAULT_DISPLAY && it.id == ownWindowId
@@ -3159,11 +4719,14 @@ class KoScribeService : AccessibilityService() {
     }
 
     internal fun beginAutoReturn(id: String, owner: Any) {
+        if (ReviewSurfaceProbeMode.block()) return
         val binding = autoForDraft(id) ?: return
+        val current = windows
         if (unboundDraft.current()?.takeIf {
                 it.id == id && it.phase == UnboundDraftState.Phase.READY
             } == null || binding.reviewOwner !== owner ||
-            !authenticatedAutoReview(binding)) {
+            !authenticatedAutoReview(binding) || !ownHostReviewSafe(id, owner, current) ||
+            !verifyEntryInventoryComplete(binding, current, allowReadyDraft = true)) {
             clearAutoIntent("RETURN_OWNER_UNVERIFIED")
             return
         }
@@ -3177,9 +4740,10 @@ class KoScribeService : AccessibilityService() {
     }
 
     internal fun updateDraftEnglish(id: String, owner: Any, english: String): Boolean =
-        draftReviewOwner === owner && unboundDraft.edit(id, english)
+        !ReviewSurfaceProbeMode.block() && draftReviewOwner === owner && unboundDraft.edit(id, english)
 
     internal fun confirmDraftReview(id: String, owner: Any): UnboundDraftState.Confirm {
+        if (ReviewSurfaceProbeMode.block()) return UnboundDraftState.Confirm.STALE
         if (startupExperiment != StartupExperiment.REVIEW || draftReviewOwner !== owner ||
             (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked)
             return UnboundDraftState.Confirm.STALE
@@ -3188,6 +4752,12 @@ class KoScribeService : AccessibilityService() {
         }?.let {
             note("AUTO_REVIEW_ENTRY_EARLY_CONFIRM")
             clearAutoIntent("REVIEW_NOT_ATTESTED")
+        }
+        if (autoForDraft(id) != null && !ownHostReviewSafe(id, owner, windows))
+            clearAutoIntent("AUTO_HOST_REVIEW_NOT_READY_AT_CONFIRM")
+        autoForDraft(id)?.let { binding ->
+            if (!verifyEntryInventoryComplete(binding, windows))
+                clearAutoIntent("ENTRY_INVENTORY_NOT_COMPLETE_AT_CONFIRM")
         }
         val result = unboundDraft.confirm(id)
         if (result == UnboundDraftState.Confirm.READY) experimentPhase = "REVIEW_HANDOFF"
@@ -3202,6 +4772,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startDraftTranslation(draft: UnboundDraftState.Draft, owner: Any): Boolean {
+        if (ReviewSurfaceProbeMode.block()) return false
         if (translationJob != null || draft.phase != UnboundDraftState.Phase.TRANSLATING ||
             draftReviewOwner !== owner || draft.mode == OutputMode.ENGLISH) return false
         val generation = ++translationGeneration
@@ -3317,14 +4888,30 @@ class KoScribeService : AccessibilityService() {
         if (originalIntent != null &&
             originalIntent.policy.phase != OriginalDestinationIntent.Phase.RETURNING)
             clearAutoIntent("REVIEW_RETURN_NOT_ARMED")
+        if (autoForDraft(id) === originalIntent && originalIntent != null) {
+            val lease = ownHostLease?.takeIf {
+                it.draftId == id && it.phase == OwnHostPhase.REVIEW &&
+                    it.reviewGeometryVerified && ownHostStable(it)
+            }
+            val cancel = lease?.holder?.findViewById<Button>(R.id.auto_return_cancel)
+            if (lease == null || cancel == null)
+                clearAutoIntent("AUTO_HOST_RETURN_UNVERIFIED")
+            else {
+                lease.phase = OwnHostPhase.RETURN
+                cancel.text = "Checking\nCancel"
+                cancel.textSize = 10f
+                cancel.contentDescription = "Checking original field. Cancel automatic insertion"
+            }
+        }
         experimentPhase = "REVIEW_READY"
         val automaticFallback = autoFallbackDraftId == id
         status = if (automaticFallback)
             "Automatic insertion unavailable. Choose the field, then tap Insert."
+        else if (originalIntent != null) "Checking original destination…"
         else "Tap the intended field, then Insert, or Copy & close."
         compactResultNotice = if (automaticFallback)
             "Automatic insertion unavailable. Choose the field, then tap Insert." else null
-        expanded = true
+        expanded = originalIntent == null || automaticFallback
         refreshIdleBubble(forceRender = true)
         if (autoForDraft(id) === originalIntent && originalIntent != null)
             pollAutoReturn(originalIntent)
@@ -3354,7 +4941,12 @@ class KoScribeService : AccessibilityService() {
             info?.packageName == binding.original.packageName &&
             info.fieldId == binding.original.editorFieldId &&
             info.inputType == binding.original.inputType
-        val focusedApps = windows.filter {
+        val returnWindows = windows
+        if (returnWindows.any { it.isFocused && it.type != AccessibilityWindowInfo.TYPE_APPLICATION }) {
+            clearAutoIntent("RETURN_NONAPPLICATION_FOCUS")
+            return
+        }
+        val focusedApps = returnWindows.filter {
             it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
         }
         if (focusedApps.size > 1 || focusedApps.any { it.displayId != Display.DEFAULT_DISPLAY }) {
@@ -3368,7 +4960,9 @@ class KoScribeService : AccessibilityService() {
         val ownReviewWindow = focused != null && focused.id == binding.reviewWindowId &&
             focusedRoot == binding.reviewRoot &&
             focusedRoot?.packageName?.toString() == packageName
-        if (focused != null && !originalWindow && !ownReviewWindow) {
+        val pendingRoot = binding.policy.additionPending && focused?.id ==
+            binding.original.windowId && focusedRoot == null
+        if (focused != null && !originalWindow && !ownReviewWindow && !pendingRoot) {
             clearAutoIntent("RETURN_FOCUS_CHANGED")
             return
         }
@@ -3380,12 +4974,23 @@ class KoScribeService : AccessibilityService() {
             clearAutoIntent("RETURN_TARGET_CHANGED")
             return
         }
-        val host = bubble
-        val hostReady = host != null && host.isAttachedToWindow && host.isShown &&
-            host.isEnabled && host.windowToken != null && idleBubbleGeometry != null &&
-            host.findViewById<Button>(R.id.ready_insert)?.isEnabled == true
+        if (binding.policy.additionPending) {
+            val verdict = binding.policy.resolvePendingAddition(now,
+                addedOriginalEvidence(binding, returnWindows))
+            if (verdict == OriginalDestinationIntent.ReturnVerdict.FALLBACK) {
+                clearAutoIntent("RETURN_ADDITION_UNVERIFIED")
+                return
+            }
+        }
+        val hostReady = !expanded && ownHostReturnSame(id)
+        if (hostReady) ownHostLease?.takeIf { it.draftId == id && !it.returnSameLogged }?.let {
+            it.returnSameLogged = true
+            ownHostReturnSameCount++
+            note("AUTO_HOST_SAME_ON_RETURN")
+        }
         if (returnedInput && originalWindow && hostReady &&
-            binding.policy.phase == OriginalDestinationIntent.Phase.RETURNING) {
+            binding.policy.phase == OriginalDestinationIntent.Phase.RETURNING &&
+            binding.policy.returnWindowProved) {
             binding.returnAttempted = true
             insertDraft(id, binding)
             return
@@ -3396,6 +5001,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun clearDraftOwnership() {
+        resultEdit = null
         draftReviewOwner = null
         draftScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
         draftScreenReceiver = null
@@ -3414,6 +5020,7 @@ class KoScribeService : AccessibilityService() {
         freshDestination?.takeIf { it.draftId == id }?.let { guard.cancel(it.id); guard.end(it.id) }
         freshDestination = null
         resetFreshComposition()
+        releaseOwnHostLease("DRAFT_ENDED")
         clearDraftOwnership()
         experimentPhase = if (completed) "REVIEW_COMPLETED" else "REVIEW_CANCELLED"
         note("REVIEW_ENDED_$reason")
@@ -3428,7 +5035,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyDraft(id: String) {
-        if (freshDestination != null) return
+        if (ReviewSurfaceProbeMode.block()) return
+        if (freshDestination != null || resultEdit != null) return
         val draft = unboundDraft.current() ?: return
         if (draft.id != id || draft.phase !in setOf(UnboundDraftState.Phase.READY,
                 UnboundDraftState.Phase.UNCERTAIN)) return
@@ -3451,55 +5059,180 @@ class KoScribeService : AccessibilityService() {
         }
     }
 
+    private fun manualKoreanResult(draft: UnboundDraftState.Draft): Boolean =
+        startupExperiment == StartupExperiment.REVIEW && draft.mode != OutputMode.ENGLISH &&
+            !BuildConfig.AUTO_INSERT && !BuildConfig.STABLE_OVERLAY_AUTO && !ReviewSurfaceProbeMode.enabled &&
+            !BuildConfig.KARROT_SERVICE_PROBE && !BuildConfig.KARROT_EMPTY_CONNECTION_PROBE &&
+            !BuildConfig.KARROT_NO_READ_PROBE && !VisualTestMode.enabled
+
+    private fun openResultEditor(draft: UnboundDraftState.Draft, holder: LinearLayout) {
+        val original = draft.result ?: return
+        if (!manualKoreanResult(draft) || draft.phase != UnboundDraftState.Phase.READY ||
+            unboundDraft.current() !== draft || resultEdit != null || freshDestination != null ||
+            draftReviewOwner != null || bubble !== holder || !holder.isShown || !serviceConnected ||
+            idleBubbleGeometry == null || bubbleParams == null ||
+            (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return
+
+        val feedback = TextView(this).apply {
+            setText(R.string.result_edit_korean)
+            setTextColor(0xFF245D55.toInt())
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val editor = EditText(this).apply {
+            id = R.id.ready_result_editor
+            contentDescription = getString(R.string.result_editor_description)
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            gravity = Gravity.TOP or Gravity.START
+            setTextColor(Color.BLACK)
+            setText(original)
+            setSelection(length())
+            // Reject an oversized replacement as a whole, including paste over a selection.
+            filters = arrayOf(InputFilter { _, start, end, dest, dstStart, dstEnd ->
+                if (dest.length - (dstEnd - dstStart) + end - start <= UnboundDraftState.MAX_KOREAN_LENGTH)
+                    null
+                else {
+                    feedback.setText(R.string.result_too_long)
+                    dest.subSequence(dstStart, dstEnd)
+                }
+            })
+        }
+        val edit = ResultEdit(draft.id, original, holder, editor, feedback)
+        resultEdit = edit
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        controls.addView(feedback)
+        controls.addView(editor, LinearLayout.LayoutParams(-1, dp(88)))
+        val row = LinearLayout(this)
+        row.addView(bubbleButton(getString(R.string.result_done), 0xFF2E7569.toInt(), Color.WHITE) {
+            finishResultEdit(edit, save = true)
+        }.apply { id = R.id.ready_result_done }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        row.addView(bubbleButton(getString(R.string.result_discard_edits), Color.WHITE, 0xFF43594D.toInt(), size = 12f) {
+            finishResultEdit(edit, save = false)
+        }.apply { id = R.id.ready_result_discard }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(row)
+        holder.removeAllViews()
+        holder.addView(android.widget.ScrollView(this).apply { addView(controls) },
+            LinearLayout.LayoutParams(-1, -1))
+        editor.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+            if (focused && resultEdit === edit && editor.hasFocus())
+                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+        }
+        editor.requestFocus()
+        placeResultEditor(edit)
+    }
+
+    private fun placeResultEditor(edit: ResultEdit) {
+        if (resultEdit !== edit || bubble !== edit.holder) return
+        val params = bubbleParams ?: return
+        val geometry = idleBubbleGeometry ?: return
+        val placed = runCatching {
+            val frame = bubbleFrame()
+            val width = minOf(dp(300), frame.area.right - frame.area.left)
+            val height = minOf(dp(210), frame.area.bottom - frame.area.top)
+            if (width < dp(100) || height < dp(48)) return@runCatching false
+            val point = BubblePlacement.resolve(savedBubbleAnchor(), width, height, frame.area)
+            val x = point.x - geometry.screenOffset.x
+            val y = point.y - geometry.screenOffset.y
+            val flags = (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
+                WindowManager.LayoutParams.FLAG_SECURE
+            if (params.flags != flags || params.width != width || params.height != height ||
+                params.x != x || params.y != y) {
+                params.flags = flags
+                params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                params.width = width
+                params.height = height
+                params.x = x
+                params.y = y
+                windowManager.updateViewLayout(edit.holder, params)
+            }
+            true
+        }.getOrDefault(false)
+        if (!placed && resultEdit === edit) {
+            resultEdit = null
+            compactResultNotice = getString(R.string.result_editor_placement_failed)
+            refreshIdleBubble(forceRender = true)
+        }
+    }
+
+    private fun finishResultEdit(edit: ResultEdit, save: Boolean) {
+        if (resultEdit !== edit || bubble !== edit.holder || !edit.holder.isShown ||
+            freshDestination != null || draftReviewOwner != null || !serviceConnected ||
+            unboundDraft.current()?.let { it.id == edit.draftId && it.phase == UnboundDraftState.Phase.READY &&
+                it.result == edit.original } != true) return
+        if ((getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+            endDraft(edit.draftId, "LOCKED")
+            return
+        }
+        if (save && !unboundDraft.editKoreanResult(edit.draftId, edit.original, edit.editor.text.toString())) {
+            edit.feedback.setText(R.string.result_invalid)
+            return
+        }
+        resultEdit = null
+        refreshIdleBubble(forceRender = true) // Recreate the regular nonfocusable result panel.
+    }
+
     /** A click owns one short transaction; no prior recording/review target is inherited. */
-    private fun insertDraft(draftId: String, automatic: AutoDestinationIntent? = null) {
+    private fun insertDraft(draftId: String, automatic: OriginalWriteBinding? = null) {
+        if (ReviewSurfaceProbeMode.block()) return
+        if (resultEdit != null) return
         if (automatic == null && autoForDraft(draftId) != null)
             clearAutoIntent("MANUAL_INSERT_SELECTED", renderReady = false)
+        if (automatic == null && stableSession != null) return
         val draft = unboundDraft.current() ?: return
         if (startupExperiment != StartupExperiment.REVIEW || draft.id != draftId ||
             draft.phase != UnboundDraftState.Phase.READY || draftReviewOwner != null ||
             freshDestination != null) return
-        if (automatic != null && (autoDestination !== automatic ||
+        if (automatic != null && (!originalCanWrite(automatic) ||
                 automatic.draftId != draftId ||
                 automatic.policy.phase != OriginalDestinationIntent.Phase.RETURNING)) {
-            clearAutoIntent("AUTO_NOT_ELIGIBLE")
+            finishOriginal(automatic, "AUTO_NOT_ELIGIBLE")
             return
         }
         val result = draft.result ?: return
         if (result.any { it == '\n' || it == '\r' })
             return if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
-                else clearAutoIntent("RESULT_NOT_SINGLE_LINE")
+                else finishOriginal(automatic, "RESULT_NOT_SINGLE_LINE")
         val host = bubble?.takeIf { it.isAttachedToWindow && it.isShown && it.isEnabled }
         if (host == null) return if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
-            else clearAutoIntent("AUTO_HOST_UNAVAILABLE")
+            else finishOriginal(automatic, "AUTO_HOST_UNAVAILABLE")
         host.findViewById<Button>(R.id.ready_insert)?.isEnabled = false
         host.findViewById<Button>(R.id.ready_copy)?.isEnabled = false
         val token = host.windowToken
         val hostWindowId = runCatching { host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
         if (token == null || hostWindowId < 0)
             return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
-                else clearAutoIntent("AUTO_HOST_UNVERIFIED")
+                else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
 
         resetFreshComposition()
         if (automatic == null) destinationCaptureCount++
-        val first = observeEditor()
+        val stableAuto = automatic as? StableOverlayAuto
+        val readStarted = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
+        val first = observeEditor(requiredStableField = automatic is StableOverlayAuto)
+        val readFinished = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         if (automatic != null) {
             val verdict = automatic.policy.checkReturn(first?.snapshot,
                 first?.generation ?: automatic.generation + 2,
                 first?.let { it.node == automatic.node && it.root == automatic.root } == true,
                 SystemClock.elapsedRealtime())
             if (verdict != OriginalDestinationIntent.ReturnVerdict.READY) {
-                clearAutoIntent("RETURN_PROOF_REFUSED")
+                finishOriginal(automatic, if (automatic is StableOverlayAuto) automatic.classify(first?.snapshot) else "RETURN_PROOF_REFUSED")
                 return
             }
         }
         if (first == null) return refuseFreshInsertion(observationCode.name)
         val expected = CommitConfirmation.expected(first.snapshot, result)
             ?: return if (automatic == null) refuseFreshInsertion("RESULT_TOO_LONG_OR_UNSAFE")
-                else clearAutoIntent("AUTO_RESULT_UNSAFE")
+                else finishOriginal(automatic, "AUTO_RESULT_UNSAFE")
+        val guardStarted = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         val session = guard.begin(draft.mode, first.snapshot, SystemClock.elapsedRealtime())
             ?: return if (automatic == null) refuseFreshInsertion("CAPTURE_REJECTED")
-                else clearAutoIntent("AUTO_CAPTURE_REFUSED")
+                else finishOriginal(automatic, "AUTO_CAPTURE_REFUSED")
         if (automatic != null) {
             destinationCaptureCount++
             autoAttemptCount++
@@ -3507,62 +5240,72 @@ class KoScribeService : AccessibilityService() {
         if (!guard.publish(session.id, result)) {
             guard.end(session.id)
             return if (automatic == null) refuseFreshInsertion("RESULT_REJECTED")
-                else clearAutoIntent("AUTO_RESULT_REJECTED")
+                else finishOriginal(automatic, "AUTO_RESULT_REJECTED")
         }
         val transaction = FreshDestination(draftId, session.id, first.node, first.root,
             first.generation, expected, host, token, hostWindowId, automatic)
         freshDestination = transaction
+        if (stableAuto != null) {
+            val trace = StablePrecommitTrace(stableAuto.diagnosticReturnStart, readStarted, readFinished,
+                guardStarted, SystemClock.uptimeMillis())
+            transaction.stablePrecommitTrace = trace
+            stableLastPrecommitTrace = trace
+        }
         // Yield once so queued editor/window events can terminally invalidate this
         // capture before the final synchronous reobservation and one commit.
         main.post { commitFreshDestination(transaction, result) }
     }
 
     private fun commitFreshDestination(transaction: FreshDestination, result: String) {
+        if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.takeIf {
                 it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                     it.result == result
             } == null) return
-        val second = observeEditor()
+        val second = observeEditor(requiredStableField = transaction.autoIntent is StableOverlayAuto)
         val same = second != null && sameFreshTarget(transaction, second)
         val automatic = transaction.autoIntent
-        if (automatic != null && (autoDestination !== automatic || !same ||
+        if (automatic != null && (!originalCanWrite(automatic) || !same ||
                 !automatic.policy.checkPrecommit(second?.snapshot,
                     second?.generation ?: automatic.generation + 2,
                     second?.let { it.node == automatic.node && it.root == automatic.root } == true,
                     SystemClock.elapsedRealtime()))) {
+            transaction.stablePrecommitTrace?.finish("ORIGINAL_PRECOMMIT_REFUSED")
             guard.end(transaction.id)
             freshDestination = null
             resetFreshComposition()
-            if (autoDestination === automatic) clearAutoIntent("AUTO_PRECOMMIT_REFUSED")
+            if (originalIsCurrent(automatic)) finishOriginal(automatic, "AUTO_PRECOMMIT_REFUSED")
             else refreshIdleBubble(forceRender = true)
             return
         }
         val decision = guard.reserveCommit(transaction.id,
             if (same) second?.snapshot else null, SystemClock.elapsedRealtime())
+        transaction.stablePrecommitTrace?.finish(if (decision is GuardDecision.Refused)
+            "RESERVE_${decision.reason.name}" else "RESERVE_READY")
         if (decision != GuardDecision.Ready) {
             note("FRESH_INSERT_REFUSED")
             guard.end(transaction.id)
             freshDestination = null
             resetFreshComposition()
-            if (automatic != null) clearAutoIntent("AUTO_GUARD_REFUSED")
+            if (automatic != null) finishOriginal(automatic, "AUTO_GUARD_REFUSED")
             else refuseFreshInsertion(if (second == null) observationCode.name else
                 (decision as GuardDecision.Refused).reason.name)
             return
         }
         if (automatic != null) {
-            if (autoDestination !== automatic || !automatic.policy.consume(second?.snapshot,
+            if (!originalCanWrite(automatic) || !automatic.policy.consume(second?.snapshot,
                     second?.generation ?: automatic.generation + 2,
                     second?.let { it.node == automatic.node && it.root == automatic.root } == true,
                     SystemClock.elapsedRealtime())) {
                 guard.end(transaction.id)
                 freshDestination = null
                 resetFreshComposition()
-                if (autoDestination === automatic) clearAutoIntent("AUTO_CONSUME_REFUSED")
+                if (originalIsCurrent(automatic)) finishOriginal(automatic, "AUTO_CONSUME_REFUSED")
                 else refreshIdleBubble(forceRender = true)
                 return
             }
-            clearAutoIntent("AUTO_CONSUMED", fallback = false)
+            finishOriginal(automatic, "AUTO_CONSUMED", fallback = false)
         }
         // The guard has consumed the attempt before any editor IPC. No later tap can
         // get another Insert for this draft, even if the IPC throws or proves nothing.
@@ -3570,6 +5313,7 @@ class KoScribeService : AccessibilityService() {
             guard.end(transaction.id)
             freshDestination = null
             resetFreshComposition()
+            releaseOwnHostLease("DRAFT_CHANGED")
             return refuseFreshInsertion("DRAFT_CHANGED")
         }
         transaction.phase = DestinationPhase.OBSERVING
@@ -3624,7 +5368,7 @@ class KoScribeService : AccessibilityService() {
             return
         if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
         val observed = observeEditor(transaction.expected.beforeCount,
-            transaction.expected.afterCount, postCommit = true)
+            transaction.expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
         if (observed == null || !sameFreshTarget(transaction, observed))
             return finishUncertain(transaction, "TARGET_CHANGED")
         val verdict = CommitConfirmation.verdict(transaction.expected, observed.snapshot)
@@ -3673,6 +5417,7 @@ class KoScribeService : AccessibilityService() {
         guard.end(transaction.id)
         freshDestination = null
         resetFreshComposition()
+        releaseOwnHostLease("INSERT_UNCERTAIN")
         commitConfirmation = "UNCERTAIN"
         experimentPhase = "REVIEW_UNCERTAIN"
         note("FRESH_COMMIT_UNCERTAIN_$code")
@@ -3821,7 +5566,8 @@ class KoScribeService : AccessibilityService() {
         }
         val nodeSame = focus == probe.node
         val editorSame = info.fieldId == probe.fieldId && info.inputType == probe.inputType &&
-            focus.inputType == probe.inputType && focus.windowId == probe.windowId
+            EditorInputTypeAgreement.matches(focus.inputType, probe.inputType,
+                Build.VERSION.SDK_INT) && focus.windowId == probe.windowId
         if (!nodeSame || !editorSame) {
             stop("IDENTITY_MISMATCH_N${nodeSame.b()}_E${editorSame.b()}")
             return
@@ -3852,7 +5598,9 @@ class KoScribeService : AccessibilityService() {
         val focusRefreshDuration = SystemClock.uptimeMillis() - focusRefreshStart
         if (!refreshed || focus != probe.node || focus.packageName?.toString() != "com.koscribe.smoke" ||
             focus.windowId != probe.windowId || !focus.isFocused || !focus.isEditable ||
-            !focus.isEnabled || focus.isPassword || focus.inputType != probe.inputType ||
+            !focus.isEnabled || focus.isPassword ||
+            !EditorInputTypeAgreement.matches(focus.inputType, probe.inputType,
+                Build.VERSION.SDK_INT) ||
             method.generation != probe.generation ||
             method.currentInputEditorInfo?.fieldId != probe.fieldId ||
             method.currentInputEditorInfo?.packageName != "com.koscribe.smoke") {
@@ -4047,6 +5795,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun attemptInsertion(id: String) {
+        if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != id) return
         if (startupExperiment != StartupExperiment.OFF) {
             invalidate(id, "EXPERIMENT_INSERT_BLOCKED")
@@ -4132,15 +5881,31 @@ class KoScribeService : AccessibilityService() {
     )
 
     private fun observeEditor(beforeCount: Int = 64, afterCount: Int = 64,
-        postCommit: Boolean = false): Observation? {
+        postCommit: Boolean = false, requiredPackage: String? = if (BuildConfig.STABLE_OVERLAY_AUTO)
+            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false): Observation? {
         if (startupExperiment == StartupExperiment.RESELECT) destinationCaptureCount++
         observationCode = ObservationCode.NOT_CHECKED
+        editorMismatchDetail = "NONE"
+        // Fixed metadata bits only. This never reads editor contents, package identities or IDs.
+        fun mismatch(stage: String, flags: String = ""): Observation? {
+            editorMismatchDetail = "$stage$flags"
+            note("OBS_EDITOR_MISMATCH_$editorMismatchDetail")
+            return refuse(ObservationCode.NODE_EDITOR_MISMATCH)
+        }
         val locked = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
         if (locked) return refuse(ObservationCode.LOCKED)
         val method = inputMethod as? TrackingInputMethod
             ?: return refuse(ObservationCode.NO_INPUT_METHOD)
         if (!method.currentInputStarted) return refuse(ObservationCode.INPUT_NOT_STARTED)
         val info = method.currentInputEditorInfo ?: return refuse(ObservationCode.NO_EDITOR_INFO)
+        if (BuildConfig.STABLE_OVERLAY_AUTO && packageManager.checkSignatures(packageName,
+                StableFixtureField.PACKAGE) != android.content.pm.PackageManager.SIGNATURE_MATCH)
+            return mismatch("FIXTURE_SIGNATURE")
+        if (requiredPackage != null && info.packageName != requiredPackage)
+            return mismatch("REQUIRED_PACKAGE")
+        val observedGeneration = method.generation
+        val observedFieldId = info.fieldId
+        val observedInputType = info.inputType
         if (startupExperiment == StartupExperiment.REVIEW && info.packageName == packageName)
             return refuse(ObservationCode.OWN_EDITOR)
         val connection = method.currentInputConnection
@@ -4157,27 +5922,75 @@ class KoScribeService : AccessibilityService() {
         val focusedWindow = focusedWindows.single()
         val root = focusedWindow.getRoot(0) ?: return refuse(ObservationCode.NO_FOCUSED_NODE)
         if (!root.refresh()) return refuse(ObservationCode.NO_FOCUSED_NODE)
-        if (startupExperiment == StartupExperiment.REVIEW &&
-            (root.windowId != focusedWindow.id ||
-                root.packageName?.toString() != info.packageName))
-            return refuse(ObservationCode.NODE_EDITOR_MISMATCH)
+        if (startupExperiment == StartupExperiment.REVIEW) {
+            val rootWindowMatches = root.windowId == focusedWindow.id
+            val rootPackageMatches = root.packageName?.toString() == info.packageName
+            if (!rootWindowMatches || !rootPackageMatches)
+                return mismatch("ROOT", "_WINDOW_${rootWindowMatches.b()}" +
+                    "_PACKAGE_${rootPackageMatches.b()}")
+        }
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return refuse(ObservationCode.NO_FOCUSED_NODE)
-        if (!focus.isFocused || !focus.isEditable ||
-            focus.packageName?.toString() != info.packageName)
-            return refuse(ObservationCode.NODE_EDITOR_MISMATCH)
-        if (startupExperiment == StartupExperiment.REVIEW &&
-            (focus.windowId != focusedWindow.id || focus.inputType != info.inputType))
-            return refuse(ObservationCode.NODE_EDITOR_MISMATCH)
+        val focusFocused = focus.isFocused
+        val focusEditable = focus.isEditable
+        val focusPackageMatches = focus.packageName?.toString() == info.packageName
+        if (!focusFocused || !focusEditable || !focusPackageMatches)
+            return mismatch("FOCUS", "_FOCUSED_${focusFocused.b()}" +
+                "_EDITABLE_${focusEditable.b()}" +
+                "_PACKAGE_${focusPackageMatches.b()}")
+        if (startupExperiment == StartupExperiment.REVIEW) {
+            val focusWindowMatches = focus.windowId == focusedWindow.id
+            val focusType = focus.inputType
+            val typeMatches = EditorInputTypeAgreement.matches(focusType, info.inputType,
+                Build.VERSION.SDK_INT)
+            if (!focusWindowMatches || !typeMatches)
+                return mismatch("FOCUS_EDITOR", "_WINDOW_${focusWindowMatches.b()}" +
+                "_TYPE_CLASS_${((focusType and InputType.TYPE_MASK_CLASS) ==
+                    (info.inputType and InputType.TYPE_MASK_CLASS)).b()}" +
+                "_TYPE_VARIATION_${((focusType and InputType.TYPE_MASK_VARIATION) ==
+                    (info.inputType and InputType.TYPE_MASK_VARIATION)).b()}" +
+                "_TYPE_EXACT_${(focusType == info.inputType).b()}" +
+                // XOR reveals differing type flags without exporting either full type value.
+                "_TYPE_XOR_${Integer.toHexString(focusType xor info.inputType).uppercase().padStart(8, '0')}")
+            if (focusType != info.inputType) note("OBS_EDITOR_INFO_A11Y_TYPE_FLAG")
+        }
         if (startupExperiment == StartupExperiment.REVIEW && !focus.isEnabled)
             return refuse(ObservationCode.NODE_DISABLED)
         if (focus.isPassword || !safeInputType(focus.inputType))
             return refuse(ObservationCode.PROTECTED_OR_NON_TEXT_NODE)
+        if (requiredStableField && (focus.viewIdResourceName != StableFixtureField.ID ||
+            stableFieldResource(info.fieldId) != StableFixtureField.ID))
+            return mismatch("STABLE_FIELD")
         val initialUnique = focus.uniqueId?.takeIf(String::isNotBlank) ?: "source-node"
+        if (requiredPackage != null && (!method.currentInputStarted ||
+            method.generation != observedGeneration || method.currentInputEditorInfo !== info ||
+            info.fieldId != observedFieldId || info.inputType != observedInputType ||
+            root.packageName?.toString() != requiredPackage ||
+            focus.packageName?.toString() != requiredPackage))
+            return mismatch("REQUIRED_SESSION_BEFORE_READ")
         val surrounding = try {
             connection.getSurroundingText(beforeCount, afterCount,
                 InputConnection.GET_TEXT_WITH_STYLES)
         } catch (_: Exception) { null } ?: return refuse(ObservationCode.SURROUNDING_UNAVAILABLE)
+        if (requiredPackage != null) {
+            // The accessor creates new connection wrappers: compare the served session, not wrappers.
+            if (!method.currentInputStarted || method.generation != observedGeneration ||
+                method.currentInputEditorInfo !== info || method.currentInputConnection == null ||
+                info.packageName != requiredPackage || info.fieldId != observedFieldId ||
+                info.inputType != observedInputType ||
+                !runCatching { focus.refresh() }.getOrDefault(false) ||
+                focus.packageName?.toString() != requiredPackage)
+                return mismatch("REQUIRED_SESSION_AFTER_READ")
+            val currentWindow = windows.filter {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+            }.singleOrNull()
+            val currentRoot = currentWindow?.getRoot(0)
+            if (currentWindow?.id != focusedWindow.id || currentRoot == null || currentRoot != root ||
+                currentRoot?.packageName?.toString() != requiredPackage ||
+                currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != focus ||
+                !focus.isFocused || focus.windowId != focusedWindow.id)
+                return mismatch("REQUIRED_WINDOW_AFTER_READ")
+        }
         if (postCommit && startupExperiment == StartupExperiment.REVIEW) {
             val transaction = freshDestination
                 ?: return refuse(ObservationCode.POSTCOMMIT_TARGET_CHANGED)
@@ -4215,7 +6028,8 @@ class KoScribeService : AccessibilityService() {
                 !focus.isEnabled || focus.isPassword || !safeInputType(focus.inputType) ||
                 focus.windowId != focusedWindow.id ||
                 focus.packageName?.toString() != info.packageName ||
-                focus.inputType != info.inputType)
+                !EditorInputTypeAgreement.matches(focus.inputType, info.inputType,
+                    Build.VERSION.SDK_INT))
                 return refuse(ObservationCode.POSTCOMMIT_TARGET_CHANGED)
             note("POSTCOMMIT_FOCUS_REFRESHED")
         }
@@ -4308,6 +6122,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyRecovery() {
+        if (ReviewSurfaceProbeMode.block()) return
         if (startupExperiment != StartupExperiment.OFF) return
         val result = recoveryText ?: return
         val clip = ClipData.newPlainText("KoScribe sample", result)
@@ -4635,6 +6450,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun renderBubble() {
+        if (stableSession != null || (ReviewSurfaceProbeMode.enabled && surfaceProbe.active)) return
+        if (resultEdit != null) return // Preserve the focused editor and its unsaved SwiftKey text.
         if (!serviceConnected || !::windowManager.isInitialized) return
         if (unboundArm()) idleRenderCount++
         if (unboundArm() && unboundRecording.current() != null) {
@@ -4645,6 +6462,8 @@ class KoScribeService : AccessibilityService() {
             if (unboundArm()) idleRenderOutcome = IdleRenderOutcome.BLOCKED_DESTINATION
             return // Preserve the ready host through capture and proof.
         }
+        if (ownHostLease?.releasePending == true) releaseOwnHostLease("DEFERRED")
+        if (ownHostLease != null) return // The draft owns this exact attached window.
         if (startupExperiment == StartupExperiment.OVERLAY && pendingId != null &&
             overlayPanel != null) return // Keep the captured host window unchanged until terminal cleanup.
         bubble?.let {
@@ -4693,9 +6512,27 @@ class KoScribeService : AccessibilityService() {
                     it.phase == UnboundDraftState.Phase.UNCERTAIN
             }
             else null
+        val autoReturnDraft = if (!expanded && startupExperiment == StartupExperiment.REVIEW)
+            unboundDraft.current()?.takeIf {
+                it.phase == UnboundDraftState.Phase.READY &&
+                    autoForDraft(it.id)?.policy?.phase == OriginalDestinationIntent.Phase.RETURNING
+            } else null
+        if (autoReturnDraft != null && (available!!.right - available.left < dp(180) ||
+                available.bottom - available.top < dp(60))) {
+            clearAutoIntent("AUTO_RETURN_HOST_AREA_SMALL")
+            return
+        }
+        if (resultDraft?.phase == UnboundDraftState.Phase.READY &&
+            (BuildConfig.STABLE_OVERLAY_AUTO || autoFallbackDraftId == resultDraft.id || autoForDraft(resultDraft.id) != null))
+            autoManualReadyRenderCount++
+        val manualResult = resultDraft?.let(::manualKoreanResult) == true
+        val pinManualControls = manualResult && available != null &&
+            available.bottom - available.top >= dp(235)
         var resultDragHandle: Button? = null
         if (resultDraft != null) {
             val resultControls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            fun currentHost() = bubble === holder && holder.isShown && holder.isEnabled && resultEdit == null
+            fun currentPanel() = currentHost() && unboundDraft.current() === resultDraft && freshDestination == null
             val dragRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
             val dragHandle = bubbleButton("Move", 0xFFF4F7F5.toInt(),
                 0xFF547267.toInt(), 0xFFDCE5E1.toInt(), 12f) {}.apply {
@@ -4706,8 +6543,23 @@ class KoScribeService : AccessibilityService() {
             }
             resultDragHandle = dragHandle
             dragRow.addView(dragHandle, LinearLayout.LayoutParams(dp(104), dp(48)))
+            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY)
+                dragRow.addView(bubbleButton(getString(R.string.result_edit), 0xFFE9F4ED.toInt(), 0xFF245D55.toInt()) {
+                    if (currentPanel()) openResultEditor(resultDraft, holder)
+                }.apply { id = R.id.ready_edit; contentDescription = getString(R.string.result_edit_korean) },
+                    LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8) })
             resultControls.addView(dragRow, LinearLayout.LayoutParams(-1, dp(48)))
-            resultControls.addView(TextView(this).apply {
+            val body = if (manualResult) LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                else resultControls
+            if (manualResult) body.addView(TextView(this).apply {
+                id = R.id.ready_result_text
+                text = resultDraft.result
+                textSize = 16f
+                setTextColor(0xFF183F31.toInt())
+                isSaveEnabled = false
+                setPadding(dp(3), dp(5), dp(3), dp(5))
+            }, LinearLayout.LayoutParams(-1, -2))
+            else body.addView(TextView(this).apply {
                 text = if (VisualTestMode.enabled)
                     "VISUAL TEST · ${resultDraft.mode.label} · RESULT READY"
                     else "${resultDraft.mode.label} · RESULT READY"
@@ -4718,7 +6570,7 @@ class KoScribeService : AccessibilityService() {
                 setTextColor(0xFF245D55.toInt())
                 gravity = Gravity.CENTER_VERTICAL
             }, LinearLayout.LayoutParams(-1, dp(25)))
-            resultControls.addView(TextView(this).apply {
+            body.addView(TextView(this).apply {
                 text = if (resultDraft.phase == UnboundDraftState.Phase.READY)
                     "Check field and cursor before Insert."
                     else "Insert is unavailable. Use Copy & close or Cancel."
@@ -4727,7 +6579,7 @@ class KoScribeService : AccessibilityService() {
                 gravity = Gravity.CENTER_VERTICAL
             }, LinearLayout.LayoutParams(-1, dp(34)))
             compactResultNotice?.takeIf(String::isNotBlank)?.let { notice ->
-                resultControls.addView(TextView(this).apply {
+                val warning = TextView(this).apply {
                     text = notice
                     textSize = 12f
                     maxLines = 2
@@ -4736,27 +6588,63 @@ class KoScribeService : AccessibilityService() {
                     setTextColor(0xFF744E36.toInt())
                     setPadding(dp(7), 0, dp(7), 0)
                     background = bubbleSurface(0xFFFAF1E7.toInt(), 8)
-                }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(4) })
+                }
+                body.addView(warning, if (manualResult) 0 else -1,
+                    LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(4) })
+            }
+            if (manualResult) {
+                if (pinManualControls)
+                    resultControls.addView(android.widget.ScrollView(this).apply { addView(body) },
+                        LinearLayout.LayoutParams(-1, 0, 1f))
+                else resultControls.addView(body)
             }
             if (resultDraft.phase == UnboundDraftState.Phase.READY)
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
-                    Color.WHITE, size = 14f) { insertDraft(resultDraft.id) }.apply {
+                    Color.WHITE, size = 14f) {
+                    if (!manualResult || currentPanel()) insertDraft(resultDraft.id)
+                }.apply {
                     id = R.id.ready_insert
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
             val secondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
-                0xFF245D55.toInt(), size = 12f) { copyDraft(resultDraft.id) }.apply {
+                0xFF245D55.toInt(), size = 12f) {
+                if (!manualResult || currentPanel()) copyDraft(resultDraft.id)
+            }.apply {
                 id = R.id.ready_copy
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
             secondaryRow.addView(bubbleButton("Cancel", Color.WHITE,
                 0xFF5C6C66.toInt(), 0xFFDCE6DF.toInt(), 12f) {
-                    endDraft(resultDraft.id, "USER_CANCELLED")
+                    // Cancel remains explicit even during this panel's capture or readback.
+                    if (!manualResult || (currentHost() && unboundDraft.current()?.id == resultDraft.id))
+                        endDraft(resultDraft.id, "USER_CANCELLED")
                 }.apply { id = R.id.ready_cancel }, LinearLayout.LayoutParams(0, dp(48), 1f))
             resultControls.addView(secondaryRow, LinearLayout.LayoutParams(-1, dp(48)))
-            holder.addView(android.widget.ScrollView(this).apply {
+            if (pinManualControls) holder.addView(resultControls, LinearLayout.LayoutParams(-1, -1))
+            else holder.addView(android.widget.ScrollView(this).apply {
                 isFillViewport = false
                 addView(resultControls)
             }, LinearLayout.LayoutParams(-1, -1))
+        } else if (autoReturnDraft != null) {
+            holder.background = bubbleSurface(Color.WHITE, 12, 0xFFE3EBE6.toInt())
+            holder.setPadding(dp(10), dp(6), dp(10), dp(6))
+            holder.elevation = dp(6).toFloat()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(TextView(this).apply {
+                text = "Checking original field…"
+                textSize = 12f
+                setTextColor(0xFF245D55.toInt())
+                gravity = Gravity.CENTER_VERTICAL
+                contentDescription = "Checking original field before insertion"
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            row.addView(bubbleButton("Cancel", Color.WHITE,
+                0xFF5C6C66.toInt(), 0xFFDCE6DF.toInt(), 12f) {
+                    endDraft(autoReturnDraft.id, "USER_CANCELLED")
+                }.apply { id = R.id.auto_return_cancel },
+                LinearLayout.LayoutParams(dp(76), dp(48)))
+            holder.addView(row, LinearLayout.LayoutParams(-1, dp(48)))
         } else if (expanded) {
             val controls = if (unboundArm())
                 LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -4866,12 +6754,16 @@ class KoScribeService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             if (resultDraft != null)
                 minOf(dp(280), available!!.right - available.left)
+            else if (autoReturnDraft != null)
+                minOf(dp(250), available!!.right - available.left)
             else if (unboundArm() && expanded)
                 minOf(dp(260), available!!.right - available.left)
             else if (expanded) dp(260) else WindowManager.LayoutParams.WRAP_CONTENT,
             if (resultDraft != null)
-                minOf(dp(if (compactResultNotice.isNullOrBlank()) 233 else 281),
+                minOf(dp(if (manualResult) 282 else if (compactResultNotice.isNullOrBlank()) 233 else 281),
                     available!!.bottom - available.top)
+            else if (autoReturnDraft != null)
+                dp(60)
             else if (unboundArm() && expanded)
                 minOf(dp(272), available!!.bottom - available.top)
             else WindowManager.LayoutParams.WRAP_CONTENT,
@@ -4881,6 +6773,8 @@ class KoScribeService : AccessibilityService() {
         ).apply {
             if (startupExperiment == StartupExperiment.REVIEW && !VisualTestMode.enabled)
                 flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+            if ((ReviewSurfaceProbeMode.enabled || BuildConfig.STABLE_OVERLAY_AUTO) && Build.VERSION.SDK_INT >= 34)
+                setCanPlayMoveAnimation(false)
             gravity = if (unboundArm())
                 Gravity.TOP or Gravity.LEFT else Gravity.TOP or Gravity.END
             x = if (unboundArm()) 0 else dp(8)
@@ -4893,7 +6787,8 @@ class KoScribeService : AccessibilityService() {
             bubble = holder
             if (unboundArm()) {
                 bubbleParams = params
-                if (!expanded) enableCollapsedDrag(holder.getChildAt(0) as Button, holder, params)
+                if (!expanded && autoReturnDraft == null)
+                    enableCollapsedDrag(holder.getChildAt(0) as Button, holder, params)
                 resultDragHandle?.let { enableResultDrag(it, holder, params) }
                 positionNewBubble(holder, params, frame!!)
             }

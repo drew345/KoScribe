@@ -2,7 +2,7 @@
 
 ## 2026-11-22 — Bring the verified daily APK source into main
 
-Andrew selected main for the working phone build and routine session sync, with Karrot experiments on a separate branch. Merged the verified Android 17 daily app and build source, preserved both branches' session records and documented the daily build flags. The phone's last verified APK remains the November 17 build checked on November 21. The Karrot pause checkpoint is `a634e8d` on `codex/karrot-android17`.
+Andrew selected main for the working phone build and routine session sync, with Karrot experiments on a separate branch. Merged the verified Android 17 daily app and build source, preserved both branches' session records and documented the daily build flags. All 163 unit tests passed from main. Every payload entry in the rebuilt APK matched the archived daily APK. The phone's last verified APK remains the November 17 build checked on November 21. The Karrot pause checkpoint is `a634e8d` on `codex/karrot-android17`.
 ## 2026-11-21 — Andrew paused KoScribe compatibility work
 
 Verified the A35’s installed daily APK by SHA-256. The normal speech and translation build and SwiftKey were active, and the test helper was absent. No installation was needed. The Android 17 investigation branch records the outcomes and deferred timing check in `a634e8d`.

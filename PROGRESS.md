@@ -4,7 +4,7 @@ Updated: 2026-11-22 (Asia/Seoul).
 
 ## Daily build source on main
 
-Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35's installed APK was last checked on November 21. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. [Daily build acceptance](docs/DEVICE_TESTS.md).
+Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35's installed APK was last checked on November 21. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. On November 22, the rebuild from main passed all 163 unit tests and matched every payload entry in the archived signed APK. [Daily build acceptance](docs/DEVICE_TESTS.md).
 
 To build the daily configuration from main, run `.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true`. The plain Gradle build uses the project's conservative debug defaults. For an in-place update, use the existing KoScribe signer through the local signing workflow and verify the resulting APK before installing. The archived daily APK is `correction-live-review-verified-signer.apk` in the insertion-regression worktree's ignored `app/build/insertion-regression-20261117/` directory.
 

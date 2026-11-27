@@ -4,7 +4,7 @@ Updated: 2026-11-27 (Asia/Seoul).
 
 ## November 27 — Manual Karrot Insert without a second field tap
 
-Andrew authorized one fresh no-retap test. The new live build `89755438…` is installed on the A35, with an unused write allowance, SwiftKey selected and speech and translation enabled. The change creates a separate persistent trial identifier and gives a specific explanation when that one-use test is unavailable. The insertion and confirmation logic matches the preceding verified build. All 223 unit tests passed and lint found zero errors. For this test Andrew starts with an empty Karrot field, translates once and taps Insert directly, without editing the Korean or retapping the field. Its result is pending. [Earlier two taps](docs/DEVICE_TESTS.md#november-27--live-karrot-panel-dismissal-and-the-attempted-no-retap-comparison).
+The no-retap test passed on the A35 with SwiftKey. Andrew went straight from the translation to Insert in an empty Karrot DM, saw the Korean appear once, and saw the large KoScribe panel close. KoScribe recorded one write, confirmed the exact result and end cursor at 42 ms, and made zero copies. Build `89755438…` remains installed with its one-use Karrot allowance spent. [Phone result](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
 
 ## November 27 — Close the Karrot result panel on a matching read
 

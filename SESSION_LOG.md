@@ -1,8 +1,8 @@
 # Session log
 
-## 2026-11-27 — Karrot panel dismissal verified and no-retap trial installed
+## 2026-11-27 — Karrot panel dismissal and no-retap Insert verified
 
-Andrew saw the Korean once and the panel close on `8DCF9241…`. KoScribe confirmed by exact read at 40 ms. A subsequent attempt without retapping passed preliminary readiness and hit the spent trial allowance before the destination reads. Andrew saw Wispr insert without retapping and authorized one fresh KoScribe comparison. Installed `89755438…` in place and verified the unused counters. The trial uses the unedited translation. [Device record](docs/DEVICE_TESTS.md#november-27--live-karrot-panel-dismissal-and-the-attempted-no-retap-comparison).
+Andrew saw the Korean once and the panel close on `8DCF9241…`. Its spent allowance blocked the next tap before any destination read. In the fresh comparison on `89755438…`, Andrew went straight from translation to Insert. The text appeared once, the panel closed, and the phone recorded one write with exact confirmation at 42 ms. The experimental build remains installed and its one-use allowance is spent. [Device record](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
 
 ## 2026-11-27 — Test exact-read panel dismissal in the signed editor
 

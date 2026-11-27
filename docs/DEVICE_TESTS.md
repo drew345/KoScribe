@@ -1,5 +1,11 @@
 # Phase 1 device acceptance record
 
+## November 27 — Karrot Insert succeeded without a second field tap
+
+Andrew went directly from the translated Korean to Insert in an initially empty Karrot DM on the A35. He reported that the Korean appeared once and the large result panel closed. The trial used build `89755438…` with SwiftKey and skipped Korean editing.
+
+The service started with zero captures and writes. It recorded one successful translation, one capture, two pre-write reads, one write request, one post-write read and zero copies. The post-write read returned at 31 ms. At 42 ms KoScribe matched the translation and reported end cursor in the original field, confirmed via `EXACT_READ`, and cleared its draft. The one-use Karrot allowance on this installed build is spent. The scoped receipt is in `app/build/karrot-no-retap-20261127/karrot-no-retap-confirmed.txt`.
+
 ## November 27 — Live Karrot panel dismissal and the attempted no-retap comparison
 
 On build `8DCF9241…`, Andrew saw his saved Korean appear once in the unsent Karrot box and the large KoScribe panel close. The keyboard connection returned the result at 26 ms. KoScribe matched the exact result and reported end caret at 40 ms and confirmed via `EXACT_READ`. It recorded one write and zero copies.

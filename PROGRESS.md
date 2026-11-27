@@ -8,7 +8,7 @@ Andrew tried one manual Insert on the API-free diagnostics build and reported th
 
 ## Manual Insert diagnostics and recheck, November 27
 
-Andrew authorized per-tap diagnostics and an owned-editor test that switches fields during the precommit read. Work is on the local branch `codex/manual-insert-diagnostics`, starting at `1a0a228`, which includes the November 25 phone build's translation source. Use the API-free manual REVIEW build in the controlled editor. The November 21 Karrot postcommit timing investigation stays paused at `a634e8d` on `codex/karrot-android17`.
+Andrew authorized per-tap diagnostics and an owned-editor test that switches fields during the precommit read. Work is on the local branch `codex/manual-insert-diagnostics`, starting at `1a0a228`, which includes the November 25 phone build's translation source. Use the API-free manual REVIEW build in the controlled editor. When this work began the Karrot postcommit timing investigation was paused at `a634e8d` on `codex/karrot-android17`.
 
 Each manual Insert tap now records its initial and final checks, first refusal and whether KoScribe requested a write. The eight most recent completed receipts use fixed codes and are held in memory. The service rechecks the served session and the focused editor after both precommit reads and uses the refreshed selection for the caret check.
 
@@ -20,7 +20,7 @@ In the second round, only the signed test helper changed. On tap A3 (`manualPrec
 
 Andrew requested keeping the experimental build on the phone through this series and restoring the daily build only when he asks. The same branch also built the normal manual REVIEW configuration with speech and translation enabled. All 168 tests passed in that configuration, and the signed APK contains the tap diagnostics. It is saved locally as `app/build/manual-insert-device/daily-config-diagnostics.apk` (`83024F2A766369C50CB58C36B64C4716EECE20008E12A25A2574B3DEAA51C83C`). The phone runs the API-free sample with its updated test helper installed.
 
-The next Karrot-specific test remains the signed-editor comparison recorded on its own branch.
+Andrew subsequently resumed the saved branch for the signed-editor timing comparison. At the first node mismatch both cases still reported the original input session. The field switch produced a new session 37 ms after that decision. See `2d52d00` on `codex/karrot-android17`. This manual-diagnostics app and its helper were restored to the phone after the test.
 
 ## First-person subjects in 반말, November 25
 

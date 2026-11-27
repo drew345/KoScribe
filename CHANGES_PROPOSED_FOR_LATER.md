@@ -56,8 +56,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    saved-edit, post-write warning and pre-write field-switch tests on the A35.
    Andrew then saw his own edited Korean appear once in an unsent Karrot DM.
    An exact read with an end caret preceded a focused-node mismatch by 17 ms.
-   Investigate that ordering in the signed editor if automatic panel dismissal
-   is pursued. The one-write real trial is complete.
+   Andrew selected a narrower dismissal rule for the empty Karrot box. A fresh
+   read of the saved Korean and reported end cursor in the original field can
+   close the panel after one write. A field switch before that read completes
+   should retain the warning. The earlier one-write real trial is complete.
    [Real DM result](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm).
    [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
    On November 19 Andrew selected the empty Karrot composer for the next

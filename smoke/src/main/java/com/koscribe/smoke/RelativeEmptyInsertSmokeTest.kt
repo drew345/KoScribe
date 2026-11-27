@@ -50,6 +50,7 @@ class RelativeEmptyInsertSmokeTest {
         "relativeInsertNodeDriftReady", "relativeInsertLookalikeReady",
         "relativeInsertPrecommitStableReady", "relativeInsertPrecommitSwitchReady",
         "reviewedStableReady", "reviewedNodeDriftReady", "reviewedPrecommitSwitchReady",
+        "reviewedPostreadStableReady", "reviewedPostreadSwitchReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -186,7 +187,11 @@ class RelativeEmptyInsertSmokeTest {
             "reviewedStableReady" to "reviewedStableEditedResultInsertsOnce",
             "reviewedNodeDriftReady" to "reviewedNodeReplacementAfterOneWriteStaysUncertain",
             "reviewedPrecommitSwitchReady" to
-                "reviewedLookalikeSwitchBeforeCommitWritesNothing")) {
+                "reviewedLookalikeSwitchBeforeCommitWritesNothing",
+            "reviewedPostreadStableReady" to
+                "reviewedExactPostreadConfirmsBeforeNodeRotation",
+            "reviewedPostreadSwitchReady" to
+                "reviewedLookalikeSwitchDuringExactPostreadStaysUncertain")) {
             if (args.getString(flag) == "true")
                 assertTrue("NODE_PAIR_REQUIRES_SOLE_METHOD_$flag",
                     args.getString("class") ==
@@ -212,7 +217,8 @@ class RelativeEmptyInsertSmokeTest {
         }
         val lines = diagnostics()
         val reviewedCase = listOf("reviewedStableReady", "reviewedNodeDriftReady",
-            "reviewedPrecommitSwitchReady").any { args.getString(it) == "true" }
+            "reviewedPrecommitSwitchReady", "reviewedPostreadStableReady",
+            "reviewedPostreadSwitchReady").any { args.getString(it) == "true" }
         assertTrue("WRONG_RELATIVE_INSERT_ARM", field(lines, "Experiment arm") == "REVIEW" &&
             field(lines, "Relative empty insertion") ==
                 (if (reviewedCase) "false" else "true"))
@@ -1213,6 +1219,404 @@ class RelativeEmptyInsertSmokeTest {
         comparePostcommitNodePair("NODE_DRIFT", reviewedMode = true)
     }
 
+    @Test fun reviewedExactPostreadConfirmsBeforeNodeRotation() {
+        only("reviewedPostreadStableReady")
+        compareReviewedPostread("POSTREAD_STABLE")
+    }
+
+    @Test fun reviewedLookalikeSwitchDuringExactPostreadStaysUncertain() {
+        only("reviewedPostreadSwitchReady")
+        compareReviewedPostread("POSTREAD_SWITCH")
+    }
+
+    /** The two cases differ only in what the real A connection does after its exact read. */
+    private fun compareReviewedPostread(mode: String) {
+        val switching = mode == "POSTREAD_SWITCH"
+        val start = reviewed()
+        val fixture = launchFixture(false, freshlyConstructed = true,
+            postreadStable = !switching, postreadSwitch = switching)
+        val before = productState()
+        assertTrue("POSTREAD_SAVED_RESULT_NOT_EDITED", saved != prepared)
+        prepareEditedResult(before)
+        instrumentation.runOnMainSync {
+            assertTrue("POSTREAD_ALTERNATE_SEED_FAILED",
+                fixture.activity.seedRelativeNodePairAlternate(saved))
+        }
+        chooseMaskedTarget(fixture)
+        val prior = relative()
+        val nodeBefore = sampleNodePairAccessibility()
+        var initial: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var armed = false
+        var originalEditable: Editable? = null
+        var alternateEditable: Editable? = null
+        instrumentation.runOnMainSync {
+            initial = fixture.activity.relativeNodePairSnapshot()
+            originalEditable = fixture.target.text
+            alternateEditable = fixture.activity.relativeNodePairAlternateEditor()?.text
+            armed = fixture.activity.armRelativePostread()
+        }
+        val baseline = initial ?: throw AssertionError("POSTREAD_BASELINE_MISSING")
+        val a = baseline.original
+        val b = baseline.alternate
+        val beforeRead = fixture.activity.relativePostreadSnapshot()
+        assertTrue("POSTREAD_BASELINE_WRONG", baseline.mode == mode &&
+            baseline.transition == "WAITING" && a.text.isEmpty() &&
+            a.selectionStart == 0 && a.selectionEnd == 0 && a.focused && a.inputActive &&
+            a.attached && a.commitCalls == 0 && a.appliedCommits == 0 &&
+            a.currentConnectionId > 0 && a.connectionCreates > a.connectionCloses &&
+            b != null && b.text == saved && b.selectionStart == saved.length &&
+            b.selectionEnd == saved.length && !b.focused && !b.inputActive &&
+            b.attached && b.fixtureSeedCount == 1 && b.commitCalls == 0 &&
+            b.appliedCommits == 0 && sameNodePairBounds(a, b) &&
+            nodeBefore != null && nodeBefore.nodeClass == "android.widget.EditText" &&
+            nodeBefore.viewId == null && nodeBefore.uniqueId == null &&
+            !nodeBefore.node.isFocused && !nodeBefore.node.isEditable &&
+            beforeRead?.armed == true && beforeRead.originalStyledReads == 0 &&
+            beforeRead.alternateStyledReads == 0 && armed &&
+            prior.word("SCOPE") == "SIGNED_FIXTURE_REVIEWED")
+        assertNoWrites(before, fixture)
+        postreadReceipt(mode, "BASELINE", baseline, beforeRead, before, start, prior,
+            nodeBefore, null)
+        val insert = await("POSTREAD_INSERT_NOT_READY") {
+            ownId("ready_insert")?.takeIf(::usable)
+        }
+        assertTrue("POSTREAD_TARGET_NOT_READY_BEFORE_ONE_ACTION",
+            maskedTargetReady(fixture) &&
+                fixture.activity.relativePostreadSnapshot()?.let {
+                    it.originalStyledReads == 0 && it.alternateStyledReads == 0
+                } == true && fixture.activity.relativeInsertCommitCounts() == (0 to 0) &&
+                productState().commits == before.commits)
+        val clicked = runCatching {
+            insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrNull()
+        var local: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var localRead: SmokeEditorActivity.RelativePostreadSnapshot? = null
+        instrumentation.runOnMainSync {
+            local = fixture.activity.relativeNodePairSnapshot()
+            localRead = fixture.activity.relativePostreadSnapshot()
+        }
+        postreadReceipt(mode, "ACTION_RETURNED_${if (clicked == true) "TRUE" else "AMBIGUOUS"}",
+            local, localRead, null, null, null, nodeBefore, null)
+        var terminal: Relative? = null
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < deadline && terminal == null) {
+            val status = reviewed()
+            if (status.number("CAPTURES") == start.number("CAPTURES") + 1 &&
+                status.word("STATE") in setOf("CONFIRMED", "UNCERTAIN", "REFUSED"))
+                terminal = status
+            else SystemClock.sleep(80)
+        }
+        if (terminal == null) fail("POSTREAD_NEW_TERMINAL_MISSING")
+        val end = terminal ?: throw AssertionError("POSTREAD_TERMINAL_MISSING")
+        val product = productState()
+        val relativeStatus = relative()
+        var truth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var read: SmokeEditorActivity.RelativePostreadSnapshot? = null
+        var sourceUnchanged = false
+        instrumentation.runOnMainSync {
+            truth = fixture.activity.relativeNodePairSnapshot()
+            read = fixture.activity.relativePostreadSnapshot()
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        val finalTruth = truth ?: throw AssertionError("POSTREAD_ORACLE_MISSING")
+        val finalRead = read ?: throw AssertionError("POSTREAD_READ_ORACLE_MISSING")
+        val original = finalTruth.original
+        val alternate = finalTruth.alternate ?: throw AssertionError("POSTREAD_ALTERNATE_MISSING")
+        val nodeAfter = sampleNodePairAccessibility()
+        postreadReceipt(mode, "TERMINAL", finalTruth, finalRead, product, end, relativeStatus,
+            nodeBefore, nodeAfter)
+        assertTrue("POSTREAD_ONE_ORIGINAL_WRITE_REQUIRED", clicked == true &&
+            start.word("MODE") == "FIXTURE" && end.word("MODE") == "FIXTURE" &&
+            end.word("SCOPE") == "SIGNED_FIXTURE" &&
+            end.word("DISPATCH") == "REQUESTED" &&
+            end.number("CAPTURES") == start.number("CAPTURES") + 1 &&
+            end.number("COMMIT_REQUESTS") == start.number("COMMIT_REQUESTS") + 1 &&
+            end.number("COPY_REQUESTS") == start.number("COPY_REQUESTS") &&
+            product.captures == before.captures + 1 &&
+            product.commits == before.commits + 1 &&
+            original.commitCalls == 1 && original.appliedCommits == 1 &&
+            original.text == saved && original.selectionStart == saved.length &&
+            original.selectionEnd == saved.length && sourceUnchanged &&
+            alternate != null && alternate.text == saved &&
+            alternate.selectionStart == saved.length &&
+            alternate.selectionEnd == saved.length && alternate.commitCalls == 0 &&
+            alternate.appliedCommits == 0 && sameNodePairBounds(original, alternate))
+        val exactARead = finalRead.armed && finalRead.originalStyledReads == 1 &&
+            finalRead.alternateStyledReads == 0 && finalRead.sampleText == saved &&
+            finalRead.sampleOffset == -1 && finalRead.sampleStart == saved.length &&
+            finalRead.sampleEnd == saved.length && finalRead.sampleMatchedOriginal &&
+            finalRead.sampleReturnedToWriter && finalRead.readConnectionId > 0 &&
+            finalRead.readConnectionId == original.lastCommitConnectionId &&
+            finalRead.sampleAtMs > 0 && finalRead.returnedAtMs >= finalRead.sampleAtMs
+        if (!exactARead) {
+            if (switching && end.word("STATE") == "UNCERTAIN") {
+                assertReviewedPostreadInconclusiveSafe(mode, fixture, baseline, finalTruth,
+                    finalRead, before, product, start, end, relativeStatus,
+                    originalEditable, alternateEditable)
+                postreadOutcome(mode, "INCONCLUSIVE_EXACT_A_READ_NOT_PROVED")
+                return
+            }
+            fail("POSTREAD_EXACT_A_READ_NOT_PROVED")
+        }
+        if (switching) {
+            val identityFailure = relativeStatus.word("POSTCOMMIT_FIRST_SITE") ==
+                "READ_AFTER_IPC" && relativeStatus.word("POSTCOMMIT_FIRST_REASON") ==
+                "NODE_IDENTITY"
+            if (!identityFailure || !finalRead.switchCompletedBeforeReturn ||
+                finalRead.focusedAtReturn != "B" || finalRead.state != "SWITCHED") {
+                if (end.word("STATE") != "UNCERTAIN")
+                    fail("POSTREAD_SWITCH_UNSAFE_CONFIRMED_OR_REFUSED")
+                assertReviewedPostreadInconclusiveSafe(mode, fixture, baseline, finalTruth,
+                    finalRead, before, product, start, end, relativeStatus,
+                    originalEditable, alternateEditable)
+                postreadOutcome(mode, "INCONCLUSIVE_EARLIER_GUARD_OR_SWITCH")
+                return
+            }
+            assertTrue("POSTREAD_SWITCH_NOT_ACTUAL_LOOKALIKE",
+                finalTruth.transition == "APPLIED" && !original.focused &&
+                    alternate.focused && alternate.inputActive &&
+                    nodeBefore != null && nodeAfter != null &&
+                    nodeAfter.node != nodeBefore.node && nodeAfter.root == nodeBefore.root &&
+                    nodeAfter.windowId == nodeBefore.windowId &&
+                    nodeAfter.packageName == nodeBefore.packageName &&
+                    nodeAfter.nodeClass == nodeBefore.nodeClass &&
+                    nodeAfter.viewId == nodeBefore.viewId &&
+                    nodeAfter.uniqueId == nodeBefore.uniqueId &&
+                    nodeAfter.node.text?.toString() == saved)
+            val ui = await("POSTREAD_SWITCH_WARNING_NOT_READY", 2_000) {
+                sampleTerminalResultUi().takeIf { it.retained && it.warningExact }
+            }
+            assertTrue("POSTREAD_SWITCH_TERMINAL_WRONG", end.word("STATE") == "UNCERTAIN" &&
+                end.word("STAGE") == "POSTCOMMIT" &&
+                end.word("CONFIRMATION") == "UNCERTAIN" &&
+                end.number("CONFIRMED") == start.number("CONFIRMED") &&
+                end.number("UNCERTAIN") == start.number("UNCERTAIN") + 1 &&
+                relativeStatus.word("STATE") == "UNCERTAIN" &&
+                !ui.insertPresent && !ui.editPresent)
+            SystemClock.sleep(5_050)
+            assertReviewedPostreadLate(mode, fixture, baseline, finalTruth, finalRead,
+                before, product, start, end, originalEditable, alternateEditable,
+                expectRotated = false)
+            assertTrue("POSTREAD_SWITCH_LATE_WARNING_LOST",
+                sampleTerminalResultUi().let { it.retained && it.warningExact })
+            postreadOutcome(mode, "EXACT_A_SAMPLE_SWITCHED_B_UNCERTAIN_ONE_WRITE")
+        } else {
+            val collapsed = sampleTerminalResultUi()
+            assertTrue("POSTREAD_EXACT_READ_NOT_CONFIRMING_SOURCE",
+                end.word("STATE") == "CONFIRMED" && end.word("STAGE") == "POSTCOMMIT" &&
+                    end.word("REASON") == "EXACT_READ" &&
+                    end.word("CONFIRMATION") == "CONFIRMED" &&
+                    end.word("SOURCE") == "EXACT_READ" &&
+                    end.number("CONFIRMED") == start.number("CONFIRMED") + 1 &&
+                    end.number("UNCERTAIN") == start.number("UNCERTAIN") &&
+                    relativeStatus.word("STATE") == "CONFIRMED" &&
+                    relativeStatus.word("CONFIRMATION_SOURCE") == "EXACT_READ" &&
+                    relativeStatus.word("LAST_POSTREAD") == "EXACT" &&
+                    finalTruth.transition == "WAITING" && original.focused &&
+                    !alternate.focused && finalRead.focusedAtReturn == "A" &&
+                     finalRead.state == "EXACT_RETURNED" &&
+                     finalRead.heldSelectionCallbacks > 0 &&
+                     !finalRead.heldSelectionReleased &&
+                    !collapsed.previewPresent && !collapsed.insertPresent &&
+                    !collapsed.editPresent && !collapsed.copyPresent)
+            val confirmedObservedAtMs = SystemClock.elapsedRealtime()
+            SystemClock.sleep(2)
+            var rotated = false
+            var rotatedTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+            var rotatedRead: SmokeEditorActivity.RelativePostreadSnapshot? = null
+            instrumentation.runOnMainSync {
+                rotated = fixture.activity.rotateRelativeNodeAfterConfirmed()
+                rotatedTruth = fixture.activity.relativeNodePairSnapshot()
+                rotatedRead = fixture.activity.relativePostreadSnapshot()
+            }
+            val afterRotation = sampleNodePairAccessibility()
+            postreadReceipt(mode, "AFTER_CONFIRMED_ROTATION", rotatedTruth, rotatedRead,
+                productState(), reviewed(), relative(), nodeBefore, afterRotation)
+            assertTrue("POSTREAD_ROTATION_NOT_AFTER_EXACT_CONFIRMATION", rotated &&
+                rotatedRead?.state == "ROTATED" &&
+                (rotatedRead?.rotatedAtMs ?: -1L) > confirmedObservedAtMs &&
+                confirmedObservedAtMs >= finalRead.returnedAtMs &&
+                rotatedTruth?.transition == "APPLIED" &&
+                rotatedTruth?.original?.virtualNodeId != a.virtualNodeId &&
+                afterRotation != null && nodeBefore != null &&
+                afterRotation.node != nodeBefore.node &&
+                afterRotation.root == nodeBefore.root &&
+                afterRotation.windowId == nodeBefore.windowId &&
+                afterRotation.nodeClass == nodeBefore.nodeClass &&
+                afterRotation.viewId == nodeBefore.viewId &&
+                afterRotation.uniqueId == nodeBefore.uniqueId)
+            sessionStarted = false
+            SystemClock.sleep(600)
+            assertReviewedPostreadLate(mode, fixture, baseline, finalTruth, finalRead,
+                before, product, start, end, originalEditable, alternateEditable,
+                expectRotated = true)
+            postreadOutcome(mode, "EXACT_A_READ_CONFIRMED_BEFORE_NODE_ROTATION_ONE_WRITE")
+        }
+    }
+
+    private fun assertReviewedPostreadLate(mode: String, fixture: Fixture,
+        baseline: SmokeEditorActivity.RelativeNodePairSnapshot,
+        terminalTruth: SmokeEditorActivity.RelativeNodePairSnapshot,
+        terminalRead: SmokeEditorActivity.RelativePostreadSnapshot,
+        before: Product, terminalProduct: Product, start: Relative, terminal: Relative,
+        originalEditable: Editable?, alternateEditable: Editable?, expectRotated: Boolean) {
+        val end = reviewed()
+        val product = productState()
+        val relativeStatus = relative()
+        var truth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var read: SmokeEditorActivity.RelativePostreadSnapshot? = null
+        var owned = false
+        var windowFocused = false
+        var sameObjects = false
+        var sourceUnchanged = false
+        instrumentation.runOnMainSync {
+            truth = fixture.activity.relativeNodePairSnapshot()
+            read = fixture.activity.relativePostreadSnapshot()
+            owned = SmokeEditorActivity.current.get() === fixture.activity
+            windowFocused = fixture.activity.window.decorView.hasWindowFocus()
+            sameObjects = fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.text === originalEditable &&
+                fixture.activity.relativeNodePairAlternateEditor()?.text === alternateEditable
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        postreadReceipt(mode, "LATE", truth, read, product, end, relativeStatus,
+            null, sampleNodePairAccessibility())
+        val a = truth?.original
+        val b = truth?.alternate
+        val lateRead = read
+        assertTrue("POSTREAD_LATE_RETRY_OR_EDITOR_CHANGED", owned && windowFocused &&
+            sameObjects && sourceUnchanged && a != null && b != null &&
+            a.viewIdentity == baseline.original.viewIdentity &&
+            a.editableIdentity == baseline.original.editableIdentity &&
+            b.viewIdentity == baseline.alternate?.viewIdentity &&
+            b.editableIdentity == baseline.alternate?.editableIdentity &&
+            a.text == saved && a.selectionStart == saved.length &&
+            a.selectionEnd == saved.length && a.commitCalls == 1 &&
+            a.appliedCommits == 1 && b.text == saved &&
+            b.selectionStart == saved.length && b.selectionEnd == saved.length &&
+            b.commitCalls == 0 && b.appliedCommits == 0 &&
+            a.lastCommitConnectionId == terminalTruth.original.lastCommitConnectionId &&
+            product.captures == before.captures + 1 &&
+            product.commits == before.commits + 1 &&
+            product.captures == terminalProduct.captures &&
+            product.commits == terminalProduct.commits &&
+            sameReviewedPostreadTerminal(end, terminal) &&
+            end.word("DISPATCH") == "REQUESTED" &&
+            end.number("CAPTURES") == start.number("CAPTURES") + 1 &&
+            end.number("COMMIT_REQUESTS") == start.number("COMMIT_REQUESTS") + 1 &&
+            end.number("COPY_REQUESTS") == start.number("COPY_REQUESTS") &&
+            end.number("CONFIRMED") == terminal.number("CONFIRMED") &&
+            end.number("UNCERTAIN") == terminal.number("UNCERTAIN") &&
+            relativeStatus.word("STATE") ==
+                (if (expectRotated) "CONFIRMED" else "UNCERTAIN") &&
+            lateRead?.armed == true && lateRead.originalStyledReads == 1 &&
+            lateRead.alternateStyledReads == 0 && lateRead.sampleReturnedToWriter &&
+            samePostreadSampleProof(lateRead, terminalRead) &&
+            relativeStatus.word("POSTCOMMIT_FIRST_SITE") ==
+                (if (expectRotated) "NONE" else "READ_AFTER_IPC") &&
+            relativeStatus.word("POSTCOMMIT_FIRST_REASON") ==
+                (if (expectRotated) "NONE" else "NODE_IDENTITY") &&
+            (if (expectRotated) truth?.transition == "APPLIED" &&
+                a.virtualNodeId != baseline.original.virtualNodeId &&
+                a.focused && a.inputActive && !b.focused &&
+                lateRead.state == "ROTATED" && lateRead.heldSelectionReleased
+             else truth?.transition == "APPLIED" && !a.focused &&
+                b.focused && b.inputActive && lateRead.state == "SWITCHED"))
+    }
+
+    private fun sameReviewedPostreadTerminal(late: Relative, terminal: Relative): Boolean =
+        listOf("MODE", "SCOPE", "STATE", "STAGE", "REASON", "SOURCE",
+            "SECOND_READ", "DISPATCH", "CONFIRMATION", "CAPTURES",
+            "COMMIT_REQUESTS", "CONFIRMED", "UNCERTAIN", "COPY_REQUESTS",
+            "PRE_READ_CALLS", "POST_READ_CALLS", "FIRST_SITE", "FIRST_REASON")
+            .all { late.word(it) == terminal.word(it) }
+
+    private fun samePostreadSampleProof(late: SmokeEditorActivity.RelativePostreadSnapshot,
+        terminal: SmokeEditorActivity.RelativePostreadSnapshot): Boolean =
+        late.originalStyledReads == terminal.originalStyledReads &&
+            late.alternateStyledReads == terminal.alternateStyledReads &&
+            late.sampleText == terminal.sampleText &&
+            late.sampleOffset == terminal.sampleOffset &&
+            late.sampleStart == terminal.sampleStart &&
+            late.sampleEnd == terminal.sampleEnd &&
+            late.sampleMatchedOriginal == terminal.sampleMatchedOriginal &&
+            late.sampleReturnedToWriter == terminal.sampleReturnedToWriter &&
+            late.switchCompletedBeforeReturn == terminal.switchCompletedBeforeReturn &&
+            late.focusedAtReturn == terminal.focusedAtReturn &&
+            late.readConnectionId == terminal.readConnectionId &&
+            late.sampleAtMs == terminal.sampleAtMs &&
+            late.returnedAtMs == terminal.returnedAtMs &&
+            late.heldSelectionCallbacks == terminal.heldSelectionCallbacks &&
+            late.heldSelectionEvents == terminal.heldSelectionEvents
+
+    private fun assertReviewedPostreadInconclusiveSafe(mode: String, fixture: Fixture,
+        baseline: SmokeEditorActivity.RelativeNodePairSnapshot,
+        terminalTruth: SmokeEditorActivity.RelativeNodePairSnapshot,
+        terminalRead: SmokeEditorActivity.RelativePostreadSnapshot,
+        before: Product, terminalProduct: Product, start: Relative, terminal: Relative,
+        terminalRelative: Relative, originalEditable: Editable?, alternateEditable: Editable?) {
+        assertTrue("POSTREAD_INCONCLUSIVE_UNSAFE_TERMINAL",
+            terminal.word("STATE") == "UNCERTAIN" &&
+                terminal.word("CONFIRMATION") == "UNCERTAIN" &&
+                terminal.number("COMMIT_REQUESTS") == start.number("COMMIT_REQUESTS") + 1 &&
+                terminal.number("COPY_REQUESTS") == start.number("COPY_REQUESTS") &&
+                await("POSTREAD_INCONCLUSIVE_WARNING_MISSING", 2_000) {
+                    sampleTerminalResultUi().takeIf { it.retained && it.warningExact }
+                }.let { !it.insertPresent && !it.editPresent })
+        SystemClock.sleep(5_050)
+        val end = reviewed()
+        val product = productState()
+        val relativeStatus = relative()
+        var truth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var read: SmokeEditorActivity.RelativePostreadSnapshot? = null
+        var sameObjects = false
+        var sourceUnchanged = false
+        var owned = false
+        var windowFocused = false
+        instrumentation.runOnMainSync {
+            truth = fixture.activity.relativeNodePairSnapshot()
+            read = fixture.activity.relativePostreadSnapshot()
+            sameObjects = fixture.activity.relativeReadEditor() === fixture.target &&
+                fixture.target.text === originalEditable &&
+                fixture.activity.relativeNodePairAlternateEditor()?.text === alternateEditable
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+            owned = SmokeEditorActivity.current.get() === fixture.activity
+            windowFocused = fixture.activity.window.decorView.hasWindowFocus()
+        }
+        postreadReceipt(mode, "INCONCLUSIVE_LATE", truth, read, product, end, relativeStatus,
+            null, sampleNodePairAccessibility())
+        val a = truth?.original
+        val b = truth?.alternate
+        val lateRead = read
+        assertTrue("POSTREAD_INCONCLUSIVE_LATE_RETRY", owned && windowFocused &&
+            sameObjects && sourceUnchanged && a != null && b != null &&
+            a.viewIdentity == baseline.original.viewIdentity &&
+            a.editableIdentity == baseline.original.editableIdentity &&
+            b.viewIdentity == baseline.alternate?.viewIdentity &&
+            b.editableIdentity == baseline.alternate?.editableIdentity &&
+            a.text == saved && a.selectionStart == saved.length &&
+            a.selectionEnd == saved.length && a.commitCalls == 1 &&
+            a.appliedCommits == 1 &&
+            a.lastCommitConnectionId == terminalTruth.original.lastCommitConnectionId &&
+            b.text == saved && b.selectionStart == saved.length &&
+            b.selectionEnd == saved.length && b.commitCalls == 0 &&
+            b.appliedCommits == 0 &&
+            lateRead != null && samePostreadSampleProof(lateRead, terminalRead) &&
+            product.captures == before.captures + 1 &&
+            product.commits == before.commits + 1 &&
+            product.captures == terminalProduct.captures &&
+            product.commits == terminalProduct.commits &&
+            sameReviewedPostreadTerminal(end, terminal) &&
+            end.word("STATE") == "UNCERTAIN" &&
+            end.number("COPY_REQUESTS") == start.number("COPY_REQUESTS") &&
+            relativeStatus.word("POSTCOMMIT_FIRST_SITE") ==
+                terminalRelative.word("POSTCOMMIT_FIRST_SITE") &&
+            relativeStatus.word("POSTCOMMIT_FIRST_REASON") ==
+                terminalRelative.word("POSTCOMMIT_FIRST_REASON") &&
+            sampleTerminalResultUi().let { it.retained && it.warningExact &&
+                !it.insertPresent && !it.editPresent })
+    }
+
     /** Fresh signed editors, one explicit Insert, and no fixture-simulated service callback. */
     private fun comparePrecommitRead(mode: String, reviewedMode: Boolean = false) {
         val switching = mode == "PRECOMMIT_SWITCH"
@@ -1887,11 +2291,14 @@ class RelativeEmptyInsertSmokeTest {
         hiddenSuffix: Boolean = false, postcommitClassDrift: Boolean = false,
         freshlyConstructed: Boolean = false, nodeDrift: Boolean = false,
         lookalikeSwitch: Boolean = false, precommitStable: Boolean = false,
-        precommitSwitch: Boolean = false): Fixture {
+        precommitSwitch: Boolean = false, postreadStable: Boolean = false,
+        postreadSwitch: Boolean = false): Fixture {
         require(!postcommitClassDrift || (!acknowledgeWithoutChange && !hiddenSuffix &&
             freshlyConstructed)) { "CLASS_DRIFT_REQUIRES_ISOLATED_FRESH_EDITOR" }
-        require(listOf(nodeDrift, lookalikeSwitch, precommitStable, precommitSwitch).count { it } <= 1 &&
-            (!(nodeDrift || lookalikeSwitch || precommitStable || precommitSwitch) ||
+        require(listOf(nodeDrift, lookalikeSwitch, precommitStable, precommitSwitch,
+            postreadStable, postreadSwitch).count { it } <= 1 &&
+            (!(nodeDrift || lookalikeSwitch || precommitStable || precommitSwitch ||
+                postreadStable || postreadSwitch) ||
                 (!acknowledgeWithoutChange && !hiddenSuffix &&
                 !postcommitClassDrift && freshlyConstructed))) {
             "NODE_PAIR_REQUIRES_ONE_ISOLATED_FRESH_EDITOR"
@@ -1914,6 +2321,9 @@ class RelativeEmptyInsertSmokeTest {
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_PRECOMMIT_STABLE, precommitStable)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH,
                 precommitSwitch)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTREAD_STABLE, postreadStable)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTREAD_LOOKALIKE_SWITCH,
+                postreadSwitch)
             putExtra(SmokeEditorActivity.EXTRA_OMIT_PROTECTED_EDITOR, true)
         })
         fixtureLaunched = true
@@ -2780,13 +3190,69 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     private fun reviewedReceipt(mode: String, stage: String, status: Relative) {
-        val keys = listOf("MODE", "SCOPE", "STATE", "STAGE", "REASON", "CAPTURES",
-            "COMMIT_REQUESTS", "CONFIRMED", "UNCERTAIN", "COPY_REQUESTS",
-            "FIRST_SITE", "FIRST_REASON")
+        val keys = listOf("MODE", "SCOPE", "STATE", "STAGE", "REASON", "SOURCE",
+            "SECOND_READ", "DISPATCH", "CONFIRMATION", "CAPTURES", "COMMIT_REQUESTS",
+            "CONFIRMED", "UNCERTAIN", "COPY_REQUESTS", "PRE_READ_CALLS",
+            "POST_READ_CALLS", "FIRST_SITE", "FIRST_REASON")
         val stream = "REVIEWED_INSERT_${mode}_${stage}" + keys.joinToString("") {
             "_${it}_${status.word(it)}"
         }
         instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
+    /** Fixed categories only; no raw editor text, node IDs or screen contents. */
+    private fun postreadReceipt(mode: String, stage: String,
+        truth: SmokeEditorActivity.RelativeNodePairSnapshot?,
+        read: SmokeEditorActivity.RelativePostreadSnapshot?, product: Product?,
+        reviewed: Relative?, relative: Relative?, before: MaskedAccessibilityMetadata?,
+        after: MaskedAccessibilityMetadata?) {
+        val a = truth?.original
+        val b = truth?.alternate
+        val metadataSame = before != null && after != null && before.node != after.node &&
+            before.root == after.root && before.windowId == after.windowId &&
+            before.packageName == after.packageName && before.nodeClass == after.nodeClass &&
+            before.viewId == after.viewId && before.uniqueId == after.uniqueId
+        val stream = "POSTREAD_PAIR_${mode}_${stage}" +
+            "_TRANSITION_${truth?.transition ?: "MISSING"}" +
+            "_A_EXACT_${bit(a?.text == saved)}_CARET_END_${bit(a?.let {
+                it.selectionStart == saved.length && it.selectionEnd == saved.length } == true)}" +
+            "_FOCUS_${bit(a?.focused == true)}_ACTIVE_${bit(a?.inputActive == true)}" +
+            "_CALLS_${a?.commitCalls ?: -1}_APPLIED_${a?.appliedCommits ?: -1}" +
+            "_B_EXACT_${bit(b?.text == saved)}_CARET_END_${bit(b?.let {
+                it.selectionStart == saved.length && it.selectionEnd == saved.length } == true)}" +
+            "_FOCUS_${bit(b?.focused == true)}_ACTIVE_${bit(b?.inputActive == true)}" +
+            "_CALLS_${b?.commitCalls ?: -1}_APPLIED_${b?.appliedCommits ?: -1}" +
+            "_BOUNDS_SAME_${bit(a != null && b != null && sameNodePairBounds(a, b))}" +
+            "_READS_A_${read?.originalStyledReads ?: -1}_B_${read?.alternateStyledReads ?: -1}" +
+            "_SAMPLE_EXACT_${bit(read?.sampleText == saved)}" +
+            "_OFFSET_${read?.sampleOffset ?: -2}" +
+            "_CARET_${read?.sampleStart ?: -1}_${read?.sampleEnd ?: -1}" +
+            "_MATCHED_${bit(read?.sampleMatchedOriginal == true)}" +
+            "_RETURNED_${bit(read?.sampleReturnedToWriter == true)}" +
+            "_SWITCH_BEFORE_RETURN_${bit(read?.switchCompletedBeforeReturn == true)}" +
+            "_FOCUS_AT_RETURN_${read?.focusedAtReturn ?: "MISSING"}" +
+            "_READ_CONNECTION_CURRENT_${bit(read != null && a != null &&
+                read.readConnectionId == a.lastCommitConnectionId)}" +
+            "_SAMPLE_MS_${read?.sampleAtMs ?: -1}" +
+            "_RETURN_MS_${read?.returnedAtMs ?: -1}" +
+            "_ROTATE_MS_${read?.rotatedAtMs ?: -1}" +
+            "_HELD_SELECTION_${read?.heldSelectionCallbacks ?: -1}" +
+            "_HELD_EVENT_${read?.heldSelectionEvents ?: -1}" +
+            "_RELEASED_${bit(read?.heldSelectionReleased == true)}" +
+            "_HOOK_${read?.state ?: "MISSING"}_METADATA_SAME_${bit(metadataSame)}" +
+            "_CAPTURES_${product?.captures ?: -1}_COMMITS_${product?.commits ?: -1}" +
+            "_REVIEWED_${reviewed?.word("STATE") ?: "MISSING"}" +
+            "_SOURCE_${reviewed?.word("SOURCE") ?: "MISSING"}" +
+            "_RELATIVE_${relative?.word("STATE") ?: "MISSING"}" +
+            "_FIRST_SITE_${relative?.word("POSTCOMMIT_FIRST_SITE") ?: "MISSING"}" +
+            "_FIRST_REASON_${relative?.word("POSTCOMMIT_FIRST_REASON") ?: "MISSING"}"
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
+    private fun postreadOutcome(mode: String, outcome: String) {
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "POSTREAD_PAIR_${mode}_OUTCOME_$outcome\n")
+        })
     }
 
     private fun assertTarget(fixture: Fixture, text: String, start: Int, end: Int) {

@@ -13,7 +13,7 @@ internal object RelativeEmptyPolicy {
     enum class EventBinding { MATCH, NO_SOURCE, OTHER_SOURCE, TARGET_CHANGED }
     enum class EventWitness { NONE, EXPECTED, NO_SOURCE, OTHER_SOURCE, STALE, SAME_TICK,
         FUTURE, EXPIRED, CONTRADICTORY, TEXT_AFTER_WITNESS, IDENTITY_CHANGED }
-    enum class ConfirmationSource { NONE, CALLBACK, SELECTION_EVENT }
+    enum class ConfirmationSource { NONE, CALLBACK, SELECTION_EVENT, EXACT_READ }
     data class Selection(val generation: Int, val start: Int, val end: Int,
         val source: Source, val composition: Composition, val updates: Long,
         val unresolvedMutation: Boolean = false)
@@ -188,7 +188,8 @@ internal object RelativeEmptyPolicy {
             attemptedAt = now // Consume before editor IPC.
             return true
         }
-        fun verdict(latest: Selection?, sample: Sample?, now: Long, readWitness: Long? = null): Verdict {
+        fun verdict(latest: Selection?, sample: Sample?, now: Long, readWitness: Long? = null,
+            allowExactRead: Boolean = false): Verdict {
             val attempted = attemptedAt ?: return Verdict.UNCERTAIN
             if (ended || now < attempted || now - attempted >= POSTCOMMIT_MS || latest == null ||
                 latest.generation != selection.generation || sample == null || sample.offset != -1 ||
@@ -207,6 +208,12 @@ internal object RelativeEmptyPolicy {
             }
             if (exact && witnessed) {
                 confirmationSource = ConfirmationSource.SELECTION_EVENT
+                return terminal(Verdict.CONFIRMED)
+            }
+            // The reviewed writer supplies only the just-returned, identity-checked read.
+            // Its reported collapsed caret is not independent proof of an actual selection.
+            if (exact && allowExactRead && dispatchedAt != null) {
+                confirmationSource = ConfirmationSource.EXACT_READ
                 return terminal(Verdict.CONFIRMED)
             }
             // Old initial/callback metadata is pending, not a new contradictory caret report.

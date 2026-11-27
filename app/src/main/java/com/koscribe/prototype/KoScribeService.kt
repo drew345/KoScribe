@@ -284,12 +284,13 @@ class KoScribeService : AccessibilityService() {
     @Volatile private var reviewedSecondRead = "NOT_REACHED"
     @Volatile private var reviewedDispatch = "NONE"
     @Volatile private var reviewedConfirmation = "NONE"
+    @Volatile private var reviewedConfirmationSource = "NONE"
     private var reviewedReadAttempted = false
     private fun reviewedStatus(): String =
         "KARROT_REVIEWED_INSERT_V1 MODE=${BuildConfig.KARROT_REVIEWED_INSERT_TARGET}" +
             " STATE=$reviewedState STAGE=$reviewedStage REASON=$reviewedReason" +
             " SECOND_READ=$reviewedSecondRead DISPATCH=$reviewedDispatch" +
-            " CONFIRMATION=$reviewedConfirmation" +
+            " CONFIRMATION=$reviewedConfirmation SOURCE=$reviewedConfirmationSource" +
             " CAPTURES=$reviewedCaptures COMMIT_REQUESTS=$reviewedCommitRequests" +
             " CONFIRMED=$reviewedConfirmed UNCERTAIN=$reviewedUncertain" +
             " COPY_REQUESTS=$reviewedCopyRequests" +
@@ -6661,6 +6662,7 @@ class KoScribeService : AccessibilityService() {
             reviewedSecondRead = "NOT_REACHED"
             reviewedDispatch = "NONE"
             reviewedConfirmation = "NONE"
+            reviewedConfirmationSource = "NONE"
             reviewedReadAttempted = false
             if (reviewedAttemptedDraftId == draftId)
                 return reviewedRefuse("DRAFT_ALREADY_ATTEMPTED", "TAP")
@@ -6985,9 +6987,19 @@ class KoScribeService : AccessibilityService() {
             val observed = relativeEmptyInsert.read(frame, frame.proof.result.length + 1, 1, precommit = false)
             if (freshDestination === transaction)
                 relativeEmptyInsert.recordPostRead(frame, frame.proof.result, observed)
-            // Yield before either relative verdict so already queued contradictions can latch.
-            // This is bounded observed continuity, not a cross-process event-delivery barrier.
-            main.post { finishRelativeObservation(transaction, frame, observed, readWitness, poll) }
+            val freshExactReviewed = transaction.reviewed && observed?.let { sample ->
+                sample.offset == -1 && sample.text == frame.proof.result &&
+                    sample.start == frame.proof.result.length && sample.end == sample.start
+            } == true
+            if (freshExactReviewed) {
+                // The read itself checked the captured target/session before and after its IPC.
+                // This local shape selects the fast path; only the live proof may confirm it.
+                finishRelativeObservation(transaction, frame, observed, readWitness, poll,
+                    exactReadCandidate = true)
+            } else {
+                // Nonexact and failed reads retain the queued identity recheck.
+                main.post { finishRelativeObservation(transaction, frame, observed, readWitness, poll) }
+            }
             return
         }
         val expected = transaction.expected ?: return finishUncertain(transaction, "EXPECTED_CONTEXT_LOST")
@@ -7022,22 +7034,29 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun finishRelativeObservation(transaction: FreshDestination, frame: RelativeEmptyInsert.Frame,
-        observed: RelativeEmptyPolicy.Sample?, readWitness: Long?, poll: Int) {
+        observed: RelativeEmptyPolicy.Sample?, readWitness: Long?, poll: Int,
+        exactReadCandidate: Boolean = false) {
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
         if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
         if (!frame.proof.postcommitLive(SystemClock.uptimeMillis()) ||
-                !runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false))
+                (!exactReadCandidate &&
+                    !runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false)))
             return finishUncertain(transaction, "RELATIVE_POST_EVENT_TARGET")
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
-        if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
-        when (frame.proof.verdict(relativeEmptyEvidence.current(), observed, SystemClock.uptimeMillis(), readWitness)) {
+        if (!exactReadCandidate && !sameFreshHost(transaction))
+            return finishUncertain(transaction, "HOST_CHANGED")
+        when (frame.proof.verdict(relativeEmptyEvidence.current(), observed,
+                SystemClock.uptimeMillis(), readWitness, allowExactRead = exactReadCandidate)) {
                 RelativeEmptyPolicy.Verdict.CONFIRMED -> {
                     relativeEmptyInsert.record("CONFIRMED", "EXACT_RELATIVE_AND_${frame.proof.confirmationSource}", frame)
                     if (transaction.reviewed) {
                         reviewedState = "CONFIRMED"
                         reviewedStage = "POSTCOMMIT"
-                        reviewedReason = "EXACT_RELATIVE"
+                        reviewedReason = if (frame.proof.confirmationSource ==
+                            RelativeEmptyPolicy.ConfirmationSource.EXACT_READ) "EXACT_READ"
+                            else "EXACT_RELATIVE"
                         reviewedConfirmation = "CONFIRMED"
+                        reviewedConfirmationSource = frame.proof.confirmationSource.name
                         reviewedConfirmed++
                     }
                     endFreshProof(transaction)

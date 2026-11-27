@@ -2,9 +2,15 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
+## November 27 — Close the Karrot result panel on a matching read
+
+Andrew chose to try closing the result panel as soon as KoScribe reads back the saved Korean and reported end cursor from the original, initially empty Karrot field. The reviewed build checks the field and keyboard session on both sides of that read. Its `EXACT_READ` receipt distinguishes completion on this evidence from a separate cursor callback or selection event. The signed editor tests the two possible orders of an exact read and a field change. The pre-write checks and single-write limit still apply.
+
+All five signed-editor phone tests passed, including an exact read that closed the panel and an identical-looking field switch that retained the warning. Both builds passed 223 unit tests. The A35 now has the live build `8DCF9241…` with speech and translation enabled, SwiftKey selected and the previous helper restored. Installation was verified in place, with a fresh idle service receipt and zero write requests. Andrew has the steps for one fresh, unsent Karrot test. The result on this live build is pending. [Device evidence](docs/DEVICE_TESTS.md#november-27--close-on-an-exact-read-from-the-original-karrot-style-editor).
+
 ## November 27 — Edited Korean reached Karrot once
 
-The A35 is running the experimental speech and translation APK (`7441B1AA…`) on this branch. The Korean prompt matches the November 25 build. The normal result-panel Insert uses the saved Korean in a verified, untouched empty Karrot field. The experiment permits a single real write request across app restarts. Copy remains explicit. The generic manual path still serves other apps. Release keeps the experiment off.
+The preceding experimental speech and translation APK (`7441B1AA…`) used the November 25 Korean prompt. The normal result-panel Insert used the saved Korean in a verified, untouched empty Karrot field. The experiment permitted a single real write request across app restarts. Copy remained explicit. The generic manual path still served other apps. Release kept the experiment off.
 
 Three signed-editor tests passed. In the subsequent unsent Karrot trial, Andrew saw his edited Korean appear once and the KoScribe panel stay open. The service requested one write and zero copies. It matched the saved wording and end caret at 41 ms, then lost focused-node identity during a text-change event at 58 ms. It kept the draft in terminal uncertainty. The real write allowance is spent. The experimental build remains installed at Andrew’s request. [Real DM receipt](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm) and [fixture results](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
 

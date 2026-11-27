@@ -21,6 +21,56 @@ class RelativeEmptyPolicyTest {
         generation: Int = 1, start: Int = saved.length, end: Int = start, count: Int = saved.length) =
         proof.selectionEvent(binding, generation, eventTime, receipt, now, start, end, count)
 
+    @Test fun reviewedExactReadConfirmsOnlyAfterDispatchWithoutNewCallback() {
+        val e = evidence()
+        val proof = attempt(e)
+        assertTrue(proof.reserve(e.current(), empty, 102))
+        assertEquals(RelativeEmptyPolicy.Verdict.PENDING,
+            proof.verdict(e.current(), exact(), 103, allowExactRead = true))
+        assertTrue(proof.commitDispatched(104))
+        assertEquals(RelativeEmptyPolicy.Verdict.CONFIRMED,
+            proof.verdict(e.current(), exact(), 105, allowExactRead = true))
+        assertEquals(RelativeEmptyPolicy.ConfirmationSource.EXACT_READ, proof.confirmationSource)
+        assertFalse(proof.commitDispatched(106))
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            proof.verdict(e.current(), exact(), 107, allowExactRead = true))
+    }
+
+    @Test fun reviewedExactReadRefusesContradictionMissingAndExpiredSamples() {
+        val e = evidence()
+        val wrongSelection = dispatched(e)
+        delivered(e, 0, 0)
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            wrongSelection.verdict(e.current(), exact(), 105, allowExactRead = true))
+        assertEquals(RelativeEmptyPolicy.ConfirmationSource.NONE, wrongSelection.confirmationSource)
+
+        for (sample in listOf(null, empty, exact().copy(text = saved + "X"),
+            exact().copy(start = 0, end = 0), exact().copy(end = saved.length + 1))) {
+            val fresh = evidence()
+            val proof = dispatched(fresh)
+            val verdict = proof.verdict(fresh.current(), sample, 105, allowExactRead = true)
+            assertFalse("sample=$sample", verdict == RelativeEmptyPolicy.Verdict.CONFIRMED)
+            assertEquals(RelativeEmptyPolicy.ConfirmationSource.NONE, proof.confirmationSource)
+        }
+        val lateEvidence = evidence()
+        val expired = dispatched(lateEvidence)
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            expired.verdict(lateEvidence.current(), exact(), 3102, allowExactRead = true))
+    }
+
+    @Test fun reviewedExactReadCannotReviveEndedOrIdentityContradictedAttempt() {
+        val e = evidence()
+        val ended = dispatched(e)
+        ended.end()
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            ended.verdict(e.current(), exact(), 105, allowExactRead = true))
+        val changed = dispatched(e)
+        assertFalse(changed.selectionEvent(RelativeEmptyPolicy.EventBinding.TARGET_CHANGED,
+            1, 104, 105, 105, saved.length, saved.length, saved.length))
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            changed.verdict(e.current(), exact(), 106, allowExactRead = true))
+    }
+
     @Test fun boundSelectionEventAndLaterExactReadConfirmWithoutRelabelingInitialComposition() {
         val e = evidence()
         val proof = dispatched(e)

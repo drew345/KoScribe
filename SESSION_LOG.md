@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Test exact-read panel dismissal in the signed editor
+
+Added a reviewed-only completion rule for a single write into the original empty Karrot field. Five phone tests passed. In the paired cases, an exact read closed the panel before a same-field node change, while switching to a lookalike during the read retained the warning. The live candidate was installed in place and verified idle with zero writes. Andrew has the steps for the unsent Karrot check. [Receipts and APK hashes](docs/DEVICE_TESTS.md#november-27--close-on-an-exact-read-from-the-original-karrot-style-editor).
+
 ## 2026-11-27 — Test the saved Korean from the result panel
 
 Added an isolated reviewed-Korean mode to the normal manual Insert button. Three fixture tests on the A35 passed. On the live build Andrew saw his saved edit appear once in an unsent Karrot DM. One write request produced an exact read with the caret at the end at 41 ms. The focused-node check failed at 58 ms during a text-change event. KoScribe kept the panel open, with zero copies. Left the experimental build installed. [Real DM receipt](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm) and [fixture receipts and hashes](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).

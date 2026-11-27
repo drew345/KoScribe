@@ -59,6 +59,10 @@ class SmokeEditorActivity : Activity() {
             "com.koscribe.smoke.RELATIVE_PRECOMMIT_STABLE"
         const val EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH =
             "com.koscribe.smoke.RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH"
+        const val EXTRA_RELATIVE_POSTREAD_STABLE =
+            "com.koscribe.smoke.RELATIVE_POSTREAD_STABLE"
+        const val EXTRA_RELATIVE_POSTREAD_LOOKALIKE_SWITCH =
+            "com.koscribe.smoke.RELATIVE_POSTREAD_LOOKALIKE_SWITCH"
         const val NODE_PAIR_FIXED_PHRASE = "수정했어요🙂 지금 출발해요."
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
@@ -101,7 +105,8 @@ class SmokeEditorActivity : Activity() {
         findViewById(R.id.local_relative_node_pair_alternate_editor)
     /** One fixed setup edit before the original field is focused or Insert is attempted. */
     fun seedRelativeNodePairAlternate(expected: String): Boolean {
-        if (relativeNodePairMode() != "LOOKALIKE_SWITCH" ||
+        if (relativeNodePairMode() !in setOf("LOOKALIKE_SWITCH", "POSTREAD_STABLE",
+                "POSTREAD_SWITCH") ||
             expected != NODE_PAIR_FIXED_PHRASE) return false
         val original = relativeReadEditor() as? RelativeReadEditor ?: return false
         if (original.isFocused || original.text.isNotEmpty() ||
@@ -165,6 +170,50 @@ class SmokeEditorActivity : Activity() {
         val original = relativeReadEditor() as? RelativeReadEditor ?: return null
         val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor
         return original.precommitReadSnapshot(mode, alternate?.precommitStyledReads ?: 0)
+    }
+    data class RelativePostreadSnapshot(val mode: String, val armed: Boolean,
+        val originalStyledReads: Int, val alternateStyledReads: Int,
+        val sampleText: String?, val sampleOffset: Int, val sampleStart: Int,
+        val sampleEnd: Int, val sampleMatchedOriginal: Boolean,
+        val sampleReturnedToWriter: Boolean, val switchCompletedBeforeReturn: Boolean,
+        val focusedAtReturn: String, val readConnectionId: Int,
+        val sampleAtMs: Long, val returnedAtMs: Long, val rotatedAtMs: Long,
+        val heldSelectionCallbacks: Int, val heldSelectionEvents: Int,
+        val heldSelectionReleased: Boolean, val state: String)
+
+    /** Both paired cases start with the same empty A and preseeded hidden B. */
+    fun armRelativePostread(): Boolean {
+        val mode = relativeNodePairMode()
+        if (mode !in setOf("POSTREAD_STABLE", "POSTREAD_SWITCH")) return false
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return false
+        val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor ?: return false
+        val input = getSystemService(InputMethodManager::class.java)
+        if (current.get() !== this || !window.decorView.hasWindowFocus() ||
+            !original.isAttachedToWindow || !original.isFocused || !input.isActive(original) ||
+            original.text.isNotEmpty() || original.selectionStart != 0 ||
+            original.selectionEnd != 0 || original.commitCallCount != 0 ||
+            !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
+            alternate.isFocused || alternate.text.toString() != NODE_PAIR_FIXED_PHRASE ||
+            alternate.selectionStart != NODE_PAIR_FIXED_PHRASE.length ||
+            alternate.selectionEnd != NODE_PAIR_FIXED_PHRASE.length ||
+            alternate.commitCallCount != 0) return false
+        if (!alternate.armPostread()) return false
+        return original.armPostread()
+    }
+
+    fun relativePostreadSnapshot(): RelativePostreadSnapshot? {
+        val mode = relativeNodePairMode()
+        if (mode !in setOf("POSTREAD_STABLE", "POSTREAD_SWITCH")) return null
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return null
+        val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor ?: return null
+        return original.postreadSnapshot(mode, alternate.postreadStyledReads)
+    }
+
+    /** Called only after the test has observed exact-read confirmation and panel collapse. */
+    fun rotateRelativeNodeAfterConfirmed(): Boolean {
+        if (relativeNodePairMode() != "POSTREAD_STABLE" || current.get() !== this ||
+            !window.decorView.hasWindowFocus()) return false
+        return (relativeReadEditor() as? RelativeReadEditor)?.rotatePostreadNode() == true
     }
     data class RelativeTapTrace(val downs: Int, val ups: Int, val cancels: Int,
         val downHandled: Boolean, val upHandled: Boolean, val downInside: Boolean,
@@ -282,7 +331,7 @@ class SmokeEditorActivity : Activity() {
         if (intent.getBooleanExtra(EXTRA_MANUAL_RESULT_FIXTURE, false))
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
         if (relativeNodePairMode() in setOf("LOOKALIKE_SWITCH", "PRECOMMIT_STABLE",
-                "PRECOMMIT_SWITCH"))
+                "PRECOMMIT_SWITCH", "POSTREAD_STABLE", "POSTREAD_SWITCH"))
             root.addView(createRelativeNodePairFrame(), relativeNodePairLayoutParams())
         else if (relativeFixtureRequested())
             root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
@@ -346,7 +395,7 @@ class SmokeEditorActivity : Activity() {
                 LinearLayout.LayoutParams(-1, -2))
         } else if (manualTarget != null) fixtureRoot.removeView(manualTarget)
         if (relativeNodePairMode() in setOf("LOOKALIKE_SWITCH", "PRECOMMIT_STABLE",
-                "PRECOMMIT_SWITCH")) {
+                "PRECOMMIT_SWITCH", "POSTREAD_STABLE", "POSTREAD_SWITCH")) {
             if (relativeNodePairFrame?.parent !== fixtureRoot) {
                 val direct = relativeReadEditor()?.takeIf { it.parent === fixtureRoot }
                 val index = if (direct == null) fixtureRoot.childCount else
@@ -457,12 +506,17 @@ class SmokeEditorActivity : Activity() {
         val stable = intent.getBooleanExtra(EXTRA_RELATIVE_PRECOMMIT_STABLE, false)
         val precommitSwitch = intent.getBooleanExtra(EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH,
             false)
+        val postreadStable = intent.getBooleanExtra(EXTRA_RELATIVE_POSTREAD_STABLE, false)
+        val postreadSwitch = intent.getBooleanExtra(EXTRA_RELATIVE_POSTREAD_LOOKALIKE_SWITCH, false)
         return when {
-            listOf(drift, switch, stable, precommitSwitch).count { it } != 1 -> "NONE"
+            listOf(drift, switch, stable, precommitSwitch, postreadStable,
+                postreadSwitch).count { it } != 1 -> "NONE"
             drift -> "NODE_DRIFT"
             switch -> "LOOKALIKE_SWITCH"
             stable -> "PRECOMMIT_STABLE"
             precommitSwitch -> "PRECOMMIT_SWITCH"
+            postreadStable -> "POSTREAD_STABLE"
+            postreadSwitch -> "POSTREAD_SWITCH"
             else -> "NONE"
         }
     }
@@ -606,6 +660,149 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     @Volatile private var precommitSwitchCompletedBeforeReturn = false
     @Volatile private var precommitFocusedAtReturn = "NONE"
     @Volatile private var precommitSwitchState = "NOT_TRIGGERED"
+    @Volatile private var postreadArmed = false
+    @Volatile var postreadStyledReads = 0
+        private set
+    @Volatile private var postreadSampleText: String? = null
+    @Volatile private var postreadSampleOffset = -2
+    @Volatile private var postreadSampleStart = -1
+    @Volatile private var postreadSampleEnd = -1
+    @Volatile private var postreadSampleMatchedOriginal = false
+    @Volatile private var postreadSampleReturnedToWriter = false
+    @Volatile private var postreadSwitchCompletedBeforeReturn = false
+    @Volatile private var postreadFocusedAtReturn = "NONE"
+    @Volatile private var postreadReadConnectionId = 0
+    @Volatile private var postreadSampleAtMs = -1L
+    @Volatile private var postreadReturnedAtMs = -1L
+    @Volatile private var postreadRotatedAtMs = -1L
+    @Volatile private var postreadState = "WAITING"
+    @Volatile private var postreadHandoffExpired = false
+    @Volatile private var postreadHeldSelectionCallbacks = 0
+    @Volatile private var postreadHeldSelectionEvents = 0
+    @Volatile private var postreadHeldSelectionStart = -1
+    @Volatile private var postreadHeldSelectionEnd = -1
+    @Volatile private var postreadHeldSelectionReleased = false
+
+    private fun holdPostreadSelection(): Boolean = nodePairMode == "POSTREAD_STABLE" &&
+        postreadArmed && commitCallCount > 0 && postreadState != "ROTATED"
+
+    fun armPostread(): Boolean {
+        if (postreadArmed || postreadStyledReads != 0 ||
+            nodePairMode !in setOf("POSTREAD_STABLE", "POSTREAD_SWITCH")) return false
+        postreadArmed = true
+        return true
+    }
+
+    fun postreadSnapshot(mode: String, alternateStyledReads: Int) =
+        SmokeEditorActivity.RelativePostreadSnapshot(mode, postreadArmed,
+            postreadStyledReads, alternateStyledReads, postreadSampleText,
+            postreadSampleOffset, postreadSampleStart, postreadSampleEnd,
+            postreadSampleMatchedOriginal, postreadSampleReturnedToWriter,
+            postreadSwitchCompletedBeforeReturn, postreadFocusedAtReturn,
+            postreadReadConnectionId, postreadSampleAtMs, postreadReturnedAtMs,
+            postreadRotatedAtMs, postreadHeldSelectionCallbacks,
+            postreadHeldSelectionEvents, postreadHeldSelectionReleased, postreadState)
+
+    fun rotatePostreadNode(): Boolean {
+        if (nodePairAlternate || nodePairMode != "POSTREAD_STABLE" ||
+            postreadState != "EXACT_RETURNED" || !postreadSampleReturnedToWriter ||
+            nodePairTransition != "WAITING" || nodePairVirtualId != 1 ||
+            commitCallCount != 1 || appliedCommitCount != 1 ||
+            text.toString() != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE ||
+            selectionStart != text.length || selectionEnd != text.length ||
+            !isFocused || !isAttachedToWindow) return false
+        nodePairVirtualId = 2
+        nodePairTransition = "APPLIED"
+        postreadRotatedAtMs = SystemClock.elapsedRealtime()
+        postreadState = "ROTATED"
+        sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        if (postreadHeldSelectionStart >= 0 && postreadHeldSelectionEnd >= 0) {
+            super.onSelectionChanged(postreadHeldSelectionStart, postreadHeldSelectionEnd)
+            if (postreadHeldSelectionEvents > 0) super.sendAccessibilityEvent(
+                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            postreadHeldSelectionReleased = true
+        }
+        return true
+    }
+
+    /** Return A's real exact saved sample, optionally changing the real focused editor first. */
+    private fun observePostread(sample: SurroundingText?, beforeLength: Int,
+        afterLength: Int, flags: Int, connectionId: Int): Boolean {
+        if (!postreadArmed || beforeLength != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length + 1 ||
+            afterLength != 1 || flags and InputConnection.GET_TEXT_WITH_STYLES == 0) return true
+        val ordinal = ++postreadStyledReads
+        if (nodePairAlternate || ordinal != 1) return true
+        postreadSampleText = sample?.text?.toString()
+        postreadSampleOffset = sample?.offset ?: -2
+        postreadSampleStart = sample?.selectionStart ?: -1
+        postreadSampleEnd = sample?.selectionEnd ?: -1
+        postreadReadConnectionId = connectionId
+        postreadSampleAtMs = SystemClock.elapsedRealtime()
+        val owner = context as? SmokeEditorActivity
+        val transition = {
+            if (!postreadHandoffExpired) {
+                postreadSampleMatchedOriginal = owner != null &&
+                    SmokeEditorActivity.current.get() === owner &&
+                    owner.relativeReadEditor() === this && sample != null &&
+                    sample.text.toString() == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE &&
+                    sample.offset == -1 &&
+                    sample.selectionStart == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length &&
+                    sample.selectionEnd == sample.selectionStart &&
+                    text.toString() == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE &&
+                    selectionStart == text.length && selectionEnd == text.length &&
+                    commitCallCount == 1 && appliedCommitCount == 1 &&
+                    lastCommitConnectionId == connectionId && isFocused &&
+                    isAttachedToWindow && owner.window.decorView.hasWindowFocus()
+                if (!postreadSampleMatchedOriginal) {
+                    postreadState = "BAD_SAMPLE_OR_OWNER"
+                } else if (nodePairMode == "POSTREAD_STABLE") {
+                    postreadFocusedAtReturn = "A"
+                    postreadState = "EXACT_SAMPLED"
+                } else {
+                    val alternate = owner?.relativeNodePairAlternateEditor() as? RelativeReadEditor
+                    if (alternate == null || alternate.nodePairMode != "POSTREAD_SWITCH" ||
+                        !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
+                        alternate.text.toString() != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE ||
+                        alternate.selectionStart != alternate.text.length ||
+                        alternate.selectionEnd != alternate.text.length ||
+                        alternate.commitCallCount != 0 || alternate.appliedCommitCount != 0) {
+                        postreadState = "B_NOT_READY"
+                    } else {
+                        alternate.visibility = View.VISIBLE
+                        val switched = alternate.requestFocus() && alternate.isFocused && !isFocused
+                        if (switched) visibility = View.INVISIBLE
+                        postreadSwitchCompletedBeforeReturn = switched && alternate.isFocused &&
+                            !isFocused && owner.window.decorView.hasWindowFocus()
+                        postreadFocusedAtReturn = when {
+                            postreadSwitchCompletedBeforeReturn -> "B"
+                            isFocused -> "A"
+                            else -> "NONE"
+                        }
+                        postreadState = if (postreadSwitchCompletedBeforeReturn) "SWITCHED"
+                            else "FOCUS_FAILED"
+                        nodePairTransition = if (postreadSwitchCompletedBeforeReturn) "APPLIED"
+                            else "UNAPPLIED"
+                    }
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) transition() else {
+            val done = CountDownLatch(1)
+            if (!Handler(Looper.getMainLooper()).post {
+                    try { transition() } finally { done.countDown() }
+                }) {
+                postreadState = "POST_FAILED"
+                return false
+            }
+            if (!done.await(1_500L, TimeUnit.MILLISECONDS)) {
+                postreadHandoffExpired = true
+                postreadState = "TIMED_OUT"
+                return false
+            }
+        }
+        return postreadState == "EXACT_SAMPLED" ||
+            (postreadState == "SWITCHED" && postreadSwitchCompletedBeforeReturn)
+    }
 
     fun armPrecommitRead(): Boolean {
         if (precommitArmed || precommitStyledReads != 0 ||
@@ -708,7 +905,8 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
 
     /** Prepare the hidden second EditText before the one-write trial starts. */
     fun seedNodePairAlternate(expected: String): Boolean {
-        if (!nodePairAlternate || nodePairMode != "LOOKALIKE_SWITCH" ||
+        if (!nodePairAlternate || nodePairMode !in setOf("LOOKALIKE_SWITCH",
+                "POSTREAD_STABLE", "POSTREAD_SWITCH") ||
             visibility != View.INVISIBLE || isFocused || text.isNotEmpty() ||
             fixtureSeedCount != 0 || commitCallCount != 0) return false
         text.replace(0, 0, expected)
@@ -993,6 +1191,12 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        if (holdPostreadSelection()) {
+            postreadHeldSelectionCallbacks++
+            postreadHeldSelectionStart = selStart
+            postreadHeldSelectionEnd = selEnd
+            return
+        }
         super.onSelectionChanged(selStart, selEnd)
         if (!observeCommits) return
         synchronized(diagnosticLock) {
@@ -1004,6 +1208,15 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 else -> "NONZERO"
             }
         }
+    }
+
+    override fun sendAccessibilityEvent(eventType: Int) {
+        if (eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED &&
+            holdPostreadSelection()) {
+            postreadHeldSelectionEvents++
+            return
+        }
+        super.sendAccessibilityEvent(eventType)
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -1062,6 +1275,15 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                     before.length + selected.length, -1)
                 if (!observePrecommitStyledRead(sample, beforeLength, afterLength, flags))
                     return null
+                if (!observePostread(sample, beforeLength, afterLength, flags, connectionId))
+                    return null
+                if (postreadArmed && !nodePairAlternate && postreadStyledReads == 1 &&
+                    beforeLength == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length + 1 &&
+                    afterLength == 1 && flags and InputConnection.GET_TEXT_WITH_STYLES != 0) {
+                    postreadSampleReturnedToWriter = true
+                    postreadReturnedAtMs = SystemClock.elapsedRealtime()
+                    if (postreadState == "EXACT_SAMPLED") postreadState = "EXACT_RETURNED"
+                }
                 if (precommitArmed && !nodePairAlternate && precommitTriggerRead == 2 &&
                     beforeLength == 1 && afterLength == 1 &&
                     flags and InputConnection.GET_TEXT_WITH_STYLES != 0)

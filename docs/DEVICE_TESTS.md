@@ -1,5 +1,20 @@
 # Phase 1 device acceptance record
 
+## November 27 — Close on an exact read from the original Karrot-style editor
+
+Two independent manual Insert cases used the A35, SwiftKey and the signed test editor. Both used a saved Korean edit, an initially empty field A, and a lookalike field B preloaded with the same words and end cursor. Each case issued one write to A. B received zero writes.
+
+| Order of events | Result on the phone |
+| --- | --- |
+| A returned the exact edit and end cursor while A was still focused. The fixture held one cursor notification. | KoScribe recorded `SOURCE=EXACT_READ` and closed the result panel. The fixture then changed A’s accessibility node 161 ms after the sample returned and released the notification. The result stayed closed through the five-second check. |
+| A obtained its actual exact sample, then focus moved to B before A returned it. | KoScribe rejected the stale sample at `READ_AFTER_IPC / NODE_IDENTITY` and retained the warning. B received no reads. The late check found no second write or copy. |
+
+The positive case establishes the controlled order with a delayed cursor notification. The negative proves a stale exact sample cannot complete this transaction when the field change is visible during the final identity check. The release build keeps this experiment off. Local receipts are under `app/build/karrot-exact-read-20261127/`.
+
+Three regression cases also passed. A switch during the final pre-write read left both fields empty. A node change before the first post-write read kept the panel open after one write. An ordinary stable fixture field received the edited Korean once and closed the panel on an exact read without an artificial callback delay. Across all five taps the service counted four writes, two confirmations, two uncertainties and zero copies. Both candidate configurations passed 223 unit tests. App and fixture lint completed with zero errors (56 and 20 warnings respectively).
+
+SHA-256 for the signed candidates: fixture app `1E999D8BC366071999BA5351EE3F1C9806E8CA6C17ADAFEEC794B01154485AB3`, fixture helper `3FBC531008741B889D5FF18B6B310E86F8DA4E67D02284F9EB9E05295FC19FEB`, live app `8DCF924184D4C6C1C560142D3F6332F1AB94BD05301D9BD586C1A9365977B43E`.
+
 ## November 27 — Edited Korean appeared once in an unsent Karrot DM
 
 Andrew reported that his edited wording appeared exactly once in the message box and the KoScribe result panel stayed open. The live build recorded one successful translation, one destination capture, two precommit reads, one write request, one postcommit read and zero copies. No retry or further phone action was performed by the operator reading the diagnostics.

@@ -59,13 +59,15 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    Andrew selected a narrower dismissal rule for the empty Karrot box. A fresh
    read of the saved Korean and reported end cursor in the original field can
    close the panel after one write. A field switch before that read completes
-   should retain the warning. The earlier one-write real trial is complete.
+   retains the warning in the signed test editor.
    Andrew subsequently verified that the panel closed when the saved Korean
-   appeared once in Karrot. His next priority is direct manual Insert without
-   retapping the destination after translation. Editing Korean is optional.
-   The fresh no-retap trial passed in an empty Karrot DM. The Korean appeared
-   once, the panel closed and the service confirmed one write. Repeated use
-   across new messages remains untested on the one-use experimental build.
+   appeared once in Karrot. He also verified direct Insert without editing
+   or retapping the empty DM field. The daily configuration now allows one
+   write per fresh draft. Two fresh drafts confirmed in one service run in the
+   signed editor, with a field-switch warning between them. Repeated everyday
+   Karrot use, a reused composer after clearing it, and prefilled Karrot
+   fields remain open compatibility cases.
+   [Daily build tests](docs/DEVICE_TESTS.md#november-27-daily-build-on-the-a35).
    [No-retap result](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
    [Real DM result](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm).
    [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).

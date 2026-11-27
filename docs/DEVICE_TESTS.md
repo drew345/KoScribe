@@ -1,5 +1,24 @@
 # Phase 1 device acceptance record
 
+## November 27 daily build on the A35
+
+The daily build comes from merged source `005d4d2`. All 231 unit tests passed in each of the daily, reviewed-fixture and ordinary-review configurations. Daily app lint reported 0 errors and 56 warnings. The release build succeeded with the experimental writers disabled.
+
+Six Insert taps ran on the A35 with SwiftKey in the signed test editor. Each three-case sequence ran in one KoScribe process. The reviewed fixture uses the same per-draft policy as the daily Karrot path and substitutes the owned package as its destination. The ordinary fixture uses the daily build's ordinary manual writer.
+
+| Route and tap | What changed in the test editor | Device result |
+| --- | --- | --- |
+| Reviewed 1 | Fresh, empty field A held focus | A received the Korean once. An exact read confirmed it and the panel closed. |
+| Reviewed 2 | Focus moved from A to a lookalike B during the read after writing | A received one write and B received zero. The result stayed uncertain and the warning remained available. |
+| Reviewed 3 | Next draft opened a fresh empty field | One write confirmed by exact read. The panel closed. The three drafts together recorded three writes and zero copies. |
+| Ordinary 1 | Cursor remained in the middle of existing text | One confirmed insertion preserved the text on both sides. |
+| Ordinary 2 | Focus switched during the final editor read | Refused before writing. The receipt recorded `MANUAL_NODE_AFTER_READ`. Both fields received zero writes. |
+| Ordinary 3 | The cursor moved within the same field during the final editor read | Refused before writing with `NODE_CARET_MISMATCH`. Both fields received zero writes. |
+
+Independent review accepted all six receipts. Andrew's earlier live Karrot trial verified going directly from translation to Insert in a fresh empty DM. The signed-editor sequence above verifies multiple fresh drafts, including a new draft after an uncertain one. Repeated use in real conversations and reuse of a previously edited or cleared composer remain unmeasured. [Live no-retap result](#november-27--karrot-insert-succeeded-without-a-second-field-tap).
+
+The final signed APK was installed in place and its on-device SHA-256 matched `2C619CCBE18279765E2A1C65DEE95CCE5E4C05102EFD11A68F059405281319C4`. SwiftKey was selected. The service reported `SCOPE=KARROT_DAILY`, speech and translation enabled, automatic Insert off, no pending draft, and zero captures or writes after installation. The original signed test helper was restored and its digest matched the pre-test copy. The APK, scoped test receipts and final `installed-daily.txt` are in the ignored local archive `app/build/daily-20261127/`.
+
 ## November 27 — Karrot Insert succeeded without a second field tap
 
 Andrew went directly from the translated Korean to Insert in an initially empty Karrot DM on the A35. He reported that the Korean appeared once and the large result panel closed. The trial used build `89755438…` with SwiftKey and skipped Korean editing.

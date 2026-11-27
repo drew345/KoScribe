@@ -7,11 +7,12 @@ Read this file, `PROGRESS.md`, and the latest `SESSION_LOG.md` entry. Read
 and `docs/RESEARCH.md` when a technical decision needs its evidence.
 `PROGRESS.md` is the single source of current state; keep history concise.
 
-**Current baseline:** `main` contains the verified November 17 Android 17 daily
-build's source. Routine session sync uses `main`. Andrew paused Karrot
-compatibility work at `a634e8d` on `codex/karrot-android17`. Automatic insertion
-remains deferred. See `PROGRESS.md` for the daily build configuration and the
-recorded scope of the paused work before building, installing or testing.
+**Current baseline.** Use `main` for the daily build and routine session sync.
+On November 27 Andrew requested merging the tested Karrot manual Insert and
+ordinary-editor diagnostics into the build he carries. Karrot coverage is for
+a verified, untouched empty composer, with an explicit Insert tap and one
+write attempt per draft. Copy remains available. Automatic Insert is deferred.
+See `PROGRESS.md` for the installed build, configuration and device results.
 
 ## Work authorization and model roles
 

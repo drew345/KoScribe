@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Install the merged daily build for everyday use
+
+At Andrew's request, merged the tested empty-Karrot writer and ordinary Insert diagnostics into local `main`, including the accepted Korean prompt changes. The daily configuration gives each fresh draft its own guarded write attempt. All 231 unit tests and six signed-editor A35 cases passed independent review. Installed the signed daily APK (`2C619CCB…`) in place, verified speech, translation, SwiftKey and idle status, and restored the pre-test helper. Kept signed rollback APKs and the unmerged `codex/karrot-insertion` experiment. Removed three fully merged local branch names. [Build and device record](docs/DEVICE_TESTS.md#november-27-daily-build-on-the-a35).
+
 ## 2026-11-27 — Assess outside feedback on manual Insert
 
 Compared the source review with the daily implementation and the November 21 Karrot and Instagram device records. Recorded a manual precommit session check and per-tap diagnostics as proposals. The paired lookalike-field timing test remains the paused Karrot follow-up. This review used existing evidence.

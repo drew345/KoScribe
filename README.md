@@ -3,7 +3,14 @@
 Personal Android dictation app: speak English and insert natural Korean into
 the focused text field, while continuing to use Microsoft SwiftKey.
 
-**Status: Bounded Phase 1 and Phase 2 gates passed on A35; Phase 3 Korean translation is in device testing.**
+**Daily workflow.** With SwiftKey showing in the intended field, open Ko,
+choose 요 or 반말, dictate, then tap Stop and Confirm & translate. You can
+edit the Korean or tap Insert directly. In a freshly opened empty Karrot DM,
+Andrew verified direct Insert without tapping the message box a second time.
+If KoScribe cannot confirm a write, check the message box before pasting.
+The daily build configuration and supported cases are in [PROGRESS.md](PROGRESS.md).
+
+**Earlier acceptance.**
 Fixed Korean insertion passed in empty KakaoTalk, Google Messages and Instagram
 fields. Synthetic checks cover preservation of surrounding text, selected-text
 refusal, uncertain commits without retries, editable review, and dismissal after

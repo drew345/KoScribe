@@ -2,11 +2,15 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
-## November 27 — Karrot and manual Insert integration
+## November 27 daily build on the A35
 
-The installed test build at this checkpoint is `89755438…`. In an empty Karrot DM Andrew went straight from the approved translation to Insert. The Korean appeared once, KoScribe confirmed by exact read at 42 ms and the panel closed. The single-use trial is spent. Andrew has requested a daily build with these improvements and per-tap diagnostics. [Karrot device evidence](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
+The A35 has the signed daily APK from source `005d4d2` on local `main`. The installed SHA-256 is `2C619CCBE18279765E2A1C65DEE95CCE5E4C05102EFD11A68F059405281319C4`. The app reports speech and translation enabled, manual Insert enabled through REVIEW, and automatic Insert off. Both November 25 Korean prompt refinements are included. The build command is `.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true`. These flags select daily Karrot handling. Use the original signer for in-place Android updates.
 
-The earlier manual branch verified two stable writes, two changed-field refusals and one moved-cursor refusal in the signed editor. Its one Karrot refusal stopped before writing because the node exposed neither focus nor editability. Detailed investigation checkpoints are `e6d3af9` (generic diagnostics) and `97a81cf` (Karrot).
+In a fresh empty Karrot DM, Andrew went straight from translation to Insert on the preceding trial build. The Korean appeared once and the panel closed. The daily build allows one write per fresh draft. In one run in the signed editor, two fresh drafts confirmed with an uncertain field-switch case between them. For ordinary editors, the stable mid-text insertion preserved both sides. Changing field or moving the cursor during the final read stopped the write. All six A35 checks and 231 unit tests passed. [Daily device evidence and remaining coverage](docs/DEVICE_TESTS.md#november-27-daily-build-on-the-a35).
+
+For a problem with Insert, open KoScribe → **Advanced & diagnostics** → **Refresh diagnostic codes**. The last eight taps are kept in memory with the route, first failing check, write request and outcome. These receipts contain no message text. After an uncertain write, inspect the destination before using Copy & close.
+
+The installed APK is archived locally at `app/build/daily-20261127/koscribe-daily.apk`. Signed rollback copies are alongside it at `previous-daily.apk` (November 25) and `previous-karrot-test.apk` (the no-retap trial). The merged feature checkpoints `e6d3af9` and `97a81cf` are in main's history. The older, unmerged `codex/karrot-insertion` branch remains saved.
 
 ## Earlier daily builds
 
@@ -14,7 +18,7 @@ The earlier manual branch verified two stable writes, two changed-field refusals
 
 Andrew approved a 반말-only preference to leave the first-person subject implicit when the actor is clear and keep it when it carries emphasis or distinguishes who does which task. The independent review and all 163 unit tests passed.
 
-The updated daily build is installed on the A35. SHA-256 `A4A741AEA32F6057A4A3EE40C50CDB9395CF389BEDD9422C8B51E9EBC629EDA2` verified. All five matched 반말 reruns succeeded. The four everyday cases left the first person implicit, including case 1, which used 나 in the baseline. The split-task case kept 내가 and produced the same wording as its baseline. The service ended idle with zero destination captures or commits. SwiftKey was verified and the helper was removed. The immediately previous signed APK is available at `app/build/pronoun-check-20261125/koscribe-pronoun-update.apk`.
+The November 25 build was installed on the A35. SHA-256 `A4A741AEA32F6057A4A3EE40C50CDB9395CF389BEDD9422C8B51E9EBC629EDA2` verified. All five matched 반말 reruns succeeded. The four everyday cases left the first person implicit, including case 1, which used 나 in the baseline. The split-task case kept 내가 and produced the same wording as its baseline. The service ended idle with zero destination captures or commits. SwiftKey was verified and the helper was removed. The immediately previous signed APK is available at `app/build/pronoun-check-20261125/koscribe-pronoun-update.apk`.
 
 ## Recipient references in Korean, November 25
 
@@ -28,11 +32,11 @@ Five 반말 baseline translations also succeeded on the recipient-reference buil
 
 Seven separate 요 translations ran on the hash-verified daily APK with the current prompt and gpt-6-luna at xhigh. All seven requests succeeded. The first four results omitted 당신. Two of the three follow-up results used it, reproducing the wording Andrew reported. The test used the owned Test message screen, made zero destination captures and commits, and ended with no pending draft. The temporary helper was removed.
 
-## Daily build source on main
+## November 17 daily build source
 
 Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35 ran that APK until the November 25 prompt update. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. On November 22, the rebuild from main passed all 163 unit tests and matched every payload entry in the archived signed APK. [Daily build acceptance](docs/DEVICE_TESTS.md).
 
-To build the daily configuration from main, run `.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true`. The plain Gradle build uses the project's conservative debug defaults. For an in-place update, use the existing KoScribe signer through the local signing workflow and verify the resulting APK before installing. The archived daily APK is `correction-live-review-verified-signer.apk` in the insertion-regression worktree's ignored `app/build/insertion-regression-20261117/` directory.
+The November 22 rebuild used the REVIEW, speech and translation flags with the original signer. The archived daily APK is `correction-live-review-verified-signer.apk` in the insertion-regression worktree's ignored `app/build/insertion-regression-20261117/` directory.
 
 Routine session sync uses `main`. The [November 21 Karrot handoff](https://github.com/drew345/KoScribe/blob/a634e8d64890feaf9f56e56387cd52979b18dc4b/PROGRESS.md) is the starting point for the November 27 measurements above.
 

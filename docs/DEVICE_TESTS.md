@@ -1,5 +1,13 @@
 # Phase 1 device acceptance record
 
+## November 27 — Edited Korean appeared once in an unsent Karrot DM
+
+Andrew reported that his edited wording appeared exactly once in the message box and the KoScribe result panel stayed open. The live build recorded one successful translation, one destination capture, two precommit reads, one write request, one postcommit read and zero copies. No retry or further phone action was performed by the operator reading the diagnostics.
+
+The postcommit read returned at 32 ms after dispatch. At 41 ms KoScribe classified it as an exact match for the saved Korean with a collapsed caret at the end. While handling a text-change event at 58 ms, its focused-node identity check failed at `EVENT_AFTER_SOURCE / NODE_IDENTITY`. The service recorded `CONFIRMATION_SOURCE=NONE` and ended in `UNCERTAIN`. An exact read had arrived before the identity failure, but no qualifying caret callback or selection event had completed confirmation. This sequence explains the retained panel. It does not establish whether Karrot recreated the same field's node or moved focus. The one real write for this build was consumed. The experimental APK stayed installed.
+
+The scoped service receipts are in `app/build/karrot-reviewed-insert-20261127/karrot-after.txt`. The visible result is Andrew's observation. The diagnostics contain no message text.
+
 ## November 27 — Reviewed Korean through the normal Insert button
 
 Each case ran separately on the A35 with SwiftKey and the signed test editor. In each, the helper opened the normal 요 flow, saved `수정했어요🙂 지금 출발해요.` with Done and tapped the result panel’s Insert button once. The fixture build used a local sample for English and Korean. No translation API call was needed.

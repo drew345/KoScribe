@@ -2,7 +2,7 @@
 
 ## 2026-11-27 — Test the saved Korean from the result panel
 
-Added an isolated reviewed-Korean mode to the normal manual Insert button. Independent review covered the two empty reads, final identity check, saved-draft ownership, terminal warning and durable one-write limit for the real trial. Three separate fixture tests on the A35 passed. Installed the live speech/translation build in place for Andrew’s one unsent Karrot test and verified its idle receipt and zero writes. His observation is pending. [Receipts and hashes](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
+Added an isolated reviewed-Korean mode to the normal manual Insert button. Three fixture tests on the A35 passed. On the live build Andrew saw his saved edit appear once in an unsent Karrot DM. One write request produced an exact read with the caret at the end at 41 ms. The focused-node check failed at 58 ms during a text-change event. KoScribe kept the panel open, with zero copies. Left the experimental build installed. [Real DM receipt](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm) and [fixture receipts and hashes](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
 
 ## 2026-11-27 — Verify the empty-field switch before a write
 

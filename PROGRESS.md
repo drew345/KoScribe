@@ -2,11 +2,11 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
-## November 27 — Live Karrot build installed for one reviewed Korean Insert
+## November 27 — Edited Korean reached Karrot once
 
 The A35 is running the experimental speech and translation APK (`7441B1AA…`) on this branch. The Korean prompt matches the November 25 build. The normal result-panel Insert uses the saved Korean in a verified, untouched empty Karrot field. The experiment permits a single real write request across app restarts. Copy remains explicit. The generic manual path still serves other apps. Release keeps the experiment off.
 
-Three separately observed tests of that button passed in the signed editor. A stable field received the edited Korean once. A post-write node replacement retained the draft and warning. A field switch during the second empty read refused before any write. The live app and preceding helper were verified by hash on the A35, with SwiftKey selected, the draft idle and zero captures or write requests. Andrew has the steps for one unsent real DM with his own wording and edit. Its visible result and service receipt are pending. Leave the experimental build installed at his request. [Device results](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
+Three signed-editor tests passed. In the subsequent unsent Karrot trial, Andrew saw his edited Korean appear once and the KoScribe panel stay open. The service requested one write and zero copies. It matched the saved wording and end caret at 41 ms, then lost focused-node identity during a text-change event at 58 ms. It kept the draft in terminal uncertainty. The real write allowance is spent. The experimental build remains installed at Andrew’s request. [Real DM receipt](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm) and [fixture results](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
 
 ## November 27 — Field switch on the final read before writing
 

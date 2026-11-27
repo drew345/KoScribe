@@ -54,7 +54,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
    The November 27 reviewed-Korean experiment passed the normal result panel’s
    saved-edit, post-write warning and pre-write field-switch tests on the A35.
-   The next measurement uses one unsent Karrot DM with Andrew’s own saved edit.
+   Andrew then saw his own edited Korean appear once in an unsent Karrot DM.
+   An exact read with an end caret preceded a focused-node mismatch by 17 ms.
+   Investigate that ordering in the signed editor if automatic panel dismissal
+   is pursued. The one-write real trial is complete.
+   [Real DM result](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm).
    [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
    On November 19 Andrew selected the empty Karrot composer for the next
    compatibility experiment. The Android 17 port and its five owned

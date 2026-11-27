@@ -1,5 +1,27 @@
 # Session log
 
+## 2026-11-27 — Assess outside feedback on manual Insert
+
+Compared the source review with the daily implementation and the November 21 Karrot and Instagram device records. Recorded a manual precommit session check and per-tap diagnostics as proposals. The paired lookalike-field timing test remains the paused Karrot follow-up. This review used existing evidence.
+
+## 2026-11-25 — Implement and check the 반말 first-person rule
+
+Andrew approved the 반말-only first-person guidance. Independent review and 163 unit tests passed. Installed the signed daily update in place and reran the same five inputs through KoScribe. All four everyday results left the speaker implicit. The split-task result kept 내가 and matched its baseline wording. Verified the installed APK and SwiftKey, removed the helper, and checked that the service ended idle with zero destination captures or commits. Preserved the previous signed build for rollback.
+
+## 2026-11-25 — Check first-person subjects in 반말
+
+Ran five separate translations on the installed daily update. The first everyday case included 나, the next three left the speaker implicit, and the split-task case used 내가. All five succeeded. The temporary helper was removed, and the app ended idle with zero destination captures or commits.
+
+## 2026-11-25 — Install and verify the Korean pronoun prompt update
+
+Andrew approved the shared recipient-reference rules and the 요-specific address guidance. Independent source review and all 163 unit tests passed. The signed daily update matched the installed signer and was installed in place. All three comparison sentences translated successfully in 요, with the recipient implicit in each result. The helper was removed and the service ended idle with zero captures or commits. Verified the installed APK and preserved the previous signed daily build for rollback.
+
+## 2026-11-25 — Check Korean pronoun choice on the daily build
+
+Ran Andrew's four examples separately in 요 through the installed app and returned the exact Korean in chat. The unchanged daily APK recorded four successful translations, zero destination captures or commits, and no pending draft. None of the four results used 당신. The temporary owned-UI helper was removed and SwiftKey remained selected.
+
+Three follow-up 요 requests also succeeded on the same APK. Cases 1 and 3 used 당신, reproducing the reported wording. The service recorded seven successful requests across both runs, zero destination captures or commits, and no pending draft. The helper was removed after the follow-up run.
+
 ## 2026-11-22 — Bring the verified daily APK source into main
 
 Andrew selected main for the working phone build and routine session sync, with Karrot experiments on a separate branch. Merged the verified Android 17 daily app and build source, preserved both branches' session records and documented the daily build flags. All 163 unit tests passed from main. Every payload entry in the rebuilt APK matched the archived daily APK. The phone's last verified APK remains the November 17 build checked on November 21. The Karrot pause checkpoint is `a634e8d` on `codex/karrot-android17`.

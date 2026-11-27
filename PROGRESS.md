@@ -1,10 +1,30 @@
 # Current progress
 
-Updated: 2026-11-22 (Asia/Seoul).
+Updated: 2026-11-27 (Asia/Seoul).
+
+November 27 source review identified two proposals for manual Insert: recheck the input session after the precommit read and record the first failed check per tap. See [compatibility backlog item 6](CHANGES_PROPOSED_FOR_LATER.md). The latest phone results remain those recorded below.
+
+## First-person subjects in 반말, November 25
+
+Andrew approved a 반말-only preference to leave the first-person subject implicit when the actor is clear and keep it when it carries emphasis or distinguishes who does which task. The independent review and all 163 unit tests passed.
+
+The updated daily build is installed on the A35. SHA-256 `A4A741AEA32F6057A4A3EE40C50CDB9395CF389BEDD9422C8B51E9EBC629EDA2` verified. All five matched 반말 reruns succeeded. The four everyday cases left the first person implicit, including case 1, which used 나 in the baseline. The split-task case kept 내가 and produced the same wording as its baseline. The service ended idle with zero destination captures or commits. SwiftKey was verified and the helper was removed. The immediately previous signed APK is available at `app/build/pronoun-check-20261125/koscribe-pronoun-update.apk`.
+
+## Recipient references in Korean, November 25
+
+Andrew approved guidance to leave the recipient implicit when clear, rephrase when needed, use names and titles supplied for the recipient, and avoid 당신 for ordinary English second-person references. The 요 rule also avoids 너, 네, and 너의 as forms of address. Independent review and all 163 unit tests passed.
+
+The recipient-reference build was installed on the A35 for this check. Its verified SHA-256 was `6E48C10DC484E01B36F619F85878C81A16F63275ABA293CA375149ECFD25E870`. The three follow-up examples all succeeded in 요, with the recipient implicit in every result. The run recorded zero destination captures or commits and ended with no pending draft. SwiftKey remains selected and the temporary helper was removed. The prior signed APK is available for rollback at `app/build/pronoun-check-20261125/original-daily.apk`.
+
+Five 반말 baseline translations also succeeded on the recipient-reference build. KoScribe used explicit 나 in one of four everyday cases and omitted the first-person subject in the other three. It used 내가 in the separate split-task case. The requested baseline used the owned editor and ended idle with zero destination captures or commits.
+
+## Korean translation wording check, November 25
+
+Seven separate 요 translations ran on the hash-verified daily APK with the current prompt and gpt-6-luna at xhigh. All seven requests succeeded. The first four results omitted 당신. Two of the three follow-up results used it, reproducing the wording Andrew reported. The test used the owned Test message screen, made zero destination captures and commits, and ended with no pending draft. The temporary helper was removed.
 
 ## Daily build source on main
 
-Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35's installed APK was last checked on November 21. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. On November 22, the rebuild from main passed all 163 unit tests and matched every payload entry in the archived signed APK. [Daily build acceptance](docs/DEVICE_TESTS.md).
+Main contains the app and build source for the verified November 17 Android 17 daily APK. The build source checkpoint is the Android 17 correction at `1594a00`. The source tree at `1c20a15` adds the KakaoTalk result in the project notes. The A35 ran that APK until the November 25 prompt update. Its SHA-256 was `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`. No phone installation is needed for the source promotion. On November 22, the rebuild from main passed all 163 unit tests and matched every payload entry in the archived signed APK. [Daily build acceptance](docs/DEVICE_TESTS.md).
 
 To build the daily configuration from main, run `.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true`. The plain Gradle build uses the project's conservative debug defaults. For an in-place update, use the existing KoScribe signer through the local signing workflow and verify the resulting APK before installing. The archived daily APK is `correction-live-review-verified-signer.apk` in the insertion-regression worktree's ignored `app/build/insertion-regression-20261117/` directory.
 
@@ -46,7 +66,7 @@ the test helper was removed, and the service was idle. The active worktree
 device state. Insertion in real Karrot and the previously blocked cleared
 field remain open.
 
-## Current: Android 17 Insert correction installed
+## Android 17 Insert correction
 
 The all-app refusal was reproduced in the controlled editor and traced to
 Android17 adding an accessibility suggestion flag to EditorInfo while the node
@@ -54,7 +74,7 @@ retains its original type. The narrow compatibility correction is on
 `codex/insertion-regression`, checkpoint `1594a00726d27c3557e4c44a69ddcf0dd71387c3`.
 See [its current state and evidence](https://github.com/drew345/KoScribe/blob/codex/insertion-regression/PROGRESS.md).
 
-The corrected normal speech/translation APK is installed and hash-verified:
+The November 17 correction's normal speech/translation APK was installed and hash-verified:
 `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
 Controlled insertion/preservation/refusal/terminality checks passed; both app
 variants passed163 unit tests. SwiftKey and app data are preserved, original

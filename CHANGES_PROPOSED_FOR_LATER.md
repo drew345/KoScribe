@@ -61,6 +61,16 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    destination evidence; a blinking cursor alone is not sufficient reason to
    remove the safeguards.
 
+   November 27 review proposals: test whether manual Insert still observes the
+   same served input session and focused field immediately after its precommit
+   editor read. Consider recording the first failed check and whether a write
+   was requested for each manual tap, using fixed codes and existing observations.
+   OpenAI dot is the first undiagnosed destination. For Instagram comments,
+   a longer passive observation could establish whether focus ever returns
+   without a tap. On November 27 the paired Karrot timing test found that the
+   switched input session was reported 37 ms after the identity check stopped;
+   see `2d52d00` on `codex/karrot-android17`.
+
    November5 source research verified ThumbFree's same-input-session virtual-field
    tests, a useful future adapter test reference. Its noneditable-host fallback
    and contextual postcheck are weaker than KoScribe's current destination/caret

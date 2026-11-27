@@ -1,5 +1,18 @@
 # Phase 1 device acceptance record
 
+## November 27 — Input-session timing at the first node mismatch
+
+Ran `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately on the A35 with SwiftKey, using the API-free, signed-fixture-only writer rebuilt from `a634e8d` (timing source `ad98525`). Times below are measured on the writer's clock from its single write request in each case.
+
+| Fixture transition | First node mismatch | Input session at that instant | First input finish / start within five seconds |
+| --- | ---: | --- | --- |
+| Original field replaces its accessibility node | 38 ms | Generation 11, still started, same EditorInfo | Neither observed |
+| Different lookalike field takes focus | 19 ms | Generation 21, still started, same EditorInfo | Both at 56 ms, generation 21 to 22, 37 ms after the mismatch |
+
+Both receipts reported `READ_BEFORE_IPC / NODE_IDENTITY` and terminal `UNCERTAIN`. The failed check preceded the post-write text read. The fixture independently recorded one applied write in the original field, exact result text, and the caret at its end. In the first run the original field kept its input connection. In the second its connection closed and the alternate became active. The alternate had been preloaded with the same text and caret and received zero writes. Both runs recorded `NODE_IDENTITY_OBSERVED` and preserved the same attempt, focused fixture window, and expected active field through the full observation period. In the switch case both callbacks share a millisecond timestamp.
+
+Writer and helper SHA-256 were `EAB23D01A9905D91C27F25B237CACC65C767841FD135EF78F32F9C411608545F` and `491340B82BC7ACF6BDA11B3D252F1E41769927BB660FF0536BE7134E2C84F0D7`. Build verification passed 215 unit tests, app lint (zero errors, 56 warnings) and helper lint (zero errors, 20 warnings). The code-only run receipts are stored locally under `app/build/node-timing-20261127/`. After the tests, the preceding manual-diagnostics app (`5BD2186A…`) and helper (`585EB6AA…`) were restored in place and verified by full hash. SwiftKey remained selected and KoScribe was idle.
+
 ## November 21 — Karrot daily Insert before and after a field tap
 
 Andrew saw SwiftKey stay visible after review. He first went directly to Insert. In a later attempt he tapped back into the Karrot DM field before Insert and saw “Could not verify this editor.”

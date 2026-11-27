@@ -65,9 +65,12 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    and the focused accessibility node failed its identity check at 62 ms.
    The signed editor reproduced the same node-identity refusal for both a
    changed virtual node and a real switch to a lookalike field. The later
-   input-session generation changed only in the switch case. Andrew paused the
-   investigation on November 21. The signed-editor timing check at `ad98525`
-   awaits helper validation and the paired phone runs if he resumes.
+   input-session generation changed only in the switch case. On November 27
+   the paired timing tests showed that Android still reported the original
+   input session at the first mismatch in both cases. In the switch case the
+   new start arrived 37 ms after refusal. Confirming through a replaced node
+   still needs evidence that distinguishes the actual destination at decision time.
+   [Timing measurements](docs/DEVICE_TESTS.md#november-27--input-session-timing-at-the-first-node-mismatch).
    Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
    The November 21 Instagram comment result is recorded below. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).

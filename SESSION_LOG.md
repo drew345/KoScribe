@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Run both signed-editor timing cases
+
+Rebuilt `a634e8d` from the saved branch. All 215 unit tests passed. App and helper lint completed with zero errors. In the original field with a replaced accessibility node, KoScribe saw a mismatch at 38 ms and no input start or finish through five seconds. In the lookalike-field switch, the mismatch occurred at 19 ms. Android reported the original session finish and the new start at 56 ms. Each run applied one write to the original, with the exact text and end caret, and reached terminal uncertainty. Both full-window receipts were independently checked. Restored both previous manual-diagnostics APKs in place and verified the idle service and SwiftKey.
+
 ## 2026-11-21 — Andrew paused the KoScribe compatibility investigation
 
 Rechecked the connected A35. Its installed APK exactly matched the verified daily build, SwiftKey was selected, the test helper was absent and the service had no pending draft. The daily Instagram comment workaround and the two experimental Karrot deliveries are recorded. Karrot destination confirmation remains open. The signed-editor timing comparison is saved at `ad98525` for a future restart at Andrew’s request. [Pause handoff](PROGRESS.md#investigation-paused-at-andrews-request-november-21).

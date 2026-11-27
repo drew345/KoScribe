@@ -1,6 +1,12 @@
 # Current progress
 
-Updated: 2026-11-21 (Asia/Seoul).
+Updated: 2026-11-27 (Asia/Seoul).
+
+## November 27 — Input-session timing in the signed editor
+
+Both timing tests from `ad98525` ran on the A35 with SwiftKey after Andrew resumed the saved branch. In each, the original field received exactly one write and the caret reached the end. At the first node-identity mismatch, Android still reported the captured input session as started and the same EditorInfo object in both cases. The session changed only in the real field switch, 37 ms after the mismatch. The same-field test saw no input start or finish within the five-second window. Unchanged session metadata at that decision cannot confirm delivery to the same field. The existing terminal uncertainty rule remains in effect.
+
+The phone is back on the November 27 manual-diagnostics build and its helper, both verified by hash, with SwiftKey selected and the draft idle. The November 21 pause notes below describe the starting checkpoint. [Timing and fixture evidence](docs/DEVICE_TESTS.md#november-27--input-session-timing-at-the-first-node-mismatch).
 
 ## Investigation paused at Andrew’s request, November 21
 

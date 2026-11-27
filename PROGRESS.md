@@ -2,6 +2,10 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
+## November 27 — Field switch on the final read before writing
+
+The unchanged-field control and the mid-read switch both passed on the A35 in the signed test editor. The control confirmed one write to A with the caret at the end. In the switch case, B took focus before A returned its empty sample. KoScribe refused on the changed accessibility node while the keyboard session still reported generation 21 and the original EditorInfo. Both fields received zero writes and the prepared result remained available. The A35 is back on the hash-verified manual-diagnostics build and helper with SwiftKey selected. [Precommit test evidence](docs/DEVICE_TESTS.md#november-27--switching-empty-fields-before-a-karrot-style-insert).
+
 ## November 27 — Input-session timing in the signed editor
 
 Both timing tests from `ad98525` ran on the A35 with SwiftKey after Andrew resumed the saved branch. In each, the original field received exactly one write and the caret reached the end. At the first node-identity mismatch, Android still reported the captured input session as started and the same EditorInfo object in both cases. The session changed only in the real field switch, 37 ms after the mismatch. The same-field test saw no input start or finish within the five-second window. Unchanged session metadata at that decision cannot confirm delivery to the same field. The existing terminal uncertainty rule remains in effect.

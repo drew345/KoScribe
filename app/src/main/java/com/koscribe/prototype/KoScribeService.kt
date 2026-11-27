@@ -6649,9 +6649,17 @@ class KoScribeService : AccessibilityService() {
                     it.result == result
             } == null) return
         transaction.relative?.let { frame ->
-            val second = if (sameFreshHost(transaction)) relativeEmptyInsert.read(frame, 1, 1, precommit = true) else null
-            if (!sameFreshHost(transaction) || !frame.proof.reserve(relativeEmptyEvidence.current(), second,
-                    SystemClock.uptimeMillis())) {
+            val hostBeforeRead = sameFreshHost(transaction)
+            val second = if (hostBeforeRead) relativeEmptyInsert.read(frame, 1, 1, precommit = true) else null
+            val hostAfterRead = sameFreshHost(transaction)
+            val reserved = hostAfterRead && frame.proof.reserve(relativeEmptyEvidence.current(), second,
+                SystemClock.uptimeMillis())
+            if (!reserved) {
+                relativeEmptyInsert.notePrecommitDecision(frame, "SERVICE_PRECOMMIT", when {
+                    !hostBeforeRead -> "HOST_BEFORE_READ"
+                    !hostAfterRead -> "HOST_AFTER_READ"
+                    else -> "PROOF_RESERVE"
+                })
                 endFreshProof(transaction)
                 freshDestination = null
                 relativeEmptyInsert.record("REFUSED", "PRECOMMIT", frame)
@@ -6715,6 +6723,9 @@ class KoScribeService : AccessibilityService() {
             unboundDraft.current()?.let { it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                 it.result == result } != true ||
             transaction.relative?.proof?.commitAuthorized(SystemClock.uptimeMillis()) == false) {
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT", "PRECONDITION")
+            }
             endFreshProof(transaction)
             if (freshDestination === transaction) freshDestination = null
             return refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED")
@@ -6722,6 +6733,9 @@ class KoScribeService : AccessibilityService() {
         // The guard has consumed the attempt before any editor IPC. No later tap can
         // get another Insert for this draft, even if the IPC throws or proves nothing.
         if (!unboundDraft.markAttempted(transaction.draftId)) {
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT", "DRAFT_CHANGED")
+            }
             endFreshProof(transaction)
             freshDestination = null
             resetFreshComposition()

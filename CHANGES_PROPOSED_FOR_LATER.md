@@ -71,6 +71,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    new start arrived 37 ms after refusal. Confirming through a replaced node
    still needs evidence that distinguishes the actual destination at decision time.
    [Timing measurements](docs/DEVICE_TESTS.md#november-27--input-session-timing-at-the-first-node-mismatch).
+   A separate precommit test on November 27 switched between two empty fields
+   during the final read. The existing node check refused before writing even
+   with the original keyboard session still reported. The unchanged-field
+   control confirmed one write.
+   [Precommit results](docs/DEVICE_TESTS.md#november-27--switching-empty-fields-before-a-karrot-style-insert).
    Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
    The November 21 Instagram comment result is recorded below. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
    [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).

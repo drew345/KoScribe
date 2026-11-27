@@ -55,6 +55,10 @@ class SmokeEditorActivity : Activity() {
             "com.koscribe.smoke.RELATIVE_POSTCOMMIT_NODE_DRIFT"
         const val EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH =
             "com.koscribe.smoke.RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH"
+        const val EXTRA_RELATIVE_PRECOMMIT_STABLE =
+            "com.koscribe.smoke.RELATIVE_PRECOMMIT_STABLE"
+        const val EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH =
+            "com.koscribe.smoke.RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH"
         const val NODE_PAIR_FIXED_PHRASE = "수정했어요🙂 지금 출발해요."
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
@@ -125,6 +129,42 @@ class SmokeEditorActivity : Activity() {
         val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor
         return RelativeNodePairSnapshot(mode, original.nodePairTransitionState(),
             original.nodePairFieldSnapshot(), alternate?.nodePairFieldSnapshot())
+    }
+    data class RelativePrecommitReadSnapshot(val mode: String, val armed: Boolean,
+        val originalStyledReads: Int, val alternateStyledReads: Int, val triggerRead: Int,
+        val sampleText: String?, val sampleOffset: Int, val sampleStart: Int,
+        val sampleEnd: Int, val sampleMatchedOriginal: Boolean,
+        val sampleReturnedToWriter: Boolean, val switchCompletedBeforeReturn: Boolean,
+        val focusedAtReturn: String,
+        val switchState: String)
+
+    /** Arm only after the real masked A field is served and the fixture is idle. */
+    fun armRelativePrecommitRead(): Boolean {
+        val mode = relativeNodePairMode()
+        if (mode !in setOf("PRECOMMIT_STABLE", "PRECOMMIT_SWITCH")) return false
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return false
+        val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor
+        val input = getSystemService(InputMethodManager::class.java)
+        if (current.get() !== this || !window.decorView.hasWindowFocus() ||
+            !original.isAttachedToWindow || !original.isFocused || !input.isActive(original) ||
+            original.text.isNotEmpty() || original.selectionStart != 0 ||
+            original.selectionEnd != 0 || original.commitCallCount != 0 ||
+            (alternate == null ||
+                !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
+                alternate.isFocused || alternate.text.isNotEmpty() ||
+                alternate.selectionStart != 0 || alternate.selectionEnd != 0 ||
+                alternate.commitCallCount != 0)) return false
+        if (alternate != null && !alternate.armPrecommitRead()) return false
+        return original.armPrecommitRead()
+    }
+
+    /** Fixture-process oracle only; never exposed to KoScribe. */
+    fun relativePrecommitReadSnapshot(): RelativePrecommitReadSnapshot? {
+        val mode = relativeNodePairMode()
+        if (mode !in setOf("PRECOMMIT_STABLE", "PRECOMMIT_SWITCH")) return null
+        val original = relativeReadEditor() as? RelativeReadEditor ?: return null
+        val alternate = relativeNodePairAlternateEditor() as? RelativeReadEditor
+        return original.precommitReadSnapshot(mode, alternate?.precommitStyledReads ?: 0)
     }
     data class RelativeTapTrace(val downs: Int, val ups: Int, val cancels: Int,
         val downHandled: Boolean, val upHandled: Boolean, val downInside: Boolean,
@@ -241,7 +281,8 @@ class SmokeEditorActivity : Activity() {
         }
         if (intent.getBooleanExtra(EXTRA_MANUAL_RESULT_FIXTURE, false))
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
-        if (relativeNodePairMode() == "LOOKALIKE_SWITCH")
+        if (relativeNodePairMode() in setOf("LOOKALIKE_SWITCH", "PRECOMMIT_STABLE",
+                "PRECOMMIT_SWITCH"))
             root.addView(createRelativeNodePairFrame(), relativeNodePairLayoutParams())
         else if (relativeFixtureRequested())
             root.addView(relativeReadField(), LinearLayout.LayoutParams(-1, -2))
@@ -304,7 +345,8 @@ class SmokeEditorActivity : Activity() {
             if (manualTarget == null) fixtureRoot.addView(manualResultTargetField(),
                 LinearLayout.LayoutParams(-1, -2))
         } else if (manualTarget != null) fixtureRoot.removeView(manualTarget)
-        if (relativeNodePairMode() == "LOOKALIKE_SWITCH") {
+        if (relativeNodePairMode() in setOf("LOOKALIKE_SWITCH", "PRECOMMIT_STABLE",
+                "PRECOMMIT_SWITCH")) {
             if (relativeNodePairFrame?.parent !== fixtureRoot) {
                 val direct = relativeReadEditor()?.takeIf { it.parent === fixtureRoot }
                 val index = if (direct == null) fixtureRoot.childCount else
@@ -412,9 +454,15 @@ class SmokeEditorActivity : Activity() {
         if (!relativeInsertFixture()) return "NONE"
         val drift = intent.getBooleanExtra(EXTRA_RELATIVE_POSTCOMMIT_NODE_DRIFT, false)
         val switch = intent.getBooleanExtra(EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH, false)
+        val stable = intent.getBooleanExtra(EXTRA_RELATIVE_PRECOMMIT_STABLE, false)
+        val precommitSwitch = intent.getBooleanExtra(EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH,
+            false)
         return when {
-            drift && !switch -> "NODE_DRIFT"
-            switch && !drift -> "LOOKALIKE_SWITCH"
+            listOf(drift, switch, stable, precommitSwitch).count { it } != 1 -> "NONE"
+            drift -> "NODE_DRIFT"
+            switch -> "LOOKALIKE_SWITCH"
+            stable -> "PRECOMMIT_STABLE"
+            precommitSwitch -> "PRECOMMIT_SWITCH"
             else -> "NONE"
         }
     }
@@ -445,7 +493,7 @@ class SmokeEditorActivity : Activity() {
     }
 
     private fun relativeNodePairAlternateField(): EditText = RelativeReadEditor(this, true,
-        false, false, false, "LOOKALIKE_SWITCH", true).apply {
+        false, false, false, relativeNodePairMode(), true).apply {
         id = R.id.local_relative_node_pair_alternate_editor
         hint = "Synthetic paired editor"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -545,6 +593,103 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     @Volatile private var currentConnectionId = 0
     @Volatile private var lastCommitConnectionId = 0
     @Volatile private var fixtureSeedCount = 0
+    @Volatile private var precommitArmed = false
+    @Volatile var precommitStyledReads = 0
+        private set
+    @Volatile private var precommitTriggerRead = 0
+    @Volatile private var precommitSampleText: String? = null
+    @Volatile private var precommitSampleOffset = -2
+    @Volatile private var precommitSampleStart = -1
+    @Volatile private var precommitSampleEnd = -1
+    @Volatile private var precommitSampleMatchedOriginal = false
+    @Volatile private var precommitSampleReturnedToWriter = false
+    @Volatile private var precommitSwitchCompletedBeforeReturn = false
+    @Volatile private var precommitFocusedAtReturn = "NONE"
+    @Volatile private var precommitSwitchState = "NOT_TRIGGERED"
+
+    fun armPrecommitRead(): Boolean {
+        if (precommitArmed || precommitStyledReads != 0 ||
+            nodePairMode !in setOf("PRECOMMIT_STABLE", "PRECOMMIT_SWITCH")) return false
+        precommitArmed = true
+        return true
+    }
+
+    fun precommitReadSnapshot(mode: String, alternateStyledReads: Int) =
+        SmokeEditorActivity.RelativePrecommitReadSnapshot(mode, precommitArmed,
+            precommitStyledReads, alternateStyledReads, precommitTriggerRead,
+            precommitSampleText, precommitSampleOffset, precommitSampleStart,
+            precommitSampleEnd, precommitSampleMatchedOriginal,
+            precommitSampleReturnedToWriter,
+            precommitSwitchCompletedBeforeReturn, precommitFocusedAtReturn,
+            precommitSwitchState)
+
+    /** The real A connection has supplied its styled sample before this changes focus. */
+    private fun observePrecommitStyledRead(sample: SurroundingText?, beforeLength: Int,
+        afterLength: Int, flags: Int): Boolean {
+        if (!precommitArmed || beforeLength != 1 || afterLength != 1 ||
+            flags and InputConnection.GET_TEXT_WITH_STYLES == 0) return true
+        val ordinal = ++precommitStyledReads
+        if (nodePairAlternate || ordinal != 2) return true
+        precommitTriggerRead = ordinal
+        precommitSampleText = sample?.text?.toString()
+        precommitSampleOffset = sample?.offset ?: -2
+        precommitSampleStart = sample?.selectionStart ?: -1
+        precommitSampleEnd = sample?.selectionEnd ?: -1
+        val owner = context as? SmokeEditorActivity
+        val transition = {
+            precommitSampleMatchedOriginal = owner != null &&
+                SmokeEditorActivity.current.get() === owner &&
+                owner.relativeReadEditor() === this && sample != null &&
+                sample.text.isEmpty() && sample.selectionStart == 0 &&
+                sample.selectionEnd == 0 && text.isEmpty() &&
+                selectionStart == 0 && selectionEnd == 0 && isFocused &&
+                isAttachedToWindow && owner.window.decorView.hasWindowFocus()
+            if (!precommitSampleMatchedOriginal) {
+                precommitSwitchState = "BAD_SAMPLE_OR_OWNER"
+            } else if (nodePairMode == "PRECOMMIT_STABLE") {
+                precommitFocusedAtReturn = "A"
+                precommitSwitchState = "STABLE"
+            } else {
+                val alternate = owner?.relativeNodePairAlternateEditor() as? RelativeReadEditor
+                if (alternate == null || alternate.nodePairMode != "PRECOMMIT_SWITCH" ||
+                    !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
+                    alternate.text.isNotEmpty() || alternate.selectionStart != 0 ||
+                    alternate.selectionEnd != 0 || alternate.commitCallCount != 0) {
+                    precommitSwitchState = "B_NOT_READY"
+                } else {
+                    alternate.visibility = View.VISIBLE
+                    val switched = alternate.requestFocus() && alternate.isFocused && !isFocused
+                    if (switched) visibility = View.INVISIBLE
+                    precommitSwitchCompletedBeforeReturn = switched && alternate.isFocused &&
+                        !isFocused && owner?.window?.decorView?.hasWindowFocus() == true
+                    precommitFocusedAtReturn = when {
+                        precommitSwitchCompletedBeforeReturn -> "B"
+                        isFocused -> "A"
+                        else -> "NONE"
+                    }
+                    precommitSwitchState = if (precommitSwitchCompletedBeforeReturn)
+                        "APPLIED" else "FOCUS_FAILED"
+                    nodePairTransition = precommitSwitchState
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) transition() else {
+            val done = CountDownLatch(1)
+            if (!Handler(Looper.getMainLooper()).post {
+                    try { transition() } finally { done.countDown() }
+                }) {
+                precommitSwitchState = "POST_FAILED"
+                return false
+            }
+            if (!done.await(1_500L, TimeUnit.MILLISECONDS)) {
+                precommitSwitchState = "TIMED_OUT"
+                return false
+            }
+        }
+        // A failed switch never returns the stale A sample to the writer.
+        return precommitSwitchState == "STABLE" ||
+            (precommitSwitchState == "APPLIED" && precommitSwitchCompletedBeforeReturn)
+    }
 
     fun nodePairTransitionState(): String = nodePairTransition
 
@@ -623,7 +768,8 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     }
 
     private fun applyNodePairTransition() {
-        if (nodePairMode == "NONE" || nodePairAlternate || nodePairTransition != "WAITING") return
+        if (nodePairMode !in setOf("NODE_DRIFT", "LOOKALIKE_SWITCH") ||
+            nodePairAlternate || nodePairTransition != "WAITING") return
         val change = { synchronized(nodePairTransitionLock) {
             if (nodePairTransition != "WAITING") return@synchronized
             val owner = context as? SmokeEditorActivity
@@ -914,6 +1060,12 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 val selected = getSelectedText(flags) ?: ""
                 val sample = SurroundingText(TextUtils.concat(before, selected, after), before.length,
                     before.length + selected.length, -1)
+                if (!observePrecommitStyledRead(sample, beforeLength, afterLength, flags))
+                    return null
+                if (precommitArmed && !nodePairAlternate && precommitTriggerRead == 2 &&
+                    beforeLength == 1 && afterLength == 1 &&
+                    flags and InputConnection.GET_TEXT_WITH_STYLES != 0)
+                    precommitSampleReturnedToWriter = true
                 val armed = synchronized(mutationLock) {
                     if (mutationState == "ARMED" && sample.text.isEmpty() &&
                         sample.selectionStart == 0 && sample.selectionEnd == 0) {

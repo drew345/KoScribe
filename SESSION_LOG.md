@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Verify the empty-field switch before a write
+
+Added a signed-fixture precommit diagnostic and two matched, single-Insert phone tests. The control wrote once to A and confirmed. When the second read returned A's stale empty sample with B already focused, the changed node stopped Insert. The input generation and EditorInfo still matched A, both fields stayed empty and the result was retained. All 218 host tests passed. Independent review verified the two phone receipts. Restored the preceding manual-diagnostics app and helper and checked SwiftKey and idle state.
+
 ## 2026-11-27 — Run both signed-editor timing cases
 
 Rebuilt `a634e8d` from the saved branch. All 215 unit tests passed. App and helper lint completed with zero errors. In the original field with a replaced accessibility node, KoScribe saw a mismatch at 38 ms and no input start or finish through five seconds. In the lookalike-field switch, the mismatch occurred at 19 ms. Android reported the original session finish and the new start at 56 ms. Each run applied one write to the original, with the exact text and end caret, and reached terminal uncertainty. Both full-window receipts were independently checked. Restored both previous manual-diagnostics APKs in place and verified the idle service and SwiftKey.

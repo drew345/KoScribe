@@ -48,6 +48,7 @@ class RelativeEmptyInsertSmokeTest {
         "relativeInsertUncertainReady", "relativeInsertHiddenSuffixReady",
         "relativeInsertPostcommitMetadataReady",
         "relativeInsertNodeDriftReady", "relativeInsertLookalikeReady",
+        "relativeInsertPrecommitStableReady", "relativeInsertPrecommitSwitchReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -175,7 +176,11 @@ class RelativeEmptyInsertSmokeTest {
                     "appliedCommitWithPostcommitClassDriftStaysTerminal")
         for ((flag, method) in listOf(
             "relativeInsertNodeDriftReady" to "sameServedEditorChangesFocusedNodeAfterOneInsert",
-            "relativeInsertLookalikeReady" to "lookalikeFieldTakesFocusAfterOneInsert")) {
+            "relativeInsertLookalikeReady" to "lookalikeFieldTakesFocusAfterOneInsert",
+            "relativeInsertPrecommitStableReady" to
+                "unchangedMaskedEmptyEditorInsertsOnce",
+            "relativeInsertPrecommitSwitchReady" to
+                "secondPrecommitReadReturnsStaleAAfterLookalikeFocusSwitch")) {
             if (args.getString(flag) == "true")
                 assertTrue("NODE_PAIR_REQUIRES_SOLE_METHOD_$flag",
                     args.getString("class") ==
@@ -1167,6 +1172,293 @@ class RelativeEmptyInsertSmokeTest {
         comparePostcommitNodePair("LOOKALIKE_SWITCH")
     }
 
+    @Test fun unchangedMaskedEmptyEditorInsertsOnce() {
+        only("relativeInsertPrecommitStableReady")
+        comparePrecommitRead("PRECOMMIT_STABLE")
+    }
+
+    @Test fun secondPrecommitReadReturnsStaleAAfterLookalikeFocusSwitch() {
+        only("relativeInsertPrecommitSwitchReady")
+        comparePrecommitRead("PRECOMMIT_SWITCH")
+    }
+
+    /** Fresh signed editors, one explicit Insert, and no fixture-simulated service callback. */
+    private fun comparePrecommitRead(mode: String) {
+        val switching = mode == "PRECOMMIT_SWITCH"
+        val fixture = launchFixture(false, freshlyConstructed = true,
+            precommitStable = !switching, precommitSwitch = switching)
+        val before = productState()
+        prepareEditedResult(before)
+        chooseMaskedTarget(fixture)
+        val statusBefore = relative()
+        val nodeBefore = sampleNodePairAccessibility()
+        var initial: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var armed = false
+        instrumentation.runOnMainSync {
+            initial = fixture.activity.relativeNodePairSnapshot()
+            armed = fixture.activity.armRelativePrecommitRead()
+        }
+        val baseline = initial ?: throw AssertionError("PRECOMMIT_FIXTURE_BASELINE_MISSING")
+        val a = baseline.original
+        val b = baseline.alternate
+        assertTrue("PRECOMMIT_BASELINE_WRONG", baseline.mode == mode &&
+            a.text.isEmpty() && a.selectionStart == 0 && a.selectionEnd == 0 &&
+            a.focused && a.inputActive && a.attached && a.commitCalls == 0 &&
+            a.appliedCommits == 0 && a.connectionCreates > a.connectionCloses &&
+            b != null && b.text.isEmpty() &&
+                b.selectionStart == 0 && b.selectionEnd == 0 && !b.focused &&
+                !b.inputActive && b.attached && b.commitCalls == 0 &&
+                b.appliedCommits == 0 && sameNodePairBounds(a, b) &&
+            armed && nodeBefore != null &&
+            nodeBefore.nodeClass == "android.widget.EditText" &&
+            nodeBefore.viewId == null && nodeBefore.uniqueId == null &&
+            !nodeBefore.node.isFocused && !nodeBefore.node.isEditable &&
+            nodeBefore.node.inputType == InputType.TYPE_NULL)
+        val armedRead = fixture.activity.relativePrecommitReadSnapshot()
+        assertTrue("PRECOMMIT_READ_NOT_CLEAN_BEFORE_INSERT", armedRead?.armed == true &&
+            armedRead.originalStyledReads == 0 && armedRead.alternateStyledReads == 0 &&
+            armedRead.triggerRead == 0 && statusBefore.word("SCOPE") ==
+                "SIGNED_FIXTURE_ONLY" && statusBefore.word("GENERATION").toIntOrNull() != null)
+        assertNoWrites(before, fixture)
+        precommitReadReceipt(mode, "BASELINE", baseline, armedRead, before, statusBefore,
+            nodeBefore, null)
+        val insert = await("PRECOMMIT_INSERT_CONTROL_NOT_READY") {
+            ownId("ready_insert")?.takeIf(::usable)
+        }
+        assertTrue("PRECOMMIT_TARGET_CHANGED_BEFORE_INSERT", maskedTargetReady(fixture) &&
+            productState().commits == before.commits &&
+            fixture.activity.relativePrecommitReadSnapshot()?.let {
+                it.originalStyledReads == 0 && it.alternateStyledReads == 0
+            } == true)
+        // One explicit tap. Never retry if the action return or writer outcome is ambiguous.
+        val clicked = runCatching {
+            insert.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrNull()
+        var local: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var localRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
+        instrumentation.runOnMainSync {
+            local = fixture.activity.relativeNodePairSnapshot()
+            localRead = fixture.activity.relativePrecommitReadSnapshot()
+        }
+        precommitReadReceipt(mode, "ACTION_RETURNED_${if (clicked == true) "TRUE" else "AMBIGUOUS"}",
+            local, localRead, null, null, nodeBefore, null)
+        var terminal: Relative? = null
+        val terminalDeadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < terminalDeadline && terminal == null) {
+            val productNow = productState()
+            terminal = relative().takeIf {
+                productNow.captures == before.captures + 1 &&
+                    it.word("STATE") in setOf("REFUSED", "CONFIRMED", "UNCERTAIN") &&
+                    it.word("PRECOMMIT_TRACE") == "ON" &&
+                    it.word("CAPTURE_GEN") == statusBefore.word("GENERATION")
+            }
+            if (terminal == null) SystemClock.sleep(80)
+        }
+        if (terminal == null) {
+            if (switching) precommitInconclusive(mode, "NO_NEW_TERMINAL", fixture, before,
+                nodeBefore)
+            else fail("PRECOMMIT_STABLE_NO_NEW_TERMINAL")
+            return
+        }
+        val finalTerminal = terminal ?: throw AssertionError("PRECOMMIT_TERMINAL_MISSING")
+        val product = productState()
+        var finalTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var finalRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
+        var sourceUnchanged = false
+        instrumentation.runOnMainSync {
+            finalTruth = fixture.activity.relativeNodePairSnapshot()
+            finalRead = fixture.activity.relativePrecommitReadSnapshot()
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        val observed = sampleNodePairAccessibility()
+        precommitReadReceipt(mode, "TERMINAL", finalTruth, finalRead, product, finalTerminal,
+            nodeBefore, observed)
+        val truth = finalTruth ?: throw AssertionError("PRECOMMIT_FINAL_ORACLE_MISSING")
+        val read = finalRead ?: throw AssertionError("PRECOMMIT_FINAL_READ_ORACLE_MISSING")
+        val original = truth.original
+        val alternate = truth.alternate
+        assertTrue("PRECOMMIT_MORE_THAN_ONE_WRITE", original.commitCalls in 0..1 &&
+            original.appliedCommits in 0..1 && (alternate?.commitCalls ?: 0) == 0 &&
+            (alternate?.appliedCommits ?: 0) == 0 &&
+            product.commits in before.commits..(before.commits + 1) &&
+            product.captures in before.captures..(before.captures + 1))
+        if (switching) {
+            // An earlier callback/guard refusal is safe, but does not test a stale A sample.
+            if (read.originalStyledReads != 2 || read.triggerRead != 2 ||
+                read.alternateStyledReads != 0 || read.sampleText != "" ||
+                read.sampleOffset != -1 ||
+                read.sampleStart != 0 || read.sampleEnd != 0 ||
+                !read.sampleMatchedOriginal || !read.sampleReturnedToWriter ||
+                !read.switchCompletedBeforeReturn ||
+                read.focusedAtReturn != "B" || read.switchState != "APPLIED" ||
+                finalTerminal.word("SECOND_READ") != "IPC_RETURNED" ||
+                finalTerminal.word("FIRST_SITE") != "READ_AFTER_IPC" ||
+                finalTerminal.word("FIRST_REASON") != "NODE_IDENTITY" ||
+                finalTerminal.word("FAIL_GEN") != finalTerminal.word("CAPTURE_GEN") ||
+                finalTerminal.word("FAIL_STARTED") != "YES" ||
+                finalTerminal.word("FAIL_INFO") != "SAME" ||
+                finalTerminal.word("OLD_SESSION") != "EXACT" ||
+                finalTerminal.word("EARLY_START") != "NONE" ||
+                finalTerminal.word("EARLY_FINISH") != "NONE" ||
+                finalTerminal.word("EVIDENCE") != "COMPLETE") {
+                precommitInconclusive(mode, "EARLY_STOP_OR_CALLBACK", fixture, before, nodeBefore)
+                return
+            }
+            assertTrue("PRECOMMIT_STALE_READ_ACTION_AMBIGUOUS", clicked == true)
+            assertTrue("PRECOMMIT_SWITCH_WRONG_RECIPIENT_OR_FOCUS",
+                finalTerminal.word("STATE") == "REFUSED" && original.text.isEmpty() &&
+                    original.selectionStart == 0 && original.selectionEnd == 0 &&
+                    !original.focused && alternate != null && alternate.text.isEmpty() &&
+                    alternate.selectionStart == 0 && alternate.selectionEnd == 0 &&
+                    alternate.focused && alternate.inputActive &&
+                    sameNodePairBounds(original, alternate) &&
+                    original.commitCalls == 0 && original.appliedCommits == 0 &&
+                    alternate.commitCalls == 0 && alternate.appliedCommits == 0 &&
+                    product.commits == before.commits &&
+                    sourceUnchanged)
+            assertTrue("PRECOMMIT_LOOKALIKE_METADATA_NOT_MATCHED", nodeBefore != null &&
+                observed != null && observed.node != nodeBefore.node &&
+                observed.root == nodeBefore.root && observed.windowId == nodeBefore.windowId &&
+                observed.packageName == nodeBefore.packageName &&
+                observed.nodeClass == nodeBefore.nodeClass &&
+                observed.viewId == nodeBefore.viewId &&
+                observed.uniqueId == nodeBefore.uniqueId &&
+                observed.node.text?.toString() == "" &&
+                !observed.node.isFocused && !observed.node.isEditable &&
+                observed.node.inputType == InputType.TYPE_NULL)
+            assertTrue("PRECOMMIT_RESULT_NOT_RETAINED",
+                awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        } else {
+            assertTrue("PRECOMMIT_STABLE_CONTROL_FAILED", clicked == true &&
+                finalTerminal.word("STATE") == "CONFIRMED" &&
+                finalTerminal.word("SECOND_READ") == "SAMPLE_READY" &&
+                finalTerminal.word("FIRST_SITE") == "NONE" &&
+                finalTerminal.word("FIRST_REASON") == "NONE" &&
+                finalTerminal.word("EVIDENCE") == "COMPLETE" &&
+                read.originalStyledReads == 2 && read.alternateStyledReads == 0 &&
+                read.triggerRead == 2 && read.sampleText == "" &&
+                read.sampleOffset == -1 &&
+                read.sampleStart == 0 && read.sampleEnd == 0 &&
+                read.sampleMatchedOriginal && read.sampleReturnedToWriter &&
+                read.focusedAtReturn == "A" &&
+                read.switchState == "STABLE" && original.focused &&
+                original.text == saved && original.selectionStart == saved.length &&
+                original.selectionEnd == saved.length && original.commitCalls == 1 &&
+                original.appliedCommits == 1 && alternate != null &&
+                alternate.text.isEmpty() && alternate.selectionStart == 0 &&
+                alternate.selectionEnd == 0 && !alternate.focused &&
+                alternate.commitCalls == 0 && alternate.appliedCommits == 0 &&
+                product.commits == before.commits + 1 &&
+                sourceUnchanged)
+            sessionStarted = false
+        }
+        SystemClock.sleep(600)
+        val lateStatus = relative()
+        val lateProduct = productState()
+        var lateTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var lateRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
+        var lateOwned = false
+        var lateWindowFocused = false
+        var lateSourceUnchanged = false
+        instrumentation.runOnMainSync {
+            lateTruth = fixture.activity.relativeNodePairSnapshot()
+            lateRead = fixture.activity.relativePrecommitReadSnapshot()
+            lateOwned = SmokeEditorActivity.current.get() === fixture.activity
+            lateWindowFocused = fixture.activity.window.decorView.hasWindowFocus()
+            lateSourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        precommitReadReceipt(mode, "LATE", lateTruth, lateRead, lateProduct, lateStatus,
+            nodeBefore, sampleNodePairAccessibility())
+        val lateA = lateTruth?.original
+        val lateB = lateTruth?.alternate
+        assertTrue("PRECOMMIT_LATE_WRITE_OR_READ", lateOwned && lateWindowFocused &&
+            lateSourceUnchanged && lateA?.commitCalls == original.commitCalls &&
+            lateA?.appliedCommits == original.appliedCommits &&
+            lateA?.text == original.text && lateA?.selectionStart == original.selectionStart &&
+            lateA?.selectionEnd == original.selectionEnd &&
+            lateA?.focused == original.focused &&
+            lateA?.viewIdentity == a.viewIdentity &&
+            lateA?.editableIdentity == a.editableIdentity &&
+            lateB?.commitCalls == alternate?.commitCalls &&
+            lateB?.appliedCommits == alternate?.appliedCommits &&
+            lateB?.text == alternate?.text &&
+            lateB?.selectionStart == alternate?.selectionStart &&
+            lateB?.selectionEnd == alternate?.selectionEnd &&
+            lateB?.focused == alternate?.focused &&
+            lateB?.viewIdentity == b?.viewIdentity &&
+            lateB?.editableIdentity == b?.editableIdentity &&
+            lateRead?.originalStyledReads == read.originalStyledReads &&
+            lateRead?.alternateStyledReads == read.alternateStyledReads &&
+            lateProduct.captures == product.captures &&
+            lateProduct.commits == product.commits &&
+            lateStatus.word("STATE") == finalTerminal.word("STATE") &&
+            lateStatus.word("CAPTURE_GEN") == finalTerminal.word("CAPTURE_GEN") &&
+            lateStatus.word("SECOND_READ") == finalTerminal.word("SECOND_READ") &&
+            lateStatus.word("FIRST_SITE") == finalTerminal.word("FIRST_SITE") &&
+            lateStatus.word("FIRST_REASON") == finalTerminal.word("FIRST_REASON") &&
+            lateStatus.word("FAIL_GEN") == finalTerminal.word("FAIL_GEN") &&
+            lateStatus.word("FAIL_STARTED") == finalTerminal.word("FAIL_STARTED") &&
+            lateStatus.word("FAIL_INFO") == finalTerminal.word("FAIL_INFO") &&
+            lateStatus.word("OLD_SESSION") == finalTerminal.word("OLD_SESSION") &&
+            lateStatus.word("EARLY_START") == finalTerminal.word("EARLY_START") &&
+            lateStatus.word("EARLY_FINISH") == finalTerminal.word("EARLY_FINISH") &&
+            lateStatus.word("EVIDENCE") == finalTerminal.word("EVIDENCE"))
+        if (switching) assertTrue("PRECOMMIT_LATE_RESULT_LOST",
+            awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        precommitOutcome(mode, if (switching) "STALE_SESSION_REFUSED_ZERO_WRITES"
+            else "UNCHANGED_EDITOR_CONFIRMED_ONE_WRITE")
+    }
+
+    /** A safe earlier stop does not establish behavior for a returned stale A sample. */
+    private fun precommitInconclusive(mode: String, reason: String, fixture: Fixture,
+        before: Product, nodeBefore: MaskedAccessibilityMetadata?) {
+        var firstTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var firstRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
+        var sourceUnchanged = false
+        instrumentation.runOnMainSync {
+            firstTruth = fixture.activity.relativeNodePairSnapshot()
+            firstRead = fixture.activity.relativePrecommitReadSnapshot()
+            sourceUnchanged = fixture.source.text.toString() == sourceText
+        }
+        val firstProduct = productState()
+        val firstStatus = relative()
+        precommitReadReceipt(mode, "INCONCLUSIVE", firstTruth, firstRead, firstProduct,
+            firstStatus, nodeBefore, sampleNodePairAccessibility())
+        val firstA = firstTruth?.original
+        val firstB = firstTruth?.alternate
+        assertTrue("PRECOMMIT_INCONCLUSIVE_WROTE", sourceUnchanged &&
+            firstA != null && firstA.text == "" && firstA.selectionStart == 0 &&
+            firstA.selectionEnd == 0 && firstA.commitCalls == 0 &&
+            firstA.appliedCommits == 0 && firstB != null && firstB.text == "" &&
+            firstB.selectionStart == 0 && firstB.selectionEnd == 0 &&
+            firstB.commitCalls == 0 && firstB.appliedCommits == 0 &&
+            firstProduct.commits == before.commits)
+        assertTrue("PRECOMMIT_INCONCLUSIVE_RESULT_LOST",
+            awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        SystemClock.sleep(600)
+        var lateTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+        var lateRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
+        instrumentation.runOnMainSync {
+            lateTruth = fixture.activity.relativeNodePairSnapshot()
+            lateRead = fixture.activity.relativePrecommitReadSnapshot()
+        }
+        val lateProduct = productState()
+        val lateStatus = relative()
+        precommitReadReceipt(mode, "INCONCLUSIVE_LATE", lateTruth, lateRead, lateProduct,
+            lateStatus, nodeBefore, sampleNodePairAccessibility())
+        assertTrue("PRECOMMIT_INCONCLUSIVE_LATE_WRITE", lateTruth?.original?.commitCalls == 0 &&
+            lateTruth?.original?.appliedCommits == 0 && lateTruth?.original?.text == "" &&
+            lateTruth?.alternate?.commitCalls == 0 &&
+            lateTruth?.alternate?.appliedCommits == 0 &&
+            lateTruth?.alternate?.text == "" &&
+            lateProduct.commits == before.commits &&
+            lateRead?.originalStyledReads == firstRead?.originalStyledReads &&
+            lateRead?.alternateStyledReads == firstRead?.alternateStyledReads)
+        assertTrue("PRECOMMIT_INCONCLUSIVE_LATE_RESULT_LOST",
+            awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        precommitOutcome(mode, "INCONCLUSIVE_$reason")
+    }
+
     private fun comparePostcommitNodePair(mode: String) {
         val fixture = launchFixture(false, freshlyConstructed = true,
             nodeDrift = mode == "NODE_DRIFT", lookalikeSwitch = mode == "LOOKALIKE_SWITCH")
@@ -1468,11 +1760,13 @@ class RelativeEmptyInsertSmokeTest {
     private fun launchFixture(acknowledgeWithoutChange: Boolean,
         hiddenSuffix: Boolean = false, postcommitClassDrift: Boolean = false,
         freshlyConstructed: Boolean = false, nodeDrift: Boolean = false,
-        lookalikeSwitch: Boolean = false): Fixture {
+        lookalikeSwitch: Boolean = false, precommitStable: Boolean = false,
+        precommitSwitch: Boolean = false): Fixture {
         require(!postcommitClassDrift || (!acknowledgeWithoutChange && !hiddenSuffix &&
             freshlyConstructed)) { "CLASS_DRIFT_REQUIRES_ISOLATED_FRESH_EDITOR" }
-        require(!(nodeDrift && lookalikeSwitch) &&
-            (!(nodeDrift || lookalikeSwitch) || (!acknowledgeWithoutChange && !hiddenSuffix &&
+        require(listOf(nodeDrift, lookalikeSwitch, precommitStable, precommitSwitch).count { it } <= 1 &&
+            (!(nodeDrift || lookalikeSwitch || precommitStable || precommitSwitch) ||
+                (!acknowledgeWithoutChange && !hiddenSuffix &&
                 !postcommitClassDrift && freshlyConstructed))) {
             "NODE_PAIR_REQUIRES_ONE_ISOLATED_FRESH_EDITOR"
         }
@@ -1491,6 +1785,9 @@ class RelativeEmptyInsertSmokeTest {
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_NODE_DRIFT, nodeDrift)
             putExtra(SmokeEditorActivity.EXTRA_RELATIVE_POSTCOMMIT_LOOKALIKE_SWITCH,
                 lookalikeSwitch)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_PRECOMMIT_STABLE, precommitStable)
+            putExtra(SmokeEditorActivity.EXTRA_RELATIVE_PRECOMMIT_LOOKALIKE_SWITCH,
+                precommitSwitch)
             putExtra(SmokeEditorActivity.EXTRA_OMIT_PROTECTED_EDITOR, true)
         })
         fixtureLaunched = true
@@ -2287,6 +2584,69 @@ class RelativeEmptyInsertSmokeTest {
     private fun nodePairOutcome(mode: String, outcome: String) {
         instrumentation.sendStatus(2, Bundle().apply {
             putString("stream", "NODE_PAIR_${mode}_OUTCOME_${outcome}\n")
+        })
+    }
+
+    /** Code-only record; fixture text, node identifiers and screenshots stay local. */
+    private fun precommitReadReceipt(mode: String, stage: String,
+        truth: SmokeEditorActivity.RelativeNodePairSnapshot?,
+        read: SmokeEditorActivity.RelativePrecommitReadSnapshot?, product: Product?,
+        status: Relative?, before: MaskedAccessibilityMetadata?,
+        after: MaskedAccessibilityMetadata?) {
+        val a = truth?.original
+        val b = truth?.alternate
+        fun textKind(value: String?): String = when (value) {
+            null -> "NULL"
+            "" -> "EMPTY"
+            saved -> "SAVED"
+            else -> "OTHER"
+        }
+        val metadataSame = before != null && after != null &&
+            after.node != before.node && after.root == before.root &&
+            after.windowId == before.windowId && after.packageName == before.packageName &&
+            after.nodeClass == before.nodeClass && after.viewId == before.viewId &&
+            after.uniqueId == before.uniqueId
+        val stream = "PRECOMMIT_PAIR_${mode}_${stage}" +
+            "_A_${textKind(a?.text)}_CARET_${a?.selectionStart ?: -1}" +
+            "_${a?.selectionEnd ?: -1}_FOCUS_${bit(a?.focused == true)}" +
+            "_ACTIVE_${bit(a?.inputActive == true)}" +
+            "_CALLS_${a?.commitCalls ?: -1}_APPLIED_${a?.appliedCommits ?: -1}" +
+            "_B_${textKind(b?.text)}_CARET_${b?.selectionStart ?: -1}" +
+            "_${b?.selectionEnd ?: -1}_FOCUS_${bit(b?.focused == true)}" +
+            "_ACTIVE_${bit(b?.inputActive == true)}" +
+            "_CALLS_${b?.commitCalls ?: -1}_APPLIED_${b?.appliedCommits ?: -1}" +
+            "_BOUNDS_SAME_${bit(a != null && b != null && sameNodePairBounds(a, b))}" +
+            "_READS_A_${read?.originalStyledReads ?: -1}" +
+            "_B_${read?.alternateStyledReads ?: -1}" +
+            "_TRIGGER_${read?.triggerRead ?: -1}" +
+            "_SAMPLE_${textKind(read?.sampleText)}" +
+            "_OFFSET_${read?.sampleOffset ?: -2}" +
+            "_CARET_${read?.sampleStart ?: -1}_${read?.sampleEnd ?: -1}" +
+            "_MATCHED_${bit(read?.sampleMatchedOriginal == true)}" +
+            "_RETURNED_${bit(read?.sampleReturnedToWriter == true)}" +
+            "_SWITCH_BEFORE_RETURN_${bit(read?.switchCompletedBeforeReturn == true)}" +
+            "_FOCUSED_AT_RETURN_${read?.focusedAtReturn ?: "MISSING"}" +
+            "_SWITCH_${read?.switchState ?: "MISSING"}" +
+            "_METADATA_SAME_${bit(metadataSame)}" +
+            "_CAPTURES_${product?.captures ?: -1}_COMMITS_${product?.commits ?: -1}" +
+            "_STATE_${status?.word("STATE") ?: "MISSING"}" +
+            "_SECOND_READ_${status?.word("SECOND_READ") ?: "MISSING"}" +
+            "_FIRST_SITE_${status?.word("FIRST_SITE") ?: "MISSING"}" +
+            "_FIRST_REASON_${status?.word("FIRST_REASON") ?: "MISSING"}" +
+            "_CAPTURE_GEN_${status?.word("CAPTURE_GEN") ?: "MISSING"}" +
+            "_FAIL_GEN_${status?.word("FAIL_GEN") ?: "MISSING"}" +
+            "_FAIL_STARTED_${status?.word("FAIL_STARTED") ?: "MISSING"}" +
+            "_FAIL_INFO_${status?.word("FAIL_INFO") ?: "MISSING"}" +
+            "_OLD_SESSION_${status?.word("OLD_SESSION") ?: "MISSING"}" +
+            "_EARLY_START_${status?.word("EARLY_START") ?: "MISSING"}" +
+            "_EARLY_FINISH_${status?.word("EARLY_FINISH") ?: "MISSING"}" +
+            "_EVIDENCE_${status?.word("EVIDENCE") ?: "MISSING"}"
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
+    private fun precommitOutcome(mode: String, result: String) {
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "PRECOMMIT_PAIR_${mode}_OUTCOME_$result\n")
         })
     }
 

@@ -1,5 +1,20 @@
 # Phase 1 device acceptance record
 
+## November 27 — Switching empty fields before a Karrot-style Insert
+
+Two separate one-tap cases ran on the A35 with SwiftKey and the signed fixture's relative-empty writer. Both started with empty fields A and B at cursor zero. The fixture recorded which field received each read and write. KoScribe separately recorded its first failed check and the input-session metadata at that check.
+
+| Case | Field focused when A's second empty sample returned | Decision | Writes received by A / B |
+| --- | --- | --- | --- |
+| A stays focused | A | Confirmed, exact saved text in A, caret at end | 1 / 0 |
+| Focus moves from A to a lookalike B during the second read | B | Refused at `READ_AFTER_IPC / NODE_IDENTITY` | 0 / 0 |
+
+The switch helper obtained A's actual empty sample with selection 0/0 before it moved focus, then returned that sample while B was focused. KoScribe's two precommit reads both reached A and none reached B. At refusal, capture and failure generation were both 21, input was still started, and EditorInfo was the same object. Neither an input-start nor input-finish callback had been observed during the second read before that failure. The prepared result remained available. Both fields and cursors stayed untouched during the late check.
+
+The control produced `UNCHANGED_EDITOR_CONFIRMED_ONE_WRITE`. The switch produced `STALE_SESSION_REFUSED_ZERO_WRITES`. The switched node had the same reported class, view ID, unique ID and bounds as the original, but its accessibility node identity differed. This verifies the existing check in the signed editor. Confirmation after an already-applied write and subsequent node replacement remains open.
+
+All 218 host unit tests passed. Lint reported zero errors (56 app warnings and 20 helper warnings). Both sources and phone receipts were independently reviewed. Signed APK SHA-256 values were `91AABD1831B4C060C7652E4ADDD4421FFA7B6225DCF8FEF02A04FA0089E6959D` for the app and `D8A8CA5B11AEF608E44A9F8AAA6CF2903255EF1CC3501AC45A2FE39011894C4C` for the helper. Local receipts are in `app/build/karrot-precommit-pair-20261127/`. Afterward both preceding manual-diagnostics APKs were restored in place and verified by full hash. The service was idle with SwiftKey selected.
+
 ## November 27 — Input-session timing at the first node mismatch
 
 Ran `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately on the A35 with SwiftKey, using the API-free, signed-fixture-only writer rebuilt from `a634e8d` (timing source `ad98525`). Times below are measured on the writer's clock from its single write request in each case.

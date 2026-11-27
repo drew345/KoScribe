@@ -32,6 +32,12 @@ internal class RelativeEmptyInsert(
     private val requireSignature: Boolean = true,
     private val session: (() -> SessionSnapshot?)? = null
 ) {
+    private companion object {
+        const val PRECOMMIT_NOT_CAPTURED = "PRECOMMIT_TRACE=ON SECOND_READ=NOT_REACHED" +
+            " FIRST_SITE=NONE FIRST_REASON=NONE CAPTURE_GEN=NA FAIL_GEN=NA" +
+            " FAIL_STARTED=NA FAIL_INFO=NA OLD_SESSION=INCONCLUSIVE" +
+            " EARLY_START=NONE EARLY_FINISH=NONE EVIDENCE=INCONCLUSIVE"
+    }
     /** Metadata only; this diagnostic never retrieves a new connection or editor contents. */
     data class SessionSnapshot(val generation: Int, val started: Boolean, val info: EditorInfo?)
     data class Input(val generation: Int, val info: EditorInfo,
@@ -41,6 +47,7 @@ internal class RelativeEmptyInsert(
         val nodeClass: String, val nodeViewId: String?, val nodeUnique: String?,
         val proof: RelativeEmptyPolicy.Attempt) {
         val trace = RelativePostcommitTrace(input.generation)
+        val precommitTrace = RelativePrecommitTrace(input.generation)
     }
     /** Arm-time metadata only. A later manual tap must still take two fresh styled reads. */
     data class Binding(val input: Input, val root: AccessibilityNodeInfo, val node: AccessibilityNodeInfo,
@@ -52,6 +59,7 @@ internal class RelativeEmptyInsert(
     @Volatile private var postReadCalls = 0
     private val statusLock = Any()
     @Volatile private var statusTrace: RelativePostcommitTrace? = null
+    @Volatile private var statusPrecommitTrace: RelativePrecommitTrace? = null
     @Volatile private var statusDispatchUptime: Long? = null
     @Volatile private var eventWitness = RelativeEmptyPolicy.EventWitness.NONE
     @Volatile private var confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
@@ -82,6 +90,9 @@ internal class RelativeEmptyInsert(
     fun inputStarted(before: Int, after: Int, info: EditorInfo, restarting: Boolean, at: Long) {
         if (!requireSignature) return
         synchronized(statusLock) {
+            if (RelativeEmptyInsertMode.enabled)
+                statusPrecommitTrace?.inputStarted(before, after,
+                    info.packageName == targetPackage, restarting)
             val dispatch = statusDispatchUptime ?: return
             statusTrace?.inputStarted(before, after,
                 if (info.packageName == targetPackage) "FIXTURE_PACKAGE" else "OTHER", restarting,
@@ -91,6 +102,7 @@ internal class RelativeEmptyInsert(
     fun inputFinished(generation: Int, at: Long) {
         if (!requireSignature) return
         synchronized(statusLock) {
+            if (RelativeEmptyInsertMode.enabled) statusPrecommitTrace?.inputFinished(generation)
             val dispatch = statusDispatchUptime ?: return
             statusTrace?.inputFinished(generation, (at - dispatch).takeIf { it >= 0 })
         }
@@ -111,7 +123,9 @@ internal class RelativeEmptyInsert(
         }
     }
     fun status(): String {
-        val trace = statusTrace
+        val (trace, precommitTrace) = synchronized(statusLock) {
+            statusTrace to statusPrecommitTrace
+        }
         val latest = evidence()
         val shape = when {
             latest == null || (latest.start == -1 && latest.end == -1) -> "UNKNOWN"
@@ -132,7 +146,10 @@ internal class RelativeEmptyInsert(
             " UNRESOLVED=${if (latest?.unresolvedMutation == true) "YES" else "NO"}" +
             " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace) +
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
-            " SCOPE=${if (requireSignature) "SIGNED_FIXTURE_ONLY" else "KARROT_MANUAL_TRIAL_ONLY"}"
+            " SCOPE=${if (requireSignature) "SIGNED_FIXTURE_ONLY" else "KARROT_MANUAL_TRIAL_ONLY"}" +
+            (if (requireSignature && RelativeEmptyInsertMode.enabled)
+                " " + (precommitTrace?.summary() ?: PRECOMMIT_NOT_CAPTURED)
+            else "")
     }
     private fun ready(): Boolean = (RelativeEmptyInsertMode.enabled || RelativeEmptyReplayMode.enabled ||
         (KarrotManualTrialMode.enabled && targetPackage == KarrotManualTrialMode.PACKAGE && !requireSignature)) &&
@@ -152,7 +169,9 @@ internal class RelativeEmptyInsert(
 
     fun capture(result: String, bound: Binding? = null, active: (() -> Boolean)? = null): Frame? {
         lastCaptureFailure = "NONE"
-        synchronized(statusLock) { statusTrace = null; statusDispatchUptime = null }
+        synchronized(statusLock) {
+            statusTrace = null; statusPrecommitTrace = null; statusDispatchUptime = null
+        }
         eventWitness = RelativeEmptyPolicy.EventWitness.NONE
         confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
         return runCatching { captureFrame(result, bound, active) }.getOrElse {
@@ -250,7 +269,12 @@ internal class RelativeEmptyInsert(
             autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
                 ?: return refuseCapture("NODE_CLASS"),
             node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
-        synchronized(statusLock) { statusTrace = frame.trace; statusDispatchUptime = null }
+        synchronized(statusLock) {
+            statusTrace = frame.trace
+            statusPrecommitTrace = if (requireSignature && RelativeEmptyInsertMode.enabled)
+                frame.precommitTrace else null
+            statusDispatchUptime = null
+        }
         if (active?.invoke() == false) return refuseCapture("SESSION_CANCELLED")
         if (bound != null && (!stable(bound) || bound.input.generation != served.generation ||
                 bound.input.info !== served.info ||
@@ -269,6 +293,9 @@ internal class RelativeEmptyInsert(
     private fun failed(frame: Frame, precommit: Boolean, site: String, reason: String,
         eventKind: String = "NONE"): Boolean {
         if (statusTrace === frame.trace) {
+            if (precommit && requireSignature && RelativeEmptyInsertMode.enabled &&
+                statusPrecommitTrace === frame.precommitTrace)
+                frame.precommitTrace.fail(site, reason, precommitWitness(frame))
             // Sample only service-owned session metadata at the first postcommit node mismatch.
             val witness = if (!precommit && reason == "NODE_IDENTITY" && requireSignature) {
                 val observed = runCatching { session?.invoke() }.getOrNull()
@@ -283,6 +310,23 @@ internal class RelativeEmptyInsert(
                 witness)
         }
         return false
+    }
+
+    /** Metadata-only sample at an existing service-side precommit refusal. */
+    fun notePrecommitDecision(frame: Frame, site: String, reason: String) {
+        if (requireSignature && RelativeEmptyInsertMode.enabled &&
+            statusTrace === frame.trace && statusPrecommitTrace === frame.precommitTrace)
+            frame.precommitTrace.fail(site, reason, precommitWitness(frame))
+    }
+
+    private fun precommitWitness(frame: Frame): RelativePrecommitTrace.InputWitness {
+        val observed = runCatching { session?.invoke() }.getOrNull()
+        return RelativePrecommitTrace.InputWitness(observed?.generation, observed?.started, when {
+            observed == null -> "NA"
+            observed.info == null -> "MISSING"
+            observed.info === frame.input.info -> "SAME"
+            else -> "OTHER"
+        })
     }
 
     fun notePostFailure(frame: Frame, site: String, reason: String, eventKind: String = "NONE") {
@@ -388,6 +432,8 @@ internal class RelativeEmptyInsert(
 
     fun read(frame: Frame, before: Int, after: Int, precommit: Boolean,
         active: (() -> Boolean)? = null): RelativeEmptyPolicy.Sample? {
+        val secondPrecommit = if (precommit && requireSignature && RelativeEmptyInsertMode.enabled &&
+            statusPrecommitTrace === frame.precommitTrace) frame.precommitTrace.beginRead() else false
         var site = "READ_BEFORE_IPC"
         fun fail(reason: String): Boolean = failed(frame, precommit, site, reason)
         fun live(): Boolean {
@@ -404,10 +450,12 @@ internal class RelativeEmptyInsert(
             reads++
             if (precommit) preReadCalls++ else postReadCalls++
             site = "READ_IPC"
+            if (secondPrecommit) frame.precommitTrace.ipcEntered(true)
             if (!precommit && statusTrace === frame.trace)
                 frame.trace.ipc("ENTERED", frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
             val surrounding = frame.input.connection.getSurroundingText(before, after,
                 InputConnection.GET_TEXT_WITH_STYLES)
+            if (secondPrecommit) frame.precommitTrace.ipcReturned(true)
             if (!precommit && statusTrace === frame.trace)
                 frame.trace.ipc(if (surrounding == null) "NULL" else "RETURNED",
                     frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
@@ -426,7 +474,9 @@ internal class RelativeEmptyInsert(
             val composing = (text as? Spanned)?.let { styled -> styled.getSpans(0, styled.length, Any::class.java)
                 .any { styled.getSpanFlags(it) and Spanned.SPAN_COMPOSING != 0 } } ?: false
             RelativeEmptyPolicy.Sample(text.toString(), surrounding.offset, surrounding.selectionStart,
-                surrounding.selectionEnd, composing)
+                surrounding.selectionEnd, composing).also {
+                    if (secondPrecommit) frame.precommitTrace.sampleReady(true)
+                }
         } catch (_: Throwable) {
             if (!precommit && site == "READ_IPC" && statusTrace === frame.trace)
                 frame.trace.ipc("EXCEPTION", frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))

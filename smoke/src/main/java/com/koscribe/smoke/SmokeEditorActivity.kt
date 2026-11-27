@@ -64,18 +64,25 @@ class SmokeEditorActivity : Activity() {
     private var probeLogicalEpoch = 0
     @Volatile private var manualRecheckArmed = false
     @Volatile private var manualRecheckSwitch = false
+    @Volatile private var manualRecheckMoveCaret = false
     @Volatile private var manualRecheckOriginalReads = 0
     @Volatile private var manualRecheckAlternateReads = 0
     @Volatile private var manualRecheckTriggerRead = 0
     @Volatile private var manualRecheckSampleBeforeSwitch = false
     @Volatile private var manualRecheckSampleMatchedOriginal = false
+    @Volatile private var manualRecheckSampleCaretStart = -1
+    @Volatile private var manualRecheckSampleCaretEnd = -1
     @Volatile private var manualRecheckSwitchFocusedAlternate = false
     @Volatile private var manualRecheckSwitchCompletedBeforeReturn = false
+    @Volatile private var manualRecheckCaretMoved = false
+    @Volatile private var manualRecheckCaretCompletedBeforeReturn = false
 
     data class ManualRecheckReceipt(val originalStyledReads: Int, val alternateStyledReads: Int,
         val triggerRead: Int, val sampleBeforeSwitch: Boolean,
         val sampleMatchedOriginal: Boolean, val switchedToAlternate: Boolean,
+        val sampleCaretStart: Int, val sampleCaretEnd: Int,
         val switchCompletedBeforeReturn: Boolean,
+        val caretMoved: Boolean, val caretCompletedBeforeReturn: Boolean,
         val originalCommitCalls: Int, val alternateCommitCalls: Int)
 
     fun manualRecheckOriginalEditor(): EditText? = findViewById(R.id.local_recheck_original_editor)
@@ -93,7 +100,13 @@ class SmokeEditorActivity : Activity() {
     }
 
     /** Arm only after REVIEW is READY and the test has deliberately selected the owned target. */
-    fun armManualPrecommitRecheck(switchDuringFinalRead: Boolean): Boolean {
+    fun armManualPrecommitRecheck(switchDuringFinalRead: Boolean): Boolean =
+        armManualPrecommitRecheckInternal(switchDuringFinalRead, false)
+
+    fun armManualPrecommitCaretMove(): Boolean = armManualPrecommitRecheckInternal(false, true)
+
+    private fun armManualPrecommitRecheckInternal(switchDuringFinalRead: Boolean,
+        moveCaretDuringFinalRead: Boolean): Boolean {
         if (!intent.getBooleanExtra(EXTRA_MANUAL_RECHECK_FIXTURE, false)) return false
         val original = manualRecheckOriginalEditor() as? ManualRecheckEditor ?: return false
         val alternate = manualRecheckAlternateEditor() as? ManualRecheckEditor ?: return false
@@ -104,9 +117,14 @@ class SmokeEditorActivity : Activity() {
         manualRecheckTriggerRead = 0
         manualRecheckSampleBeforeSwitch = false
         manualRecheckSampleMatchedOriginal = false
+        manualRecheckSampleCaretStart = -1
+        manualRecheckSampleCaretEnd = -1
         manualRecheckSwitchFocusedAlternate = false
         manualRecheckSwitchCompletedBeforeReturn = false
+        manualRecheckCaretMoved = false
+        manualRecheckCaretCompletedBeforeReturn = false
         manualRecheckSwitch = switchDuringFinalRead
+        manualRecheckMoveCaret = moveCaretDuringFinalRead
         manualRecheckArmed = true
         return true
     }
@@ -114,7 +132,10 @@ class SmokeEditorActivity : Activity() {
     fun manualRecheckReceipt(): ManualRecheckReceipt = ManualRecheckReceipt(
         manualRecheckOriginalReads, manualRecheckAlternateReads, manualRecheckTriggerRead,
         manualRecheckSampleBeforeSwitch, manualRecheckSampleMatchedOriginal,
-        manualRecheckSwitchFocusedAlternate, manualRecheckSwitchCompletedBeforeReturn,
+        manualRecheckSwitchFocusedAlternate,
+        manualRecheckSampleCaretStart, manualRecheckSampleCaretEnd,
+        manualRecheckSwitchCompletedBeforeReturn,
+        manualRecheckCaretMoved, manualRecheckCaretCompletedBeforeReturn,
         (manualRecheckOriginalEditor() as? ManualRecheckEditor)?.commitCalls ?: -1,
         (manualRecheckAlternateEditor() as? ManualRecheckEditor)?.commitCalls ?: -1)
 
@@ -122,10 +143,12 @@ class SmokeEditorActivity : Activity() {
         if (!manualRecheckArmed) return
         if (!original) { manualRecheckAlternateReads++; return }
         val count = ++manualRecheckOriginalReads
-        if (!manualRecheckSwitch || count != 2) return
+        if ((!manualRecheckSwitch && !manualRecheckMoveCaret) || count != 2) return
         manualRecheckTriggerRead = count
         manualRecheckSampleBeforeSwitch = sample != null
-        val switchFocus = {
+        manualRecheckSampleCaretStart = sample?.selectionStart ?: -1
+        manualRecheckSampleCaretEnd = sample?.selectionEnd ?: -1
+        val mutateEditor = {
             val source = manualRecheckOriginalEditor()
             val alternate = manualRecheckAlternateEditor()
             if (source != null && alternate != null) {
@@ -133,23 +156,32 @@ class SmokeEditorActivity : Activity() {
                     it.offset == 0 && it.text.toString() == source.text.toString() &&
                         it.selectionStart == source.selectionStart && it.selectionEnd == source.selectionEnd
                 } == true
-                // The original connection already returned its real sample. Switch
-                // synchronously before that stale sample returns to KoScribe.
-                source.clearFocus()
-                manualRecheckSwitchFocusedAlternate = alternate.requestFocus() && alternate.isFocused
+                // The original connection already returned its real sample. Change
+                // one owned editor fact before that stale sample returns to KoScribe.
+                if (manualRecheckSwitch) {
+                    source.clearFocus()
+                    manualRecheckSwitchFocusedAlternate = alternate.requestFocus() && alternate.isFocused
+                } else {
+                    source.setSelection(source.text.length)
+                    manualRecheckCaretMoved = source.isFocused && !alternate.isFocused &&
+                        source.selectionStart == source.text.length &&
+                        source.selectionEnd == source.text.length &&
+                        sample?.selectionStart != source.selectionStart
+                }
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) switchFocus()
+        if (Looper.myLooper() == Looper.getMainLooper()) mutateEditor()
         else {
             // Only wait for our own fixture UI operation, never a product callback.
             val done = CountDownLatch(1)
             if (!Handler(Looper.getMainLooper()).post {
-                    try { switchFocus() } finally { done.countDown() }
+                    try { mutateEditor() } finally { done.countDown() }
                 }) throw IllegalStateException("OWN_UI_SWITCH_POST_FAILED")
             if (!done.await(1_500, TimeUnit.MILLISECONDS))
                 throw IllegalStateException("OWN_UI_SWITCH_TIMED_OUT")
         }
         manualRecheckSwitchCompletedBeforeReturn = manualRecheckSwitchFocusedAlternate
+        manualRecheckCaretCompletedBeforeReturn = manualRecheckCaretMoved
     }
 
     /** Fixture-only oracle; the product cannot read this logical target marker. */

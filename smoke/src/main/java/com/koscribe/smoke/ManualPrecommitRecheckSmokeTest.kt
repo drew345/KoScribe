@@ -37,7 +37,8 @@ class ManualPrecommitRecheckSmokeTest {
     private val prefix = "왼🙂 "
     private val suffix = " 오른🌙"
     private val alternateText = "다른🏠"
-    private val flags = setOf("manualPrecommitSwitchReady", "manualPrecommitControlReady")
+    private val flags = setOf("manualPrecommitSwitchReady", "manualPrecommitCaretReady",
+        "manualPrecommitControlReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
 
@@ -49,6 +50,7 @@ class ManualPrecommitRecheckSmokeTest {
         val mismatch: String, val receipt: String)
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val original: EditText, val alternate: EditText)
+    private enum class Change { SWITCH_FIELD, MOVE_CARET }
 
     @Before fun requireExactOwnedSample() {
         instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -90,10 +92,19 @@ class ManualPrecommitRecheckSmokeTest {
 
     @Test fun finalReadSwitchRefusesBeforeEitherEditorReceivesAWrite() {
         only("manualPrecommitSwitchReady")
+        changedDuringFinalReadRefuses(Change.SWITCH_FIELD)
+    }
+
+    @Test fun finalReadCaretMoveRefusesBeforeEitherEditorReceivesAWrite() {
+        only("manualPrecommitCaretReady")
+        changedDuringFinalReadRefuses(Change.MOVE_CARET)
+    }
+
+    private fun changedDuringFinalReadRefuses(change: Change) {
         val fixture = launchAndSeed()
         val before = state()
         prepareSampleAndChooseOriginal(fixture, before)
-        arm(fixture, switch = true)
+        arm(fixture, change)
         clickOwnId("ready_insert") // Exactly one manual action.
         val refused = await("POST_READ_REFUSAL_NOT_OBSERVED", 8_000) { state().takeIf {
             it.captures == before.captures + 1 && it.confirmation == "REFUSED" &&
@@ -101,29 +112,49 @@ class ManualPrecommitRecheckSmokeTest {
         } }
         val proof = fixture.activity.manualRecheckReceipt()
         assertEquals("ORIGINAL_STYLED_READ_COUNT", 2, proof.originalStyledReads)
-        assertEquals("SWITCH_WAS_NOT_ON_FINAL_READ", 2, proof.triggerRead)
+        assertEquals("CHANGE_WAS_NOT_ON_FINAL_READ", 2, proof.triggerRead)
         assertTrue("STALE_ORIGINAL_SAMPLE_NOT_OBTAINED", proof.sampleBeforeSwitch)
-        assertTrue("SWITCH_SAMPLE_WAS_NOT_ORIGINAL", proof.sampleMatchedOriginal)
-        assertTrue("ALTERNATE_FOCUS_NOT_SET_DURING_READ", proof.switchedToAlternate)
-        assertTrue("SWITCH_DID_NOT_COMPLETE_BEFORE_SAMPLE_RETURN", proof.switchCompletedBeforeReturn)
+        assertTrue("FINAL_SAMPLE_WAS_NOT_ORIGINAL", proof.sampleMatchedOriginal)
+        assertEquals("STALE_SAMPLE_START_CARET_CHANGED", prefix.length, proof.sampleCaretStart)
+        assertEquals("STALE_SAMPLE_END_CARET_CHANGED", prefix.length, proof.sampleCaretEnd)
+        if (change == Change.SWITCH_FIELD) {
+            assertTrue("ALTERNATE_FOCUS_NOT_SET_DURING_READ", proof.switchedToAlternate)
+            assertTrue("SWITCH_DID_NOT_COMPLETE_BEFORE_SAMPLE_RETURN", proof.switchCompletedBeforeReturn)
+            assertTrue("UNEXPECTED_CARET_MUTATION", !proof.caretMoved)
+        } else {
+            assertTrue("CARET_DID_NOT_MOVE_DURING_READ", proof.caretMoved)
+            assertTrue("CARET_MOVE_DID_NOT_COMPLETE_BEFORE_SAMPLE_RETURN",
+                proof.caretCompletedBeforeReturn)
+            assertTrue("UNEXPECTED_EDITOR_SWITCH", !proof.switchedToAlternate)
+        }
         assertEquals("ALTERNATE_WAS_READ_AFTER_SWITCH", 0, proof.alternateStyledReads)
-        val finalCode = Regex("FINAL=NODE_EDITOR_MISMATCH_MANUAL_(SESSION|WINDOW|NODE)_AFTER_READ(?: |$)")
+        val finalCode = if (change == Change.SWITCH_FIELD)
+            Regex("FINAL=NODE_EDITOR_MISMATCH_MANUAL_(SESSION|WINDOW|NODE)_AFTER_READ(?: |$)")
+            else Regex("FINAL=NODE_CARET_MISMATCH(?: |$)")
         assertTrue("WRONG_FINAL_REFUSAL_STAGE", refused.receipt.contains("STAGE=FINAL_PRECOMMIT") &&
             refused.receipt.contains("INITIAL=READY") &&
             finalCode.containsMatchIn(refused.receipt) &&
             refused.receipt.contains("COMMIT=NO"))
         assertEquals("WRONG_MANUAL_ATTEMPT_ORDINAL", attemptNumber(before.receipt) + 1,
             attemptNumber(refused.receipt))
-        assertTrue("POST_READ_MISMATCH_DETAIL_MISSING", refused.mismatch in setOf(
-            "MANUAL_SESSION_AFTER_READ", "MANUAL_WINDOW_AFTER_READ", "MANUAL_NODE_AFTER_READ"))
+        if (change == Change.SWITCH_FIELD)
+            assertTrue("POST_READ_MISMATCH_DETAIL_MISSING", refused.mismatch in setOf(
+                "MANUAL_SESSION_AFTER_READ", "MANUAL_WINDOW_AFTER_READ", "MANUAL_NODE_AFTER_READ"))
+        else {
+            assertEquals("CARET_CASE_HIT_IDENTITY_GATE", "NONE", refused.mismatch)
+            assertTrue("CARET_CASE_FIRST_FAILURE_WRONG",
+                refused.receipt.contains("FIRST=FINAL_PRECOMMIT_OBS_NODE_CARET_MISMATCH"))
+        }
         assertEquals("PRODUCT_REQUESTED_A_WRITE", before.commits, refused.commits)
         assertEquals("ORIGINAL_COMMIT_INVOKED", 0, proof.originalCommitCalls)
         assertEquals("ALTERNATE_COMMIT_INVOKED", 0, proof.alternateCommitCalls)
-        assertEditorState(fixture, switched = true)
+        assertEditorState(fixture, switched = change == Change.SWITCH_FIELD,
+            movedCaret = change == Change.MOVE_CARET)
         // A delayed callback cannot turn this refusal into a write or a confirmation.
         SystemClock.sleep(450)
         val late = state()
         assertEquals("LATE_COMMIT_REQUEST", before.commits, late.commits)
+        assertEquals("LATE_REFUSAL_CHANGED", "REFUSED", late.confirmation)
         assertEquals("LATE_ORIGINAL_COMMIT", 0,
             fixture.activity.manualRecheckReceipt().originalCommitCalls)
         assertEquals("LATE_ALTERNATE_COMMIT", 0,
@@ -133,7 +164,7 @@ class ManualPrecommitRecheckSmokeTest {
         assertEquals("LATE_ALTERNATE_STYLED_READ", 0,
             fixture.activity.manualRecheckReceipt().alternateStyledReads)
         assertTrue("RESULT_WAS_LOST_AFTER_REFUSAL", ownId("ready_result_text")?.text?.toString() == result)
-        report("SWITCH", refused, proof)
+        report(if (change == Change.SWITCH_FIELD) "SWITCH" else "CARET", refused, proof)
         clickOwnId("ready_cancel")
         await("REFUSED_DRAFT_NOT_CLEAN") { state().takeIf { it.draft == "NONE" && !it.cleanup } }
         sessionStarted = false
@@ -144,7 +175,7 @@ class ManualPrecommitRecheckSmokeTest {
         val fixture = launchAndSeed()
         val before = state()
         prepareSampleAndChooseOriginal(fixture, before)
-        arm(fixture, switch = false)
+        arm(fixture, null)
         clickOwnId("ready_insert") // Exactly one manual action.
         val confirmed = await("UNCHANGED_EDITOR_DID_NOT_CONFIRM", 8_000) { state().takeIf {
             it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
@@ -243,11 +274,12 @@ class ManualPrecommitRecheckSmokeTest {
         assertEquals("PRE_INSERT_COMMIT_CHANGED", before.commits, state().commits)
     }
 
-    private fun arm(fixture: Fixture, switch: Boolean) {
+    private fun arm(fixture: Fixture, change: Change?) {
         assertTrue("OWN_ORIGINAL_NOT_FOCUSED_BEFORE_INSERT", focusedOriginalOwnedWindow())
         instrumentation.runOnMainSync {
             assertTrue("RECHECK_FIXTURE_ARM_FAILED",
-                fixture.activity.armManualPrecommitRecheck(switch))
+                if (change == Change.MOVE_CARET) fixture.activity.armManualPrecommitCaretMove()
+                else fixture.activity.armManualPrecommitRecheck(change == Change.SWITCH_FIELD))
         }
         val receipt = fixture.activity.manualRecheckReceipt()
         assertEquals("STYLED_READ_BEFORE_INSERT", 0, receipt.originalStyledReads)
@@ -256,12 +288,18 @@ class ManualPrecommitRecheckSmokeTest {
         assertTrue("OWN_ORIGINAL_LOST_FOCUS_AFTER_ARM", focusedOriginalOwnedWindow())
     }
 
-    private fun assertEditorState(fixture: Fixture, switched: Boolean) {
+    private fun assertEditorState(fixture: Fixture, switched: Boolean, movedCaret: Boolean = false) {
         instrumentation.runOnMainSync {
             assertEquals("SOURCE_CHANGED", "Owned source stays untouched.", fixture.source.text.toString())
-            assertEquals("ORIGINAL_TEXT_CHANGED", if (switched) prefix + suffix else prefix + result + suffix,
+            assertEquals("ORIGINAL_TEXT_CHANGED", if (switched || movedCaret) prefix + suffix
+                else prefix + result + suffix,
                 fixture.original.text.toString())
-            assertEquals("ORIGINAL_CARET_CHANGED", prefix.length + (if (switched) 0 else result.length),
+            val expectedCaret = when {
+                movedCaret -> (prefix + suffix).length
+                switched -> prefix.length
+                else -> prefix.length + result.length
+            }
+            assertEquals("ORIGINAL_CARET_CHANGED", expectedCaret,
                 fixture.original.selectionStart)
             assertEquals("ORIGINAL_SELECTION_CHANGED", fixture.original.selectionStart,
                 fixture.original.selectionEnd)
@@ -271,6 +309,7 @@ class ManualPrecommitRecheckSmokeTest {
             assertEquals("ALTERNATE_SELECTION_CHANGED", fixture.alternate.selectionStart,
                 fixture.alternate.selectionEnd)
             assertEquals("FOCUS_SWITCH_MISMATCH", switched, fixture.alternate.isFocused)
+            assertEquals("ORIGINAL_FOCUS_MISMATCH", !switched, fixture.original.isFocused)
         }
     }
 
@@ -323,7 +362,9 @@ class ManualPrecommitRecheckSmokeTest {
             putString("stream", "MANUAL_RECHECK_$case ${state.receipt} " +
                 "ORIGINAL_READS=${proof.originalStyledReads} ALTERNATE_READS=${proof.alternateStyledReads} " +
                 "TRIGGER_READ=${proof.triggerRead} SAMPLE_ORIGINAL=${proof.sampleMatchedOriginal} " +
+                "SAMPLE_CARET=${proof.sampleCaretStart}_${proof.sampleCaretEnd} " +
                 "FOCUS_B=${proof.switchedToAlternate} BEFORE_RETURN=${proof.switchCompletedBeforeReturn} " +
+                "CARET_MOVED=${proof.caretMoved} CARET_BEFORE_RETURN=${proof.caretCompletedBeforeReturn} " +
                 "COMMIT_A=${proof.originalCommitCalls} " +
                 "COMMIT_B=${proof.alternateCommitCalls}\n")
         })

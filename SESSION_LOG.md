@@ -1,8 +1,10 @@
 # Session log
 
-## 2026-11-27 — Start manual Insert diagnostics on the daily source
+## 2026-11-27 — Verify manual Insert diagnostics and editor rechecks
 
-Andrew requested a per-tap record and a controlled precommit editor-switch test. Created `codex/manual-insert-diagnostics` from main with the November 25 translation source. Implemented code-only tap receipts and rechecked the served session and refreshed field after each manual precommit read. Independent source review cleared both the app and fixture. All 168 unit tests passed. App and helper lint had zero errors, and both APK signatures matched the daily build. The unchanged-editor control and mid-read switch checks await the A35. Karrot's pending postcommit comparison remains on its saved branch.
+Created `codex/manual-insert-diagnostics` from main with the November 25 translation source. Each manual tap now records the first failed check and whether a write was requested. The served session and refreshed field are rechecked after each precommit read. Independent review passed, both the sample and daily configurations passed all 168 unit tests, and app and helper lint completed with zero errors.
+
+Five owned-editor tests passed on the A35. Both unchanged-field controls confirmed one preserving write each. Both switches on the final read and the same-field caret move were refused with zero writes. All five records survived across tests. The API-free build and updated helper remain installed at Andrew's request. Karrot's postcommit comparison remains on its saved branch.
 
 ## 2026-11-27 — Assess outside feedback on manual Insert
 

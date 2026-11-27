@@ -188,6 +188,7 @@ class ReviewActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (RelativeEmptyReplayMode.enabled) { finish(); return }
         if (ReviewSurfaceProbeMode.enabled) {
             if (savedInstanceState != null || KoScribeService.active()?.bindSurfaceProbe(this,
                     intent.getStringExtra(ReviewSurfaceProbe.EXTRA)) != true) finish()
@@ -444,6 +445,7 @@ class ReviewActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (RelativeEmptyReplayMode.enabled) return
         if (BuildConfig.AUTO_INSERT && ::editor.isInitialized && window.decorView.hasWindowFocus()) {
             KoScribeService.active()?.autoReviewFocused(draftId, owner, window.decorView, editor,
                 fromResume = true)
@@ -453,6 +455,7 @@ class ReviewActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (RelativeEmptyReplayMode.enabled) return
         if (BuildConfig.AUTO_INSERT && ::editor.isInitialized)
             KoScribeService.active()?.autoReviewWindowFocus(draftId, owner, hasFocus,
                 window.decorView, editor)
@@ -461,6 +464,7 @@ class ReviewActivity : Activity() {
     }
 
     override fun onPause() {
+        if (RelativeEmptyReplayMode.enabled) { super.onPause(); return }
         if (ReviewSurfaceProbeMode.enabled) {
             KoScribeService.active()?.surfaceProbeActivityLost(this)
             super.onPause()
@@ -471,12 +475,14 @@ class ReviewActivity : Activity() {
     }
 
     override fun onStop() {
+        if (RelativeEmptyReplayMode.enabled) { super.onStop(); return }
         if (ReviewSurfaceProbeMode.enabled) { super.onStop(); return }
         if (handedOff) KoScribeService.active()?.reviewActivityFinished(draftId, owner)
         super.onStop()
     }
 
     override fun onDestroy() {
+        if (RelativeEmptyReplayMode.enabled) { super.onDestroy(); return }
         if (ReviewSurfaceProbeMode.enabled) {
             KoScribeService.active()?.surfaceProbeActivityLost(this)
             super.onDestroy()

@@ -1,5 +1,506 @@
 # Phase 1 device acceptance record
 
+## November 27 — Karrot Insert succeeded without a second field tap
+
+Andrew went directly from the translated Korean to Insert in an initially empty Karrot DM on the A35. He reported that the Korean appeared once and the large result panel closed. The trial used build `89755438…` with SwiftKey and skipped Korean editing.
+
+The service started with zero captures and writes. It recorded one successful translation, one capture, two pre-write reads, one write request, one post-write read and zero copies. The post-write read returned at 31 ms. At 42 ms KoScribe matched the translation and reported end cursor in the original field, confirmed via `EXACT_READ`, and cleared its draft. The one-use Karrot allowance on this installed build is spent. The scoped receipt is in `app/build/karrot-no-retap-20261127/karrot-no-retap-confirmed.txt`.
+
+## November 27 — Live Karrot panel dismissal and the attempted no-retap comparison
+
+On build `8DCF9241…`, Andrew saw his saved Korean appear once in the unsent Karrot box and the large KoScribe panel close. The keyboard connection returned the result at 26 ms. KoScribe matched the exact result and reported end caret at 40 ms and confirmed via `EXACT_READ`. It recorded one write and zero copies.
+
+Andrew then translated again and tapped Insert without refocusing the message box. He saw a blinking cursor and an active keyboard, followed by “Could not verify a safe destination.” The tap passed the initial Karrot and keyboard readiness checks. It stopped at `CAPTURE / LIVE_DISPATCH_CONSUMED`, the previous trial’s persistent one-write limit. KoScribe did no new destination capture, text read or write. Across both taps the service recorded two successful translations, one capture, two pre-write reads, one write request and one post-write read. The retained relative receipt describes the first insertion. The second tap gives no measurement of whether the full destination checks would have passed. Combined code-only receipt: `app/build/karrot-exact-read-20261127/karrot-after-both-taps.txt`.
+
+Andrew also observed Wispr Flow insert into the Karrot message box without refocusing it. The next KoScribe test uses an initially empty box, the unedited translation, no tap back into Karrot after translation and one explicit Insert tap.
+
+## November 27 — Close on an exact read from the original Karrot-style editor
+
+Two independent manual Insert cases used the A35, SwiftKey and the signed test editor. Both used a saved Korean edit, an initially empty field A, and a lookalike field B preloaded with the same words and end cursor. Each case issued one write to A. B received zero writes.
+
+| Order of events | Result on the phone |
+| --- | --- |
+| A returned the exact edit and end cursor while A was still focused. The fixture held one cursor notification. | KoScribe recorded `SOURCE=EXACT_READ` and closed the result panel. The fixture then changed A’s accessibility node 161 ms after the sample returned and released the notification. The result stayed closed through the five-second check. |
+| A obtained its actual exact sample, then focus moved to B before A returned it. | KoScribe rejected the stale sample at `READ_AFTER_IPC / NODE_IDENTITY` and retained the warning. B received no reads. The late check found no second write or copy. |
+
+The positive case establishes the controlled order with a delayed cursor notification. The negative proves a stale exact sample cannot complete this transaction when the field change is visible during the final identity check. The release build keeps this experiment off. Local receipts are under `app/build/karrot-exact-read-20261127/`.
+
+Three regression cases also passed. A switch during the final pre-write read left both fields empty. A node change before the first post-write read kept the panel open after one write. An ordinary stable fixture field received the edited Korean once and closed the panel on an exact read without an artificial callback delay. Across all five taps the service counted four writes, two confirmations, two uncertainties and zero copies. Both candidate configurations passed 223 unit tests. App and fixture lint completed with zero errors (56 and 20 warnings respectively).
+
+SHA-256 for the signed candidates: fixture app `1E999D8BC366071999BA5351EE3F1C9806E8CA6C17ADAFEEC794B01154485AB3`, fixture helper `3FBC531008741B889D5FF18B6B310E86F8DA4E67D02284F9EB9E05295FC19FEB`, live app `8DCF924184D4C6C1C560142D3F6332F1AB94BD05301D9BD586C1A9365977B43E`.
+
+## November 27 — Edited Korean appeared once in an unsent Karrot DM
+
+Andrew reported that his edited wording appeared exactly once in the message box and the KoScribe result panel stayed open. The live build recorded one successful translation, one destination capture, two precommit reads, one write request, one postcommit read and zero copies. No retry or further phone action was performed by the operator reading the diagnostics.
+
+The postcommit read returned at 32 ms after dispatch. At 41 ms KoScribe classified it as an exact match for the saved Korean with a collapsed caret at the end. While handling a text-change event at 58 ms, its focused-node identity check failed at `EVENT_AFTER_SOURCE / NODE_IDENTITY`. The service recorded `CONFIRMATION_SOURCE=NONE` and ended in `UNCERTAIN`. An exact read had arrived before the identity failure, but no qualifying caret callback or selection event had completed confirmation. This sequence explains the retained panel. It does not establish whether Karrot recreated the same field's node or moved focus. The one real write for this build was consumed. The experimental APK stayed installed.
+
+The scoped service receipts are in `app/build/karrot-reviewed-insert-20261127/karrot-after.txt`. The visible result is Andrew's observation. The diagnostics contain no message text.
+
+## November 27 — Reviewed Korean through the normal Insert button
+
+Each case ran separately on the A35 with SwiftKey and the signed test editor. In each, the helper opened the normal 요 flow, saved `수정했어요🙂 지금 출발해요.` with Done and tapped the result panel’s Insert button once. The fixture build used a local sample for English and Korean. No translation API call was needed.
+
+| What changed in the test editor | What the field received | What KoScribe reported |
+| --- | --- | --- |
+| A remained focused | A received the saved Korean once, caret at offset 16. B stayed empty. | Confirmed by exact text and the end-caret callback. |
+| A replaced its accessibility node immediately after the write | A received the exact edit once and stayed focused. | Node identity failed 24 ms after dispatch. The panel retained the saved Korean and showed “Check the message box before pasting.” Insert and Edit were unavailable. There was no second write or copy through the five-second check. |
+| B took focus before A returned its second empty sample | A and B both stayed empty. Each received zero writes. | Refused at `READ_AFTER_IPC / NODE_IDENTITY`. Input generation 32 and the EditorInfo still matched A at the decision. |
+
+The three separate instrumentation cases passed and their receipts were independently checked. Across the three taps KoScribe counted three captures, two commit requests, one confirmation, one uncertainty and zero copies. Fixture and live builds each passed 220 unit tests. App and helper lint reported zero errors, with 56 and 20 warnings respectively. Release kept the experiment off.
+
+The frozen APK SHA-256 values were `C82C07607565B9CFEF452F5D1206CF123E001D23934030483DD4B23ADB3F47E2` (fixture), `A033CE3F915E92B2ECAE8E05DB6580500AC077203353185483D17988012CCE3B` (helper), and `7441B1AA395C5BB21F35BF853BA21CC7A225004E96E1B080AB3EA9A2F41E7777` (live Karrot). Receipts are under `app/build/karrot-reviewed-insert-20261127/`.
+
+## November 27 — Switching empty fields before a Karrot-style Insert
+
+Two separate one-tap cases ran on the A35 with SwiftKey and the signed fixture's relative-empty writer. Both started with empty fields A and B at cursor zero. The fixture recorded which field received each read and write. KoScribe separately recorded its first failed check and the input-session metadata at that check.
+
+| Case | Field focused when A's second empty sample returned | Decision | Writes received by A / B |
+| --- | --- | --- | --- |
+| A stays focused | A | Confirmed, exact saved text in A, caret at end | 1 / 0 |
+| Focus moves from A to a lookalike B during the second read | B | Refused at `READ_AFTER_IPC / NODE_IDENTITY` | 0 / 0 |
+
+The switch helper obtained A's actual empty sample with selection 0/0 before it moved focus, then returned that sample while B was focused. KoScribe's two precommit reads both reached A and none reached B. At refusal, capture and failure generation were both 21, input was still started, and EditorInfo was the same object. Neither an input-start nor input-finish callback had been observed during the second read before that failure. The prepared result remained available. Both fields and cursors stayed untouched during the late check.
+
+The control produced `UNCHANGED_EDITOR_CONFIRMED_ONE_WRITE`. The switch produced `STALE_SESSION_REFUSED_ZERO_WRITES`. The switched node had the same reported class, view ID, unique ID and bounds as the original, but its accessibility node identity differed. This verifies the existing check in the signed editor. Confirmation after an already-applied write and subsequent node replacement remains open.
+
+All 218 host unit tests passed. Lint reported zero errors (56 app warnings and 20 helper warnings). Both sources and phone receipts were independently reviewed. Signed APK SHA-256 values were `91AABD1831B4C060C7652E4ADDD4421FFA7B6225DCF8FEF02A04FA0089E6959D` for the app and `D8A8CA5B11AEF608E44A9F8AAA6CF2903255EF1CC3501AC45A2FE39011894C4C` for the helper. Local receipts are in `app/build/karrot-precommit-pair-20261127/`. Afterward both preceding manual-diagnostics APKs were restored in place and verified by full hash. The service was idle with SwiftKey selected.
+
+## November 27 — Input-session timing at the first node mismatch
+
+Ran `sameServedEditorChangesFocusedNodeAfterOneInsert` and `lookalikeFieldTakesFocusAfterOneInsert` separately on the A35 with SwiftKey, using the API-free, signed-fixture-only writer rebuilt from `a634e8d` (timing source `ad98525`). Times below are measured on the writer's clock from its single write request in each case.
+
+| Fixture transition | First node mismatch | Input session at that instant | First input finish / start within five seconds |
+| --- | ---: | --- | --- |
+| Original field replaces its accessibility node | 38 ms | Generation 11, still started, same EditorInfo | Neither observed |
+| Different lookalike field takes focus | 19 ms | Generation 21, still started, same EditorInfo | Both at 56 ms, generation 21 to 22, 37 ms after the mismatch |
+
+Both receipts reported `READ_BEFORE_IPC / NODE_IDENTITY` and terminal `UNCERTAIN`. The failed check preceded the post-write text read. The fixture independently recorded one applied write in the original field, exact result text, and the caret at its end. In the first run the original field kept its input connection. In the second its connection closed and the alternate became active. The alternate had been preloaded with the same text and caret and received zero writes. Both runs recorded `NODE_IDENTITY_OBSERVED` and preserved the same attempt, focused fixture window, and expected active field through the full observation period. In the switch case both callbacks share a millisecond timestamp.
+
+Writer and helper SHA-256 were `EAB23D01A9905D91C27F25B237CACC65C767841FD135EF78F32F9C411608545F` and `491340B82BC7ACF6BDA11B3D252F1E41769927BB660FF0536BE7134E2C84F0D7`. Build verification passed 215 unit tests, app lint (zero errors, 56 warnings) and helper lint (zero errors, 20 warnings). The code-only run receipts are stored locally under `app/build/node-timing-20261127/`. After the tests, the preceding manual-diagnostics app (`5BD2186A…`) and helper (`585EB6AA…`) were restored in place and verified by full hash. SwiftKey remained selected and KoScribe was idle.
+
+## November 21 — Karrot daily Insert before and after a field tap
+
+Andrew saw SwiftKey stay visible after review. He first went directly to Insert. In a later attempt he tapped back into the Karrot DM field before Insert and saw “Could not verify this editor.”
+
+| KoScribe service snapshot on the A35 | Destination captures (cumulative) | Commit requests (cumulative) | Latest result |
+| --- | ---: | ---: | --- |
+| After the successful Instagram comment | 1 | 1 | Confirmed |
+| After going directly to Insert in Karrot | 2 | 1 | Refused |
+| After Andrew reported tapping the DM field before Insert | 4 | 1 | Refused |
+
+The latest trace contained three pairs of `OBS_EDITOR_MISMATCH_FOCUS_FOCUSED_0_EDITABLE_0_PACKAGE_1` and `FRESH_INSERT_REFUSED_NODE_EDITOR_MISMATCH`. The editor package matched. Android reported both the focused and editable flags as false on the node KoScribe checked. The snapshots bracket two additional captures after the first refusal and do not assign either capture to a particular tap. There were zero additional commit requests across the Karrot attempts. The final draft phase was `READY`.
+
+On this daily build the extra field tap did not recover Insert as it had for Instagram comments. The November 20 Karrot experiment below used a separate manual insertion path. Andrew saw one copy in each trial, and KoScribe could not confirm the destination after writing.
+
+## November 21 — Unsent Instagram comment after refocus
+
+After confirming English in KoScribe, Andrew tapped the same top-level Instagram comment field again and then tapped Insert once. He saw the phrase exactly once and left the comment unsent. On the verified daily build with SwiftKey, destination captures and commit requests each advanced from 0 to 1. KoScribe reported `CONFIRMED`. SwiftKey reappearing after the field tap is the visible cue for this workflow.
+
+The A35’s installed daily APK matched its reference hash before and after the test. SwiftKey was selected, automatic insertion was off, and the final draft phase was `NONE`. This was a single manual Insert in an initially empty comment field. The earlier no-write comparison below explains why the extra field tap was tested.
+
+## November 21 — Instagram DM and post-comment after review
+
+Andrew chose an empty Instagram DM and an empty top-level comment field on someone else's post on the A35. With SwiftKey selected, KoScribe opened its genuine English review with a fixed sample. After **Confirm English** it observed the focused Instagram field at the ReviewActivity stop callback and 250 ms later. Keystrokes, message history and post contents were outside the observation.
+
+| Selected surface | Before review | At review stop and 250 ms later | After one deliberate tap |
+| --- | --- | --- | --- |
+| Direct message | Empty, caret 0, input generation 3 | Both samples found the empty field at caret 0. Its window and field key matched the baseline. The input generation was 5. | Unneeded. |
+| Post comment | Empty, caret 0, generation 6 on the first run and 11 on the repeat | Both runs returned `FOCUS_UNKNOWN` at both times. The Instagram application window was present, but the focused input node could not be obtained. The observer skipped the content read. | On the repeat, Andrew tapped the same empty composer and saw SwiftKey. The observer returned `EMPTY_READY`, caret 0, generation 13. The read required the initial field key to match. |
+
+The first comment run expired before the refocus observation. The repeat captured the whole sequence within one run. Both surfaces recorded zero destination captures and zero commit requests. The comparison establishes where field recognition diverged. It cannot establish full Insert success after refocus, why Instagram exposed no focused node, or whether waiting longer alone would have restored it.
+
+Observer commit `6a08d57`, 213 tests passed, lint zero errors (56 warnings). Ordinary builds had the observer disabled. Code-only receipts in `app/build/instagram-compare-20261121/` include `dm-return.log`, `comment-return.log`, `comment-first-deadline.log`, `comment-repeat-return.log`, `comment-refocus.log` and `daily-restored.log`. Installed daily SHA-256 matched its reference, the service was idle, speech and translation were enabled, automatic insertion was off, SwiftKey was selected, and no test helper was present.
+
+## November 21 — Same editor and lookalike field after Insert
+
+On the Android 17 A35 with SwiftKey, the signed test editor independently checked the receiving field, complete fixed phrase and caret. In each case the original field accepted exactly one commit, with the caret at the end. Both cases reached the focused-node check.
+
+| Evidence | Original editor changes its virtual node | Focus moves to a lookalike editor |
+| --- | --- | --- |
+| Fixture observation | Same EditText and Editable, same active input connection, one connection created and zero closed. Only the exposed virtual descendant ID changed. | Original field received the only commit and its connection closed. The separate, newly focused field became active. It had already been seeded with the same phrase and end caret and received zero commits. Both fields occupied the same bounds. |
+| Independent accessibility observation | Focused node changed. Package, window, root, class, view ID and unique ID matched. | Focused node changed. The same metadata matched. |
+| KoScribe’s first failed check | `READ_BEFORE_IPC / NODE_IDENTITY` | `READ_BEFORE_IPC / NODE_IDENTITY` |
+| Decision after the write | One capture, one commit, terminal `UNCERTAIN / RELATIVE_EVENT_IDENTITY_CHANGED`. The failing postcommit read stopped before its Android call. No second write. | Same. |
+| Input-session generation in the service snapshot, before Insert and after settling | 11 → 11 | 11 → 12 |
+
+The first failed check and current confirmation decision were identical. The later input-session change separated these two controlled runs retrospectively. A stable generation alone cannot prove a particular logical field retained focus. The service snapshot does not timestamp the start of the new session relative to the failed check. The real Karrot receipt reached its mismatch later in the verification path, after its text read returned. These tests establish two explanations for a focused-node mismatch and leave Karrot's actual cause open.
+
+The helper at `be3c2e2` ran the same-editor case. The first lookalike setup stopped before Insert because the bounds differed. The corrected helper at `ba8a4fc` put both fields in one frame. Only the outstanding lookalike case was run with that helper. Both helpers built, passed lint with zero errors (20 warnings) and matched the verified signer and unsigned payload. The same signed writer (`8BDD9496…`) ran both cases. Code-only device receipts are `same-editor.log` and `switch-layout/switch-field.log` under `app/build/karrot-node-pair-20261121/`. The earlier setup-only receipt is `switch-field.log` in the parent directory. Both restorations verified the daily APK hash, helper removal and SwiftKey. Real Karrot was outside these tests.
+
+## November 20 — Focused node mismatch after Karrot Insert
+
+Andrew observed **테스트 문구입니다.** exactly once in an already-empty Karrot DM after his single Insert tap, with SwiftKey selected on the Android 17 A35. The fixed-phrase trial remained unsent.
+
+| Observation | Result |
+| --- | --- |
+| Before the write | Two bounded empty reads passed. The input session supplied the initial cursor evidence (`INITIAL_ONLY`). KoScribe reserved one commit and entered the write call once. |
+| First postcommit read | Android returned a non-null result 46 ms after dispatch (`POSTREAD_POLL=1`, `POSTREAD_IPC=RETURNED`). The main thread had not classified it at termination (`POSTREAD_MAIN=NONE`, `LAST_POSTREAD=NONE`). |
+| First failed check | `EVENT_AFTER_SOURCE / NODE_IDENTITY / TEXT_CHANGED` at 62 ms. The first check on the event passed. After retrieving its source, KoScribe checked again. The input metadata, window and root checks passed, then the focused node returned by `findFocus(FOCUS_INPUT)` compared unequal to the node captured before the write. The event source itself had not yet been compared with the captured node. |
+| Outcome | `UNCERTAIN / POSTCOMMIT_EVENT_IDENTITY_CHANGED`, `EVENT_WITNESS=IDENTITY_CHANGED`, `CONFIRMATION=NONE`. One commit total. Andrew verified visible delivery. The app did not establish the final text and caret or the cause of the node change. |
+| Restoration | Daily APK restored in place and verified against its reference digest. SwiftKey selected, test helper absent, service idle, speech and translation enabled, automatic Insert off. |
+
+Build `0040545`. The terminal receipt, timestamped code-only trace and restoration receipt are `terminal.log`, `device-result.log` and `daily-restored.log` in `app/build/karrot-manual-confirmation-20261120/`. The first Karrot trial had a less detailed receipt and its specific failed comparison remains unknown.
+
+## November 20 — Postcommit class change in the signed editor
+
+The A35 ran one guarded manual Insert through the signed fixture at `623d149` with SwiftKey selected and the real Karrot writer disabled. The fixture changed its reported accessibility class after applying the commit.
+
+| Check | Device observation |
+| --- | --- |
+| Receiver | One commit received and applied, one text change, exact saved draft, collapsed caret at its end and source text intact. The focused editor, accessibility node, root and window retained their identities while the reported class changed. |
+| First failed check | `READ_BEFORE_IPC / NODE_CLASS`, 55 ms after dispatch. The first postcommit read stopped before a call to Android. The main thread classified the result as unavailable at 55 ms. |
+| Terminal behavior | One destination capture, one commit request and terminal uncertainty. KoScribe kept the result available. Insert and Edit remained unavailable through the follow-up check, with no retry. The terminal event reason was `RELATIVE_EVENT_IDENTITY_CHANGED`. |
+| Restoration | Daily APK restored in place and its installed SHA-256 matched the reference. Helper absent, SwiftKey selected, service idle, speech and translation enabled and automatic Insert off. |
+
+The fixture verified that the diagnostic identifies a known class change. In the earlier real DM one postcommit read had already entered Android and no result was classified before the terminal event. That receipt did not record the failed property. The actual Karrot cause remains open.
+
+The method passed in 8.975 seconds. Code-only receipts are `postcommit-node-change.log` and `daily-restored.txt` in `app/build/karrot-confirmation-editor-20261120/`.
+
+## November 20 — First manual insertion in a real Karrot DM
+
+Andrew chose a Karrot DM with an already-empty composer on the Android 17 A35. SwiftKey was selected. He tapped KoScribe's **Insert once** and reported that **테스트 문구입니다.** appeared exactly once in the DM field. He later confirmed he cleared the unsent draft himself with Backspace. The direct insertion succeeded. The trial used a fixed draft with speech and translation off.
+
+| Observation | Result |
+| --- | --- |
+| Before the tap | The isolated panel attached to the original field and input session. The ARMED receipt showed zero reads and zero commit calls. |
+| Precommit | Two bounded styled reads passed the empty-field proof. A current-session keyboard callback independently supported the zero cursor. |
+| Delivery | KoScribe entered one commit call. Andrew observed the exact phrase once. |
+| Postcommit | One bounded read began. Before a read result was classified, a Karrot text or selection event in the bound window ended the transaction as `UNCERTAIN / POSTCOMMIT_EVENT_IDENTITY_CHANGED`. No independent caret confirmation or retry occurred. |
+| Timing | Reservation and commit entry shared the same logged millisecond. The terminal receipt followed 88 ms later in the same process, within the three-second verification window. |
+
+The identity result groups several failure points, including the input session, focused window/root, focused node or an accessibility query exception. The receipt does not distinguish these. A missing or different event source alone has its own outcome code. The next diagnostic can report the first failing check, event type, and whether it happened before or after resolving the event source, using only categories. A signed-editor case that redraws the field on commit can exercise that reporting without another Karrot write.
+
+The tested implementation is at `1f0c852`. The candidate and ordinary debug builds each passed 203 unit tests. Candidate lint reported 0 errors and 56 warnings. Release and ordinary debug disabled the trial. Three incompatible flag combinations were rejected. The signed candidate's SHA-256 is `8629A7406ABF832114B9EC225F8852A150D9D7D83268BFF10632B7D44D9FA41A`.
+
+After the single attempt, the daily app was restored in place and its installed hash matched the verified restore APK. The service was idle with speech and translation enabled, automatic Insert off, SwiftKey selected and no helper installed. The local code-only receipts are in `app/build/karrot-manual-one-20261120/` under `device-result.log`, `commit-terminal-timing.log`, `user-and-service.log` and `daily-restored.log`.
+
+## November 20 — Selection and between-read change
+
+Andrew approved the three outstanding signed-editor checks with SwiftKey on the Android 17 A35. The first launch stopped during source keyboard setup with zero reads, captures and commits. The revised helper constructed a new test activity, waited for its source to have an active keyboard connection and visible keyboard, and checked that the destination was born empty. The product was the same November 19 signed REVIEW writer.
+
+| Signed-editor case | Observed outcome |
+| --- | --- |
+| Selected range with unavailable selected-text read | **Passed.** The four-character selection stayed at 0–4 and the source stayed intact. KoScribe refused on selection evidence with one capture, zero surrounding-text reads and zero commit requests. The editor received zero commits. The saved result and usable Cancel were present. |
+| Destination edited after the first read | **Passed on the fresh check.** The receiver applied its own one-character edit after KoScribe's first read. KoScribe recorded one read, an initial-session cursor at zero, one capture, a precommit refusal and zero write requests. After the panel redraw, the exact saved draft was visible alongside a usable Cancel in the same window. The receiver recorded 0 received / 0 applied. The edited target and original source stayed intact. |
+| Commit acknowledged without a visible change | **Passed.** KoScribe issued one request. The editor acknowledged it, applied zero changes and stayed empty with its caret at zero. Post-write observation timed out. KoScribe retained the saved result, removed Insert and Edit, and stayed at one request through the follow-up check. |
+
+The first changed-field run proved the refusal, source preservation and zero writes. Its immediate checks used separate accessibility snapshots and could not verify the preview and Cancel together. The sequence stopped and the daily build was restored. Andrew then approved a new fixture run. The revised helper observed the app's redrawn panel passively for up to two seconds in same-window snapshots, and rechecked both fields and the commit counters. The second run established result retention. The first failure's exact cause remains unknown.
+
+The final helper passed assembly, lint (0 errors, 20 warnings), source review, payload comparison and signing-identity verification. Its file is `guard-fixture-refusal-panel.apk`, SHA-256 `7E8E06E4E8273059637325403C5F84778009B6054C5B2AE3713AF2DB401FB7AB`. Only the helper changed. The product writer was the same for all three cases.
+
+After the final run the daily APK was restored in place and matched its reference SHA-256. SwiftKey was selected, the helper was absent, and the daily service was idle with speech and translation enabled and automatic Insert off. All trials used the owned signed editor. Code-only receipts are in `app/build/karrot-three-guards-20261120/`. The passing receipts are `ready-01-selected.log`, `panel-02-changed.log` and `panel-03-uncertain.log`. The interrupted checks are in `01-selected.log` and `ready-02-changed.log`. The final restoration receipt is `panel-daily-restored.txt`.
+
+## November 20 — Read-only check in a real Karrot DM
+
+Andrew opened a DM of his choice and reported SwiftKey visible. The A35 was
+unlocked and its selected keyboard was verified. The isolated observer began
+idle with zero reads and commit requests. It received one explicit request.
+
+| Check | Device result |
+| --- | --- |
+| Field identity | Same focused Karrot node and input session before, between and after both reads. |
+| Two styled reads | Both returned an empty sample, selection 0/0 within it and absolute offset -1 (unknown). Both passed the empty-sample composing-span check. |
+| Independent cursor evidence | The session's initial selection reported zero. No unresolved mutation was recorded. No current-session selection callback was used, so keyboard composition was classified as unknown. |
+| Decision and effects | `WOULD_RESERVE` with reason `RELATIVE_LOCAL_AND_INDEPENDENT_ZERO`. Two calls attempted, two returned, zero exceptions, zero destination captures and zero commit requests. |
+
+The probe read only bounded context at the focused field and saved code-only
+outcomes. It never invoked Insert or Send. Real Karrot insertion and
+postcommit confirmation still need their own evidence. The daily APK was
+restored and its installed hash matched the verified November 17 build.
+The service was idle, speech and translation were enabled, automatic Insert
+was off, SwiftKey was selected and the test helper was absent.
+
+The receipt and restoration check are in
+`app/build/karrot-real-readonly-20261120/device-result.log` and
+`daily-restored.log` in the same ignored directory.
+
+## November 20 — Guarded manual Insert in the untouched field
+
+**Pass.** The Android 17 A35 ran the signed REVIEW writer against a newly
+constructed, masked test field with SwiftKey selected. The test edited and
+saved the fixed Korean result before selecting the destination. Its single
+action on the result panel exercised manual Insert.
+
+| Observation | Receiver and KoScribe evidence |
+| --- | --- |
+| Before Insert | Same focused empty field, caret at zero, no text changes, zero calls and zero applied commits. KoScribe had zero captures and commit requests. |
+| After Insert | The saved draft matched exactly, the previous source text was intact and the caret was at the end. The editor recorded one text change, one received commit and one applied commit. |
+| Confirmation | KoScribe captured once, requested one commit, took three reads and confirmed via the current-generation keyboard callback. The final selection was collapsed and still marked composing. The expected accessibility selection event also arrived. |
+
+JUnit passed the single method in 8.387 seconds. Admission used the initial
+zero caret. Confirmation used the callback, so the older event-only metric
+was zero. This run did not exercise the cleared-field case or real Karrot.
+The receipt is `app/build/manual-untouched-20261120/manual-insert-source-ready.log`.
+After the Play Protect dialog closed, the installed daily APK matched
+SHA-256 `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The helper was absent, SwiftKey was selected and the service was idle with
+speech and translation enabled and automatic Insert off.
+
+## November 20 — Untouched empty field compared with the recorded clear
+
+| Check on the Android 17 A35 | Freshly opened, untouched empty field | Recorded field after clearing |
+| --- | --- | --- |
+| Selection evidence | Initial selection collapsed at zero. No later keyboard update had arrived. Composition status was unknown. | Keyboard callback 17 reported zero caret with no composition reported. Text notification 18 then marked the selection unresolved. |
+| Selection decision | Admitted with no unresolved change. | Blocked. Matching selection event 19 did not resolve the change, even after 3.111 seconds. |
+| Later destination checks | Verified the signed editor, focused window and node, and the same input session across two empty styled reads. The shared precommit policy returned `WOULD_RESERVE`. | The manual writer test stopped before Insert. A separate no-write observation read the field as empty. |
+
+The first cold launch used the prior reviewed replay observer. The entry
+snapshot recorded generation 2, source `INITIAL_ONLY`, zero updates,
+`ADMIT=YES` and zero writes. A later passive service-status request timed
+out. The independent fixture still reported the same focused empty editor.
+
+The new one-shot observer used a second cold launch of the signed masked
+fixture. SwiftKey was visible and serving the same editor immediately
+before and after. Input generation 2, initial selection and unresolved flag
+stayed the same throughout this second run. The observer reported
+`WOULD_RESERVE`, `INPUT_CONTINUITY=MATCH` and zero commit requests. In the
+fixture's complete trace the two surrounding-text reads were rows 16–23 and
+24–31. The field stayed empty with no edit and no commit call. This exercised
+the relative destination proof up to reservation. The observer never opened
+a result panel, loaded a saved draft or dispatched a write.
+
+The replay and ordinary debug configurations each passed 194 unit tests.
+Replay lint reported zero errors and 49 warnings. Ordinary debug and release
+assembled with the experiment disabled. The signed decision observer had
+SHA-256 `82CD671CD366499B87C38FFDF91055CC44F0A3E461241DF4DB9A484E42153673`.
+After restoration the installed daily APK matched its November 17 hash.
+SwiftKey remained selected, speech and translation were enabled, draft
+state was idle, automatic Insert was off and the helper was removed.
+The code-only fixture snapshots and decision receipt are under the ignored
+`app/build/untouched-decision-20261120/` directory.
+[Saved cleared-field trace](#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
+## November 20 — Wispr in the signed test editor
+
+Andrew used Wispr Flow 2.8.7 on the Android 17 A35 to dictate “The blue
+lantern is ready.” once. He confirmed it appeared. The masked editor had
+focus, SwiftKey was selected and serving it, and the field was empty with
+its cursor at zero when the measurement started.
+
+| Ordered events from the same editor session | Observation |
+| --- | --- |
+| 3 | Field ready. In this mode the node omitted focused/editable status, field ID and selection. Surrounding text used an unknown absolute offset. |
+| 22–29 and 30–37 | The receiver handled two surrounding-text queries before insertion. Their caller and purpose were unobservable. |
+| 38–41 | A batch began and composing text was finished. |
+| 42–45 | The three-argument `InputConnection.commitText` entered. The field recorded its first edit and one occurrence of the expected words inside that call. The call returned true. |
+| 46–61 | The batch ended. The field settled at 27 characters, classified as `WORDS_ONLY_ONCE`. SwiftKey still served the same editor. |
+
+The trace recorded no paste action or accessibility whole-field replacement.
+All 61 events were retained, zero dropped, with no trace truncation. The
+exact-phrase counter found one match. With the words-only classification and
+the length of 27, the 26-character fixed phrase had one trailing whitespace
+character. No raw field or clipboard contents were collected by the helper.
+Receiver callbacks cannot distinguish which Android client issued the commit
+or establish how Wispr chose the field inside Karrot.
+
+Only the smoke APK was installed for this trial. Its SHA-256 was
+`06633327486F103025156D7785EA6EBAE9194831A449DFA0748330DF3B093F85`.
+After removal the daily APK hash matched the November 17 build and SwiftKey
+was still selected. The retained code-only snapshots are
+`pre-dictation-status.txt` and `masked-result-status.txt` under the ignored
+`smoke/build/wispr-observation-20261120/` directory.
+
+## November 20 — One tap in the blocked empty field
+
+**Inconclusive.** The Android 17 A35 test editor received and handled exactly
+one touchscreen tap. KoScribe's post-tap callback trace was unavailable. The
+run cannot establish whether a fresh input-method selection callback arrived,
+whether its field and input session matched, or what caret and composition
+it reported.
+
+| Observation | Device evidence |
+| --- | --- |
+| Waiting baseline, November 19 | Callback 17 reported a collapsed zero caret. Text notification 18 blocked Insert. Matching accessibility selection 19 left the flag set through 3.111 s. |
+| Immediately before the November 20 tap | The signed fixture reproduced the late text notification. After 3.143 s the original empty target was still blocked, generation 5, sequence 29, five selection updates, collapsed zero caret and no composition reported. The observer armed against that field and session. |
+| Touch delivery | The intended view received DOWN at uptime 361776719 ms and UP at 361776785 ms. Its UP handler completed at 361776869 ms. It handled one DOWN and one UP, with no cancellation. The fixture verified the same focused empty target at the touch boundary. |
+| After the tap | The helper received no status header on three passive requests. Instrumentation failed on the first post-tap snapshot. Subsequent service dumps timed out, and a read limited to the test observer's published diagnostics could not attach. No callback count or final identity check was recovered. |
+
+The first fixture launch stopped before the test tap because SwiftKey was
+selected but its window had not appeared. The second launch consumed the
+single tap. Insert was disabled throughout and Karrot stayed closed. The
+blocked manual writer check remains open. The local evidence is
+`app/build/no-write-tap-20261120/tap-2.log`.
+
+Both comparison and ordinary debug configurations passed 194 unit tests,
+including the callback receipt-time regression test. App and helper lint
+reported zero errors (49 and 6 warnings). Ordinary debug and release
+assembled with replay, comparison and the experimental writer disabled.
+Both signed test APKs matched their reviewed payloads and the installed
+signing identity. The observer APK SHA-256 was
+`9ACB3F7CD4EB95C42D281F2CD5AC87F2D8620C810980280E5381626EF3296F04`.
+The helper SHA-256 was
+`2CE7908C8B7FECFC28C705624662A80EF8468E11F9A977757799BC1FA9EC7DE0`.
+The original daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The restored service was idle, with speech and translation enabled, automatic
+Insert disabled, SwiftKey selected, and the helper absent from user 0.
+
+## November 19 — Cleared field compared with a genuine later edit
+
+**The Android 17 A35 observer distinguished a retained edit from an empty
+field in one complete no-write comparison.** A real edit that the fixture
+undid before the read produced the same empty result as the original clear.
+The phone ran API 37 in user 0 with SwiftKey selected. Only the same-signed,
+fixed-content test editor participated.
+
+| Verified fixture action | KoScribe observation in the completed run |
+| --- | --- |
+| Clear the selected sample and leave the target empty | Callback 17 reported a zero caret. Text notification 18 then blocked Insert. Its source matched the target and the read returned empty. Matching selection 19 left the flag set through the 3.111 s follow-up. |
+| Add one character after clear, place the cursor back at zero and leave the character there | Text notification 20 arrived while the cached caret still read zero. The same-target read returned nonempty while the fixture held the character. |
+| Clear the retained character | The read for notification 25 returned empty. |
+| Add a character and clear it in one turn before the read | The fixture counted both mutations and checked the intermediate character. The read for notification 26 returned empty after the undo. Notification 31 arrived while the observer was busy. It triggered no second read. |
+
+All four phases stayed in target input generation 3. The observer requested
+one character on either side of the selection. For notifications 18 and 20,
+other callbacks or notifications arrived between the pre-read and final
+checks. The fixture verified the held text through each read. Cached caret
+and composition describe what KoScribe knew at receipt. The returned
+snapshots cannot identify the individual edit an event described or
+establish that the field stayed empty between samples.
+
+**Test history.** The first launch stopped before comparison when SwiftKey
+was selected but its window did not appear. Two subsequent runs measured the
+late text notification with an empty read, then lost the instrumentation's
+status report during the retained-edit phase. Neither completed the pair.
+In the fourth launch, the revised helper recovered one missing status report
+on the second request. It requested only diagnostic output. The comparison
+passed in 16.334 s with `READ_STATE_DISTINCTION_OBSERVED`, zero destination
+captures, zero commits and no fixture commit calls.
+
+Both comparison and ordinary debug configurations passed 193 unit tests.
+Comparison lint reported zero errors, with 49 app warnings and 6 fixture
+warnings. Ordinary debug and release assembled with comparison disabled.
+Gradle rejected comparison without replay and rejected replay with the
+writer enabled. The independently reviewed observer and final helper
+sources have SHA-256 prefixes `44993094` and `BC3D8106`.
+The signer and payload entries of both installed comparison APKs were
+verified. The ignored `app/build/no-write-compare-20261119/` directory holds
+the signed files and the four instrumentation reports.
+
+| Installed comparison artifact | SHA-256 |
+| --- | --- |
+| Observer | `C6B5B3D73B4760BA9F5E3A6B9566F3BD93457A0095040C3DAA013B689E187A0E` |
+| Helper used in the completed run | `33D0A7A6902DA65DD7EEF02747969D633303E54CEF1849CCC71C007F6405D54D` |
+
+The November 17 daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The restored service was idle with speech and translation enabled, automatic
+Insert disabled, SwiftKey selected and the test helper removed. Real Karrot
+compatibility remains untested. The writer cases remain one passed, one
+blocked before Insert and three unrun.
+
+## November 19 — Android 17 cleared-field notification replay
+
+Three no-write replays ran on the A35 with SwiftKey selected. In each, the
+signed test editor typed its fixed sample, selected it, cleared it and checked
+that the target was empty with the caret at zero. KoScribe recorded input
+callbacks and text/selection notification categories. All three instrumentation
+tests passed, including checks for zero captures and commits. The observer
+used the writer's existing readiness rule. Insert was disabled throughout.
+
+| Run | Delivery order around the clear | Readiness at the last sample |
+| --- | --- | --- |
+| 1 | Text change (17), selection mismatch (18), zero-caret callback (19) | The callback resolved the change. Eligible at 3.132 s. |
+| 2 | Text change (37), zero-caret callback (38), matching selection (39) | The callback resolved the change. Eligible at 3.150 s. |
+| 3 | Zero-caret callback (57), text change (58), matching selection (59) | The text event blocked Insert. Still ineligible at 3.175 s. |
+
+In run 3 the callback reported no composition and made the field eligible.
+Row 58, `TYPE_VIEW_TEXT_CHANGED`, changed `UNRESOLVED` from NO to YES.
+Row 59 agreed with the cached selection and left the flag set. The target
+input generation stayed at 9 and the callback count stayed at 5. The text
+event carried a timestamp earlier than KoScribe's receipt of the callback,
+and KoScribe processed the event afterward. Those times alone cannot prove
+that two notifications describe the same edit. The replay identifies the
+fixture package and the notification that changed the decision. The exact
+emitting view and the event order in the earlier writer run remain unknown.
+
+The debug observer (`5BCCF306`) and helper (`45DE43AC`) were signed with
+the installed identity and verified against their input payloads. All 190 app
+unit tests passed under both replay and ordinary debug configurations. Replay
+lint reported zero errors, with 49 app warnings and 6 helper warnings.
+Ordinary debug and release assembled with replay
+off. Build validation also rejected enabling the replay and writer together.
+The ignored directory `app/build/no-write-replay-20261119/` contains the
+signed APKs and three code-only instrumentation reports.
+
+The November 17 daily APK was restored in place and its installed SHA-256
+matched `A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The service was bound and idle, draft NONE, cleanup false, speech and
+translation on, auto insert off. SwiftKey remained selected and the helper
+was absent from user 0. The five writer checks still stand at one passed,
+one blocked before Insert and three unrun. Karrot was never opened.
+
+## November 19 — Android 17 hidden selected suffix
+
+**Second phone window with revised helper.** Andrew confirmed the A35 was
+available again. The product APK stayed at `5ECFF3F1`. The new helper
+(`FFF68909`, source `C3AFB834`) checks the retained terminal panel in one
+pass over KoScribe's controls per sample. It allows up to two seconds for
+rendering, immediately fails on an actionable Insert/Edit, and rechecks
+retention and write counts after 400 ms. Assembly and lint passed (0 errors,
+6 warnings). Astra independently reviewed the final source.
+
+1. **Hidden selected suffix passed, 8.355 s.** One applied write. The fixture
+   verified the saved Korean plus a selected extra character and preservation of
+   the source. Relative readback appeared exact. The contradictory selection
+   callback ended the attempt as uncertain, with no confirmation. The saved
+   result and usable Cancel remained in the same window, Insert/Edit stayed
+   absent, and the fixture and product counters stayed at one. This fresh
+   result does not identify which predicate failed on the first run below.
+2. **Callback-cleared empty field stopped before Insert, 10.425 s.** The
+   fixture typed, selected and cleared its fixed sample. At the readiness
+   timeout the target was focused and empty. The cached callback reported a
+   collapsed cursor at the origin and no composition reported. The evidence
+   still had `UNRESOLVED=YES`. The product draft remained READY. Captures
+   and commits stayed at the previous case's totals (1/1), and this fixture
+   received zero commit calls. The displayed last transaction reason and
+   last postread belong to the preceding hidden-suffix transaction. The
+   failure helper's `GEN_SAME_0` uses an unarmed comparator in this method.
+   The run did not establish a generation change or identify which event set
+   the flag.
+
+Source review found that a delivered text-change event from the fixture
+package or selection event inconsistent with the cached caret can set the
+flag. A matching selection event cannot clear it. The existing snapshot
+does not identify the source, event class or delivery order that produced
+this instance. A possible next diagnostic is a **no-write** replay of
+type/select/clear, recording only callback and text/selection event categories,
+order and generation. It would end before Insert.
+
+Stopped after the second case. Selected-range refusal, target edit after first
+read and acknowledgement without a visible change remain unrun. The November 17
+daily APK was restored in place and hash-verified again. Restored service
+24680 was bound and idle, draft NONE, cleanup false, speech and translation
+on, auto off, SwiftKey selected, microphone stopped, helper absent from user 0.
+No real Karrot test ran.
+
+**First phone window with the original helper.**
+
+The A35 was unlocked in user 0 with SwiftKey selected. The installed daily
+APK matched the November 17 restore. Its service reported draft NONE and
+cleanup false before the in-place update. The signed test app was
+`5ECFF3F1` and the fixture was `8700A785`.
+
+The first of five owned-editor cases failed its result-panel assertion after
+8.183 s. The fixture had applied exactly one commit. It contained the saved
+Korean plus the deliberately hidden suffix, with only that suffix selected.
+KoScribe counted one capture and one commit, saw apparently exact readback,
+and ended UNCERTAIN on `RELATIVE_CALLBACK_CONTRADICTION`. The event witness
+was EXPECTED. Confirmation source was NONE. The apparent match did not
+override the contradictory selection.
+
+`HIDDEN_SUFFIX_RESULT_NOT_RETAINED` combined preview equality, absence of
+Insert and Edit, and usable Cancel in four consecutive UI queries. The run
+identified neither the failing predicate nor whether the result text was
+lost. The subsequent delayed no-retry assertion was not reached. Teardown
+cancelled the owned draft, with one total commit. The other four cases were
+not run. The normal APK was restored and its installed SHA-256 verified at
+`A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`.
+The service returned idle with speech and translation enabled, auto disabled,
+SwiftKey selected, microphone stopped and the helper removed. Karrot was not
+used in this test.
+
 ## 2026-11-04 — Final sleep checkpoint: focus-loss accepted, poll root missing
 
 Source service39EC2A5DFD48D2C88783007F096302034CCF8C0EFFFAD2AB9C550290C8C1F4A3,

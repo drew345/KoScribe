@@ -25,6 +25,7 @@ import android.os.Process
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserHandle
+import android.provider.Settings
 import android.text.InputType
 import android.text.InputFilter
 import android.text.Spanned
@@ -45,16 +46,25 @@ import android.widget.LinearLayout
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import android.util.Log
 import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class KoScribeService : AccessibilityService() {
     companion object {
+        private const val RELATIVE_DECISION_ACTION = "com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE"
+        private const val RELATIVE_DECISION_TAG = "KoScribeDecision"
+        private const val KARROT_READ_ONLY_ACTION = "com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE"
+        private const val KARROT_READ_ONLY_TAG = "KoScribeKarrotDecision"
+        private const val KARROT_TRIAL_ACTION = "com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM"
+        private const val KARROT_TRIAL_TAG = "KoScribeKarrotTrial"
+        private val reviewedKarrotDispatchClaimed = AtomicBoolean(false)
         private var instance = WeakReference<KoScribeService>(null)
         fun active(): KoScribeService? = instance.get()
     }
@@ -62,6 +72,170 @@ class KoScribeService : AccessibilityService() {
     private val guard = SessionGuard()
     private val startupExperiment = StartupExperiment.configured
     private val main = Handler(Looper.getMainLooper())
+    private val instagramObserver = InstagramReviewObserver()
+    private val instagramPackage = "com.instagram.android"
+
+    /** DUMP arm declares the selected surface and an empty Instagram composer. */
+    private fun armInstagramReview(surface: InstagramReviewObserver.Surface): String {
+        if (!InstagramReviewNoWriteMode.enabled || !serviceConnected ||
+            startupExperiment != StartupExperiment.REVIEW) return "OFF"
+        if (!main.post {
+                if (instagramObserver.phase() != "IDLE" || unboundRecording.current() != null ||
+                    unboundDraft.current() != null || draftReviewOwner != null ||
+                    (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+                    instagramObserver.failed("BUSY_OR_LOCKED")
+                    return@post
+                }
+                val foregroundPackage = runCatching {
+                    windows.filter {
+                        it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+                    }.singleOrNull()?.getRoot(0)?.packageName?.toString()
+                }.getOrNull()
+                if (foregroundPackage != instagramPackage) {
+                    instagramObserver.failed("FOREGROUND_NOT_INSTAGRAM")
+                    return@post
+                }
+                val baseline = safeInstagramSample()
+                instagramObserver.arm(surface, baseline)
+                if (baseline.code == "SWIFTKEY_NOT_SELECTED") {
+                    instagramObserver.failed("SWIFTKEY_NOT_SELECTED")
+                    return@post
+                }
+                if (baseline.code == "NODE_NONEMPTY_NO_CONNECTION_READ" ||
+                    baseline.code == "CONTEXT_NOT_EMPTY" ||
+                    baseline.code == "OBS_EXPECTED_NONEMPTY") {
+                    instagramObserver.failed("DECLARED_FIELD_NONEMPTY")
+                    return@post
+                }
+                val recording = unboundRecording.begin(OutputMode.ENGLISH)
+                if (recording == null) {
+                    instagramObserver.failed("DRAFT_SETUP")
+                    return@post
+                }
+                // No microphone or recording UI: the existing draft/review return runs normally.
+                beginDraftReview(recording.id, OutputMode.ENGLISH)
+                val draft = unboundDraft.current()
+                if (draft?.phase == UnboundDraftState.Phase.REVIEW)
+                    instagramObserver.opened(draft.id)
+                else instagramObserver.failed("REVIEW_LAUNCH")
+            }) return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
+
+    /** Reuses normal manual editor checks with a reduced 1/1 content read. */
+    private fun sampleInstagramEditor(restrictToBaseline: Boolean = false): InstagramReviewObserver.Sample {
+        if (!serviceConnected ||
+            (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked ||
+            !(getSystemService(POWER_SERVICE) as PowerManager).isInteractive)
+            return InstagramReviewObserver.Sample("SERVICE_OR_SCREEN_UNAVAILABLE")
+        if (!karrotDecisionSwiftKey())
+            return InstagramReviewObserver.Sample("SWIFTKEY_NOT_SELECTED")
+        val method = inputMethod as? TrackingInputMethod
+        val generation = if (method?.currentInputStarted == true) method.generation else -1
+        val focused = windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }.singleOrNull() ?: return InstagramReviewObserver.Sample("FOCUSED_WINDOW_UNKNOWN",
+            generation = generation)
+        val root = focused.getRoot(0)
+            ?: return InstagramReviewObserver.Sample("ROOT_UNKNOWN", generation = generation)
+        if (root.packageName?.toString() != instagramPackage)
+            return InstagramReviewObserver.Sample("FOREGROUND_OTHER", generation = generation)
+        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return InstagramReviewObserver.Sample("FOCUS_UNKNOWN", generation = generation)
+        val info = method?.currentInputEditorInfo
+        val key = InstagramReviewObserver.Key(focused.id, node.hashCode(),
+            node.viewIdResourceName, node.className?.toString() ?: "UNKNOWN",
+            info?.fieldId ?: -1, info?.inputType ?: -1)
+        val caret = when {
+            node.textSelectionStart < 0 || node.textSelectionEnd < 0 -> "UNKNOWN"
+            node.textSelectionStart != node.textSelectionEnd -> "RANGE"
+            node.textSelectionStart == 0 -> "ZERO"
+            else -> "NONZERO"
+        }
+        if (restrictToBaseline) {
+            val original = instagramObserver.baselineKey()
+            if (original == null)
+                return InstagramReviewObserver.Sample("BASELINE_FIELD_UNKNOWN_NO_READ",
+                    key, generation, caret)
+            if (key != original)
+                return InstagramReviewObserver.Sample("FIELD_KEY_CHANGED_NO_READ",
+                    key, generation, caret)
+        }
+        if (node.packageName?.toString() != instagramPackage || !node.isEditable ||
+            !node.isFocused || !node.isEnabled || node.isPassword ||
+            info == null || info.packageName != instagramPackage || !safeInputType(info.inputType)) {
+            val bits = (if (node.isFocused) 1 else 0) +
+                (if (node.isEditable) 2 else 0) +
+                (if (node.isEnabled) 4 else 0) +
+                (if (info?.packageName == instagramPackage) 8 else 0) +
+                (if (method?.currentInputStarted == true) 16 else 0)
+            return InstagramReviewObserver.Sample("FOCUS_UNSAFE_BITS_" + bits,
+                key, generation, caret)
+        }
+        val currentWindow = windows.filter {
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+        }.singleOrNull()
+        val currentRoot = currentWindow?.getRoot(0)
+        if (method == null || !method.currentInputStarted || method.generation != generation ||
+            method.currentInputEditorInfo !== info || method.currentInputConnection == null ||
+            currentWindow?.id != focused.id || currentRoot != root ||
+            currentRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != node)
+            return InstagramReviewObserver.Sample("SOURCE_CHANGED_BEFORE_READ",
+                key, generation, caret)
+        // Stop before the connection read if the user-confirmed empty node is populated.
+        if (!node.isShowingHintText && (node.text?.length ?: 0) != 0)
+            return InstagramReviewObserver.Sample("NODE_NONEMPTY_NO_CONNECTION_READ",
+                key, generation, caret, "NONEMPTY")
+        val observed = observeEditor(beforeCount = 1, afterCount = 1,
+            requiredPackage = instagramPackage,
+            expectedInstagram = InstagramExpected(root, node, generation, info))
+            ?: return InstagramReviewObserver.Sample("OBS_" + observationCode.name,
+                key, generation, caret,
+                if (observationCode == ObservationCode.EXPECTED_NONEMPTY) "NONEMPTY" else "UNREAD")
+        val snapshot = observed.snapshot
+        val observedKey = InstagramReviewObserver.Key(snapshot.windowId,
+            observed.node.hashCode(), snapshot.viewId, snapshot.className,
+            snapshot.editorFieldId, snapshot.inputType)
+        if (observedKey != key || observed.generation != generation)
+            return InstagramReviewObserver.Sample("SOURCE_CHANGED_AFTER_READ",
+                observedKey, observed.generation, caret)
+        val empty = snapshot.surroundingText.isEmpty() && snapshot.offset == 0 &&
+            snapshot.selectionStart == 0 && snapshot.selectionEnd == 0
+        return InstagramReviewObserver.Sample(if (empty) "EMPTY_READY" else "CONTEXT_NOT_EMPTY",
+            key, observed.generation, if (snapshot.selectionStart == 0) "ZERO" else "NONZERO",
+            if (empty) "EMPTY" else "NONEMPTY")
+    }
+
+    private fun safeInstagramSample(restrictToBaseline: Boolean = false): InstagramReviewObserver.Sample =
+        runCatching { sampleInstagramEditor(restrictToBaseline) }
+            .getOrElse { InstagramReviewObserver.Sample("PROVIDER_QUERY_FAILED") }
+
+    private fun checkInstagramRefocus(): String {
+        if (!InstagramReviewNoWriteMode.enabled) return "OFF"
+        if (!main.post {
+                val id = instagramObserver.draftId()
+                if (instagramObserver.phase() == "SETTLED" &&
+                    instagramObserver.selectedSurface() == InstagramReviewObserver.Surface.COMMENT &&
+                    id != null && unboundDraft.current()?.let {
+                        it.id == id && it.phase == UnboundDraftState.Phase.READY
+                    } == true && serviceConnected &&
+                    !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked)
+                    instagramObserver.refocus(safeInstagramSample(restrictToBaseline = true))
+            })
+            return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
+
+    private fun clearInstagramReview(): String {
+        if (!InstagramReviewNoWriteMode.enabled) return "OFF"
+        if (!main.post {
+                instagramObserver.draftId()?.let { id ->
+                    if (unboundDraft.current()?.id == id) endDraft(id, "OBSERVER_CLEAR")
+                }
+                instagramObserver.clear()
+            }) return "SERVICE_UNAVAILABLE"
+        return "QUEUED"
+    }
     private var probeInputRestarting = false
     private fun captureSurfaceProbeTarget(): ReviewSurfaceProbe.Target? = runCatching {
         observeEditor(requiredPackage = ReviewSurfaceProbe.FIXTURE)?.let {
@@ -94,6 +268,553 @@ class KoScribeService : AccessibilityService() {
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.activityLost(activity)
     }
     private val karrotProbeBusy = AtomicBoolean(false)
+    private val relativeEmptyEvidence = RelativeEmptyPolicy.Evidence()
+    private var reviewedMutatedGeneration = -1
+    private var reviewedAttemptedDraftId: String? = null
+    @Volatile private var reviewedState = "IDLE"
+    @Volatile private var reviewedReason = "NONE"
+    @Volatile private var reviewedStage = "NONE"
+    @Volatile private var reviewedCaptures = 0
+    @Volatile private var reviewedCommitRequests = 0
+    @Volatile private var reviewedConfirmed = 0
+    @Volatile private var reviewedUncertain = 0
+    @Volatile private var reviewedCopyRequests = 0
+    @Volatile private var reviewedFirstSite = "NONE"
+    @Volatile private var reviewedFirstReason = "NONE"
+    @Volatile private var reviewedSecondRead = "NOT_REACHED"
+    @Volatile private var reviewedDispatch = "NONE"
+    @Volatile private var reviewedConfirmation = "NONE"
+    @Volatile private var reviewedConfirmationSource = "NONE"
+    private var reviewedReadAttempted = false
+    private fun reviewedStatus(): String =
+        "KARROT_REVIEWED_INSERT_V1 MODE=${BuildConfig.KARROT_REVIEWED_INSERT_TARGET}" +
+            " STATE=$reviewedState STAGE=$reviewedStage REASON=$reviewedReason" +
+            " SECOND_READ=$reviewedSecondRead DISPATCH=$reviewedDispatch" +
+            " CONFIRMATION=$reviewedConfirmation SOURCE=$reviewedConfirmationSource" +
+            " CAPTURES=$reviewedCaptures COMMIT_REQUESTS=$reviewedCommitRequests" +
+            " CONFIRMED=$reviewedConfirmed UNCERTAIN=$reviewedUncertain" +
+            " COPY_REQUESTS=$reviewedCopyRequests" +
+            " ${relativeEmptyInsert.readCounts()}" +
+            " FIRST_SITE=$reviewedFirstSite FIRST_REASON=$reviewedFirstReason" +
+            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.karrot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
+
+    private fun reviewedReady(): Boolean {
+        if (!ReviewedKarrotInsertMode.enabled || !serviceConnected || Build.VERSION.SDK_INT != 37 ||
+            Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID) ||
+            !karrotEmptyDeviceReady() || !karrotDecisionSwiftKey() || !karrotTrialKeyboardShown())
+            return false
+        val method = inputMethod as? TrackingInputMethod ?: return false
+        val info = method.currentInputEditorInfo ?: return false
+        return method.currentInputStarted && ReviewedKarrotInsertMode.select(info.packageName) &&
+            method.generation != reviewedMutatedGeneration &&
+            RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())
+    }
+    private fun reviewedTarget(draft: UnboundDraftState.Draft): Boolean =
+        ReviewedKarrotInsertMode.routes(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
+            BuildConfig.DEBUG,
+            (inputMethod as? TrackingInputMethod)?.currentInputEditorInfo?.packageName,
+            draft.mode)
+    private fun reviewedRefuse(reason: String, stage: String) {
+        if (reviewedReadAttempted) {
+            reviewedFirstSite = relativeEmptyInsert.firstPrecommitSite
+            reviewedFirstReason = relativeEmptyInsert.firstPrecommitReason
+        }
+        reviewedState = "REFUSED"
+        reviewedReason = reason
+        reviewedStage = stage
+        reviewedConfirmation = "REFUSED"
+        commitConfirmation = "REFUSED"
+        experimentPhase = "REVIEW_READY"
+        note("REVIEWED_INSERT_REFUSED_$reason")
+        status = if (reason == "LIVE_DISPATCH_CONSUMED")
+            "This one-use Insert trial is unavailable. Use Copy & close."
+            else "Could not verify a safe destination. Use Copy & close."
+        compactResultNotice = status
+        refreshIdleBubble(forceRender = true)
+    }
+    private fun relativeWriterEnabled(): Boolean = RelativeEmptyInsertMode.enabled ||
+        ReviewedKarrotInsertMode.enabled
+    private fun relativeWriterTarget(): String = ReviewedKarrotInsertMode.target ?:
+        RelativeEmptyInsertMode.PACKAGE
+    private fun replayFixtureSigned(): Boolean =
+        Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) && runCatching {
+        packageManager.checkSignatures(packageName, RelativeEmptyInsertMode.PACKAGE) ==
+            android.content.pm.PackageManager.SIGNATURE_MATCH
+    }.getOrDefault(false)
+    private val relativeEmptyReplay by lazy {
+        RelativeEmptyReplay(relativeEmptyEvidence, ::safeInputType, ::replayFixtureSigned)
+    }
+    private val relativeEmptyComparison by lazy {
+        RelativeEmptyComparison(this, main, ::replayFixtureSigned, {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyComparison.Input(method.generation, info, connection) else null
+        }, ::safeInputType, { relativeEmptyReplay.latestSequence() }, relativeEmptyEvidence::current)
+    }
+    private val relativeEmptyInsert by lazy {
+        RelativeEmptyInsert(this, input = {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyInsert.Input(method.generation, info, connection) else null
+        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
+            targetPackage = relativeWriterTarget(),
+            requireSignature = !ReviewedKarrotInsertMode.karrot,
+            session = {
+                (inputMethod as? TrackingInputMethod)?.let { method ->
+                    RelativeEmptyInsert.SessionSnapshot(method.generation,
+                        method.currentInputStarted, method.currentInputEditorInfo)
+                }
+            }, reviewedMode = ReviewedKarrotInsertMode.enabled)
+    }
+    private val karrotTrialInsert by lazy {
+        RelativeEmptyInsert(this, input = {
+            val method = inputMethod as? TrackingInputMethod
+            val info = method?.currentInputEditorInfo
+            val connection = method?.currentInputConnection
+            if (method?.currentInputStarted == true && info != null && connection != null)
+                RelativeEmptyInsert.Input(method.generation, info, connection) else null
+        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
+            targetPackage = KarrotManualTrialMode.PACKAGE, requireSignature = false)
+    }
+    private class KarrotTrialSession(
+        val binding: RelativeEmptyInsert.Binding, val host: LinearLayout,
+        val insert: Button, val feedback: TextView, val deadline: Long
+    ) {
+        @Volatile var phase = "HOST_WAIT"
+        var hostToken: IBinder? = null
+        var hostWindowId = -1
+        var hostWindowCandidate: Int? = null
+        var frame: RelativeEmptyInsert.Frame? = null
+        var postPoll = 0
+    }
+    private var karrotTrialSession: KarrotTrialSession? = null
+    private var karrotTrialScreenReceiver: BroadcastReceiver? = null
+    private var karrotTrialMutationGeneration = -1
+    private var karrotTrialCommitCalls = 0
+    private val karrotTrialStatus = AtomicReference(
+        "KARROT_MANUAL_TRIAL_V1 STATE=IDLE REASON=NONE COMMIT_CALLS=0")
+    private val karrotTrialReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == KARROT_TRIAL_ACTION && KarrotManualTrialMode.enabled)
+                Log.i(KARROT_TRIAL_TAG, "REQUEST=${armKarrotTrial()}")
+        }
+    }
+
+    private fun karrotTrialKeyboardShown(): Boolean = runCatching {
+        karrotDecisionSwiftKey() && windows.any { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                window.displayId != Display.DEFAULT_DISPLAY) false else {
+                val bounds = Rect()
+                window.getBoundsInScreen(bounds)
+                !bounds.isEmpty
+            }
+        }
+    }.getOrDefault(false)
+
+    private fun karrotTrialReady(): Boolean = serviceConnected && KarrotManualTrialMode.enabled &&
+        Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) &&
+        karrotEmptyDeviceReady() && karrotTrialKeyboardShown() &&
+        karrotTrialScreenReceiver != null
+
+    private fun karrotTrialReceipt(state: String, reason: String,
+        session: KarrotTrialSession? = karrotTrialSession) {
+        val proof = session?.frame?.proof
+        val line = "KARROT_MANUAL_TRIAL_V1 STATE=$state REASON=$reason" +
+            " COMMIT_CALLS=$karrotTrialCommitCalls" +
+            " ${karrotTrialInsert.readReceipt()}" +
+            " ADMISSION=${proof?.admissionSource ?: "NONE"}" +
+            " CONFIRMATION=${proof?.confirmationSource ?: RelativeEmptyPolicy.ConfirmationSource.NONE}" +
+            " EVENT_WITNESS=${proof?.eventWitness ?: RelativeEmptyPolicy.EventWitness.NONE}" +
+            " PHASE=${session?.phase ?: "NONE"} SCOPE=FIXED_KARROT_MANUAL_ONE_SHOT"
+        karrotTrialStatus.set(line)
+        Log.i(KARROT_TRIAL_TAG, line)
+    }
+
+    private fun karrotTrialFinish(session: KarrotTrialSession, state: String, reason: String) {
+        if (karrotTrialSession !== session || session.phase == "TERMINAL") return
+        val finalState = if (karrotTrialCommitCalls > 0 && state != "CONFIRMED") "UNCERTAIN" else state
+        session.phase = "TERMINAL"
+        session.frame?.trace?.freeze()
+        session.frame?.proof?.end()
+        session.insert.isEnabled = false
+        session.feedback.text = when (finalState) {
+            "CONFIRMED" -> "Exact text and cursor confirmed."
+            "CANCELLED" -> "Trial cancelled."
+            else -> "Insert unavailable ($reason). Do not retry."
+        }
+        karrotTrialReceipt(finalState, reason, session)
+    }
+
+    /** DUMP-protected broadcast consumes the campaign before binding the focused destination. */
+    private fun armKarrotTrial(): String {
+        if (!KarrotManualTrialMode.enabled) return "OFF"
+        if (karrotTrialSession != null) return "ALREADY_ARMED_OR_FINISHED"
+        if (!KarrotManualTrialMode.claimOneShot(this)) return "ALREADY_CONSUMED_OR_STORE_FAILED"
+        if (!karrotTrialReady()) {
+            karrotTrialReceipt("REFUSED", "DEVICE_OR_SWIFTKEY_NOT_READY")
+            return "REFUSED_DEVICE"
+        }
+        val generation = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+        if (generation < 0 || karrotTrialMutationGeneration == generation) {
+            karrotTrialReceipt("REFUSED", "SESSION_EDITED_OR_UNAVAILABLE")
+            return "REFUSED_SESSION_EDITED"
+        }
+        val binding = karrotTrialInsert.bind()
+        if (binding == null) {
+            karrotTrialReceipt("REFUSED", "FOCUSED_BINDING_UNAVAILABLE")
+            return "REFUSED_BINDING"
+        }
+        val host = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xFFF7FAF8.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        host.addView(TextView(this).apply {
+            text = "Karrot one-time manual Insert\n${KarrotManualTrialMode.SAMPLE}"
+            setTextColor(Color.BLACK)
+            textSize = 16f
+        })
+        val feedback = TextView(this).apply {
+            text = "Check the empty Karrot composer, then tap Insert once."
+            setTextColor(0xFF27443D.toInt())
+            textSize = 13f
+        }
+        host.addView(feedback)
+        val row = LinearLayout(this)
+        val insert = Button(this).apply { text = "Insert once"; isEnabled = false }
+        row.addView(insert, LinearLayout.LayoutParams(0, dp(48), 1f))
+        row.addView(Button(this).apply {
+            text = "Cancel"
+            setOnClickListener {
+                karrotTrialSession?.let { session -> karrotTrialFinish(session, "CANCELLED", "USER_CANCEL") }
+                runCatching { windowManager.removeView(host) }
+            }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        host.addView(row)
+        val params = WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(48)
+        }
+        if (runCatching { windowManager.addView(host, params) }.isFailure) {
+            karrotTrialReceipt("REFUSED", "OVERLAY_UNAVAILABLE")
+            return "REFUSED_OVERLAY"
+        }
+        val session = KarrotTrialSession(binding, host, insert, feedback,
+            SystemClock.uptimeMillis() + 120_000L)
+        karrotTrialSession = session
+        insert.setOnClickListener { karrotTrialUserInsert(session) }
+        karrotTrialReceipt("WAITING", "OVERLAY_ATTACH", session)
+        main.post { karrotTrialAwaitHost(session, 0) }
+        main.postDelayed({
+            if (session.phase == "OBSERVING") karrotTrialFinish(session, "UNCERTAIN", "ARM_DEADLINE")
+            else karrotTrialFinish(session, "REFUSED", "ARM_TIMEOUT")
+        }, 120_000L)
+        return "WAITING_FOR_OVERLAY"
+    }
+
+    private fun karrotTrialAwaitHost(session: KarrotTrialSession, check: Int) {
+        if (karrotTrialSession !== session || session.phase != "HOST_WAIT") return
+        if (!karrotTrialReady() ||
+            karrotTrialMutationGeneration == session.binding.input.generation ||
+            !karrotTrialInsert.stable(session.binding)) {
+            karrotTrialFinish(session, "REFUSED", "HOST_WAIT_TARGET_CHANGED")
+            return
+        }
+        val token = session.host.windowToken
+        val id = runCatching { session.host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
+        if (session.host.isAttachedToWindow && session.host.isShown && token != null && id >= 0) {
+            if (session.hostWindowCandidate?.let { it != id } == true) {
+                karrotTrialFinish(session, "REFUSED", "OVERLAY_EVENT_IDENTITY_MISMATCH")
+                return
+            }
+            session.hostToken = token
+            session.hostWindowId = id
+            session.phase = "HOST_SETTLING"
+            main.postDelayed({
+                if (session.phase != "HOST_SETTLING") return@postDelayed
+                if (!karrotTrialStable(session))
+                    karrotTrialFinish(session, "REFUSED", "OVERLAY_OR_TARGET_CHANGED")
+                else {
+                    session.phase = "ARMED"
+                    session.insert.isEnabled = true
+                    karrotTrialReceipt("ARMED", "WAITING_FOR_EXPLICIT_TAP", session)
+                }
+            }, 350L)
+        } else if (check >= 10) karrotTrialFinish(session, "REFUSED", "OVERLAY_ATTACH_TIMEOUT")
+        else main.postDelayed({ karrotTrialAwaitHost(session, check + 1) }, 200L)
+    }
+
+    private fun karrotTrialStable(session: KarrotTrialSession): Boolean =
+        karrotTrialSession === session && SystemClock.uptimeMillis() < session.deadline &&
+            session.host.isAttachedToWindow && session.host.isShown && session.host.isEnabled &&
+            session.host.windowToken == session.hostToken &&
+            runCatching { session.host.createAccessibilityNodeInfo().windowId }
+                .getOrDefault(-1) == session.hostWindowId &&
+            serviceConnected && KarrotManualTrialMode.enabled && karrotEmptyDeviceReady() &&
+            karrotDecisionSwiftKey() &&
+            (session.phase == "OBSERVING" || (karrotTrialKeyboardShown() &&
+                karrotTrialMutationGeneration != session.binding.input.generation)) &&
+            karrotTrialInsert.stable(session.binding, session.phase != "OBSERVING", session.frame)
+
+    private fun karrotTrialUserInsert(session: KarrotTrialSession) {
+        if (session.phase != "ARMED" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "REFUSED", "ARM_BINDING_OR_DEVICE_CHANGED")
+            return
+        }
+        session.insert.isEnabled = false
+        session.phase = "FIRST_READ"
+        karrotTrialReceipt("RUNNING", "FIRST_STYLED_READ", session)
+        main.postDelayed({
+            if (session.phase in setOf("FIRST_READ", "SECOND_READ"))
+                karrotTrialFinish(session, "REFUSED", "PREDISPATCH_TIMEOUT")
+        }, RelativeEmptyPolicy.PRECOMMIT_MS)
+        Thread({
+            val frame = karrotTrialInsert.capture(KarrotManualTrialMode.SAMPLE, session.binding) {
+                karrotTrialSession === session && session.phase == "FIRST_READ" &&
+                    SystemClock.uptimeMillis() < session.deadline
+            }
+            if (!main.post {
+                    if (session.phase != "FIRST_READ") { frame?.proof?.end(); return@post }
+                    if (frame == null || !karrotTrialStable(session)) {
+                        frame?.proof?.end()
+                        karrotTrialFinish(session, "REFUSED", "FIRST_READ_OR_BINDING")
+                        return@post
+                    }
+                    session.frame = frame
+                    session.phase = "SECOND_READ"
+                    karrotTrialReceipt("RUNNING", "SECOND_STYLED_READ", session)
+                    if (!main.post { karrotTrialSecondRead(session, frame) })
+                        karrotTrialFinish(session, "REFUSED", "SECOND_READ_SCHEDULE")
+                }) frame?.proof?.end()
+        }, "KoScribe-karrot-trial-first").start()
+    }
+
+    private fun karrotTrialSecondRead(session: KarrotTrialSession, frame: RelativeEmptyInsert.Frame) {
+        if (session.phase != "SECOND_READ" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "REFUSED", "BETWEEN_READS_CHANGED")
+            return
+        }
+        Thread({
+            val second = karrotTrialInsert.read(frame, 1, 1, precommit = true) {
+                karrotTrialSession === session && session.phase == "SECOND_READ" &&
+                    SystemClock.uptimeMillis() < session.deadline
+            }
+            if (!main.post {
+                    if (session.phase != "SECOND_READ") return@post
+                    if (!karrotTrialStable(session) ||
+                        !frame.proof.reserve(relativeEmptyEvidence.current(), second, SystemClock.uptimeMillis())) {
+                        karrotTrialFinish(session, "REFUSED", "PRECOMMIT_PROOF")
+                        return@post
+                    }
+                    session.phase = "OBSERVING"
+                    karrotTrialReceipt("ATTEMPTED", "ONE_COMMIT_RESERVED", session)
+                    if (!frame.proof.commitDispatched(SystemClock.uptimeMillis())) {
+                        karrotTrialFinish(session, "REFUSED", "COMMIT_DEADLINE_BEFORE_CALL")
+                        return@post
+                    }
+                    karrotTrialCommitCalls++
+                    karrotTrialReceipt("ATTEMPTED", "COMMIT_CALL_ENTERED", session)
+                    main.postDelayed({
+                        if (session.phase == "OBSERVING")
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_TIMEOUT")
+                    }, RelativeEmptyPolicy.POSTCOMMIT_MS)
+                    try { frame.input.connection.commitText(KarrotManualTrialMode.SAMPLE, 1, null) }
+                    catch (_: Exception) {
+                        karrotTrialFinish(session, "UNCERTAIN", "COMMIT_EXCEPTION")
+                        return@post
+                    }
+                    main.post { karrotTrialVerify(session) }
+                }) frame.proof.end()
+        }, "KoScribe-karrot-trial-second").start()
+    }
+
+    private fun karrotTrialVerify(session: KarrotTrialSession) {
+        val frame = session.frame ?: return
+        if (session.phase != "OBSERVING" || !karrotTrialStable(session)) {
+            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_BINDING_CHANGED")
+            return
+        }
+        val witness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
+        Thread({
+            val sample = karrotTrialInsert.read(frame, KarrotManualTrialMode.SAMPLE.length + 1,
+                1, precommit = false) {
+                karrotTrialSession === session && session.phase == "OBSERVING"
+            }
+            if (!main.post {
+                    if (session.phase != "OBSERVING") return@post
+                    karrotTrialInsert.recordPostRead(frame, KarrotManualTrialMode.SAMPLE, sample)
+                    if (!karrotTrialStable(session)) {
+                        karrotTrialFinish(session, "UNCERTAIN", "POSTREAD_BINDING_CHANGED")
+                        return@post
+                    }
+                    when (frame.proof.verdict(relativeEmptyEvidence.current(), sample,
+                            SystemClock.uptimeMillis(), witness)) {
+                        RelativeEmptyPolicy.Verdict.CONFIRMED ->
+                            karrotTrialFinish(session, "CONFIRMED", "EXACT_TEXT_AND_CURSOR")
+                        RelativeEmptyPolicy.Verdict.UNCERTAIN ->
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_PROOF")
+                        RelativeEmptyPolicy.Verdict.PENDING -> {
+                            val delays = longArrayOf(120L, 180L, 260L, 360L, 500L, 600L, 700L)
+                            if (session.postPoll >= delays.size)
+                                karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_TIMEOUT")
+                            else main.postDelayed({ karrotTrialVerify(session) }, delays[session.postPoll++])
+                        }
+                    }
+                }) frame.proof.end()
+        }, "KoScribe-karrot-trial-postread").start()
+    }
+    // A single replay-only, read-only pass through the relative writer's shared proof.
+    // No draft, bubble host or writer transaction is created by this diagnostic.
+    private val relativeDecisionRequested = AtomicBoolean(false)
+    private val relativeDecisionStatus = AtomicReference(
+        "RELATIVE_EMPTY_DECISION_V1 STATE=IDLE STAGE=NONE REASON=NONE SCOPE=SHARED_PROOF_ONLY")
+    private var relativeDecisionPending: RelativeEmptyInsert.Frame? = null
+    private var relativeDecisionInvalidation: String? = null
+    private var relativeDecisionInitial: RelativeEmptyPolicy.Selection? = null
+    private val relativeDecisionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == RELATIVE_DECISION_ACTION && RelativeEmptyReplayMode.enabled)
+                Log.i(RELATIVE_DECISION_TAG, "REQUEST=${requestRelativeDecision()}")
+        }
+    }
+    private class KarrotReadOnlyToken(val deadlineUptimeMs: Long) {
+        val gate = Any()
+        val completed = AtomicBoolean(false)
+        val workerStarted = AtomicBoolean(false)
+        val workerReturned = AtomicBoolean(false)
+        val calls = AtomicInteger(0)
+        val returns = AtomicInteger(0)
+        val throws = AtomicInteger(0)
+        val firstCode = AtomicReference("NOT_CALLED")
+        val secondCode = AtomicReference("NOT_CALLED")
+        var source = "NONE"
+        var position = "UNKNOWN"
+        var caretEvidence = "UNPROVEN"
+        var composition = "UNKNOWN"
+        var dirty = "UNKNOWN"
+        var screenReceiver: BroadcastReceiver? = null
+    }
+    private val karrotReadOnlyRequested = AtomicBoolean(false)
+    private val karrotReadOnlyToken = AtomicReference<KarrotReadOnlyToken?>(null)
+    private val karrotReadOnlyStatus = AtomicReference(
+        "KARROT_READ_ONLY_DECISION_V1 STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0")
+    private val karrotReadOnlyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == KARROT_READ_ONLY_ACTION && KarrotReadOnlyDecisionMode.enabled)
+                Log.i(KARROT_READ_ONLY_TAG, "REQUEST=${requestKarrotReadOnlyDecision()}")
+        }
+    }
+
+    private fun requestRelativeDecision(): String {
+        if (!RelativeEmptyReplayMode.enabled || KarrotReadOnlyDecisionMode.enabled) return "OFF"
+        if (!relativeDecisionRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
+        relativeDecisionStatus.set(
+            "RELATIVE_EMPTY_DECISION_V1 STATE=QUEUED STAGE=CAPTURE REASON=NONE SCOPE=SHARED_PROOF_ONLY")
+        if (!main.post { startRelativeDecision() }) {
+            publishRelativeDecision("HARNESS_FAILURE", "SCHEDULE", "SERVICE_UNAVAILABLE", null)
+            return "SERVICE_UNAVAILABLE"
+        }
+        return "QUEUED"
+    }
+
+    private fun markRelativeDecisionInvalid(reason: String) {
+        if (relativeDecisionPending != null && relativeDecisionInvalidation == null)
+            relativeDecisionInvalidation = reason
+    }
+
+    private fun publishRelativeDecision(state: String, stage: String, reason: String,
+        frame: RelativeEmptyInsert.Frame?) {
+        val initial = frame?.proof?.selection ?: relativeDecisionInitial
+        val current = relativeEmptyEvidence.current()
+        val continuity = if (frame == null) "UNTESTED" else runCatching {
+            val method = inputMethod as? TrackingInputMethod
+            if (method?.currentInputStarted == true && method.generation == frame.input.generation &&
+                method.currentInputEditorInfo === frame.input.info) "MATCH" else "CHANGED"
+        }.getOrDefault("UNAVAILABLE")
+        fun position(s: RelativeEmptyPolicy.Selection?): String = when {
+            s == null || s.start < 0 || s.end < 0 -> "UNKNOWN"
+            s.start != s.end -> "RANGE"
+            s.start == 0 -> "ZERO"
+            else -> "NONZERO"
+        }
+        val line = "RELATIVE_EMPTY_DECISION_V1 STATE=$state STAGE=$stage REASON=$reason" +
+            " SIGNED_FIXTURE=${if (replayFixtureSigned()) "YES" else "NO"}" +
+            " GEN=${initial?.generation ?: -1} SOURCE=${initial?.source ?: "NONE"}" +
+            " POSITION=${position(initial)} COMPOSITION=${initial?.composition ?: "UNKNOWN"}" +
+            " UNRESOLVED=${if (initial?.unresolvedMutation == true) "YES" else "NO"}" +
+            " END_GEN=${current?.generation ?: -1} END_SOURCE=${current?.source ?: "NONE"}" +
+            " END_POSITION=${position(current)} END_COMPOSITION=${current?.composition ?: "UNKNOWN"}" +
+            " END_UNRESOLVED=${if (current?.unresolvedMutation == true) "YES" else "NO"}" +
+            " INPUT_CONTINUITY=$continuity CAPTURES=$destinationCaptureCount" +
+            " COMMIT_REQUESTS=$commitRequestCount PHYSICAL_DISPATCHES=0" +
+            " SCOPE=SHARED_PROOF_ONLY OUTER_DRAFT_HOST=NOT_EXERCISED"
+        relativeDecisionStatus.set(line)
+        if (RelativeEmptyReplayMode.enabled) Log.i(RELATIVE_DECISION_TAG, line)
+    }
+
+    private fun startRelativeDecision() {
+        relativeDecisionInitial = relativeEmptyEvidence.current()
+        if (!RelativeEmptyReplayMode.enabled || !serviceConnected) {
+            publishRelativeDecision("HARNESS_FAILURE", "START", "SERVICE_UNAVAILABLE", null)
+            return
+        }
+        val frame = relativeEmptyInsert.capture(OutputMode.POLITE.sampleOutput)
+        if (frame == null) {
+            val reason = relativeEmptyInsert.lastCaptureFailure
+            val harness = reason in setOf("DEVICE_NOT_READY", "SIGNATURE_MISMATCH", "INPUT_UNAVAILABLE",
+                "INPUT_IDENTITY_OR_TYPE", "SELECTION_GENERATION")
+            publishRelativeDecision(if (harness) "HARNESS_FAILURE" else "REFUSED", "CAPTURE", reason, null)
+            return
+        }
+        relativeDecisionPending = frame
+        relativeDecisionInvalidation = null
+        relativeDecisionStatus.set("RELATIVE_EMPTY_DECISION_V1 STATE=PENDING STAGE=PRECOMMIT REASON=NONE")
+        // Match the writer's queued precommit turn. Callback/event invalidations are observed below.
+        if (!main.post { finishRelativeDecision(frame) }) {
+            relativeDecisionPending = null
+            frame.proof.end()
+            publishRelativeDecision("HARNESS_FAILURE", "SCHEDULE", "SERVICE_UNAVAILABLE", frame)
+        }
+    }
+
+    private fun finishRelativeDecision(frame: RelativeEmptyInsert.Frame) {
+        if (relativeDecisionPending !== frame) return
+        relativeDecisionPending = null
+        val invalidation = relativeDecisionInvalidation
+        relativeDecisionInvalidation = null
+        if (invalidation != null) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_EVENT", invalidation, frame)
+            return
+        }
+        if (!runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false)) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_IDENTITY", "TARGET_OR_SESSION_CHANGED", frame)
+            return
+        }
+        val second = relativeEmptyInsert.read(frame, 1, 1, precommit = true)
+        if (second == null) {
+            frame.proof.end()
+            publishRelativeDecision("REFUSED", "PRECOMMIT_READ", "EMPTY_STYLED_READ_UNAVAILABLE", frame)
+            return
+        }
+        val wouldReserve = frame.proof.reserve(relativeEmptyEvidence.current(), second,
+            SystemClock.uptimeMillis())
+        publishRelativeDecision(if (wouldReserve) "WOULD_RESERVE" else "REFUSED", "PRECOMMIT_RESERVE",
+            if (wouldReserve) "SHARED_PREDISPATCH_PASSED" else "POLICY_REFUSED", frame)
+        frame.proof.end()
+    }
     private data class KarrotProbeToken(val active: AtomicBoolean, val deadlineUptimeMs: Long)
     private val karrotProbeToken = AtomicReference<KarrotProbeToken?>(null)
     private val karrotProbeStatus = AtomicReference("KARROT_SERVICE_METADATA_V1 NO_REQUEST")
@@ -409,16 +1130,28 @@ class KoScribeService : AccessibilityService() {
         val node: AccessibilityNodeInfo,
         val root: AccessibilityNodeInfo,
         val generation: Int,
-        val expected: CommitConfirmation.Expected,
+        val expected: CommitConfirmation.Expected?,
         val host: View,
         val hostToken: IBinder?,
         val hostWindowId: Int,
         val autoIntent: OriginalWriteBinding? = null,
         var phase: DestinationPhase = DestinationPhase.PRECOMMIT,
         var commitRequestedUptimeMs: Long = 0L,
-        var stablePrecommitTrace: StablePrecommitTrace? = null
-    )
+        var stablePrecommitTrace: StablePrecommitTrace? = null,
+        val relative: RelativeEmptyInsert.Frame? = null,
+        val reviewed: Boolean = false
+    ) {
+        init { require((expected != null) != (relative != null)) }
+    }
     private var freshDestination: FreshDestination? = null
+    private fun invalidateFresh(transaction: FreshDestination) {
+        if (transaction.relative != null) transaction.relative.proof.end() else guard.invalidate(transaction.id)
+    }
+    private fun endFreshProof(transaction: FreshDestination) {
+        transaction.relative?.proof?.end()
+        guard.cancel(transaction.id)
+        guard.end(transaction.id)
+    }
     private enum class PostCommitProbeKind(val prefix: String) {
         CARET("POST_DIAG"), COMPOSITION("POST_COMPOSE")
     }
@@ -453,6 +1186,8 @@ class KoScribeService : AccessibilityService() {
     @Volatile private var commitRequestCount = 0
     @Volatile private var commitConfirmation = "NONE"
     @Volatile private var unboundRecordingProofCount = 0
+    @Volatile private var recordingStartCount = 0
+    @Volatile private var resultWriteCount = 0
     @Volatile private var destinationCaptureCount = 0
 
     private fun unboundArm(): Boolean = startupExperiment == StartupExperiment.RESELECT ||
@@ -2081,7 +2816,8 @@ class KoScribeService : AccessibilityService() {
         PROTECTED_OR_NON_TEXT_NODE, SURROUNDING_UNAVAILABLE, UNKNOWN_TEXT_OFFSET,
         SELECTION_NOT_COLLAPSED, NODE_CARET_MISMATCH, POSTCOMMIT_REFRESH_FAILED,
         POSTCOMMIT_TARGET_CHANGED, ACTIVE_COMPOSITION,
-        CALLBACK_CARET_MISMATCH, NODE_CLASS_UNKNOWN, SNAPSHOT_INVALID, READY
+        CALLBACK_CARET_MISMATCH, NODE_CLASS_UNKNOWN, SNAPSHOT_INVALID,
+        EXPECTED_SOURCE_CHANGED, EXPECTED_NONEMPTY, READY
     }
     @Volatile
     private var observationCode = ObservationCode.NOT_CHECKED
@@ -2236,7 +2972,20 @@ class KoScribeService : AccessibilityService() {
         note(stateCode)
     }
 
-    fun diagnostics(): String = synchronized(trace) {
+    private fun relativeReplayStatus(): String {
+        val comparison = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.status() else ""
+        val replay = relativeEmptyReplay.status(
+            " CAPTURES=$destinationCaptureCount COMMITS=$commitRequestCount" +
+            " RECORDING_STARTS=$recordingStartCount RESULT_WRITES=$resultWriteCount" +
+            " DRAFT=${unboundDraft.current()?.phase?.name ?: "NONE"}" +
+            " RECORDING=${if (unboundRecording.current() == null) "NONE" else "ACTIVE"}" +
+            " WRITER_ENABLED=NO MIC_ENABLED=NO API_ENABLED=NO CLIPBOARD_ENABLED=NO" +
+            if (comparison.isEmpty()) "" else " " + comparison.substringBefore('\n'))
+        val rows = comparison.substringAfter('\n', "")
+        return if (rows.isEmpty()) replay else replay + "\n" + rows
+    }
+
+    fun diagnostics(): String = if (RelativeEmptyReplayMode.enabled) relativeReplayStatus() else synchronized(trace) {
         (if (ReviewSurfaceProbeMode.enabled) surfaceProbe.diagnostics() else
             "Review surface probe: arm=OFF state=IDLE samples=0 edits=0 blocked=0\n") +
         "Stable overlay auto enabled: ${BuildConfig.STABLE_OVERLAY_AUTO}\n" +
@@ -2261,6 +3010,10 @@ class KoScribeService : AccessibilityService() {
             "Karrot service probe enabled: ${BuildConfig.KARROT_SERVICE_PROBE}\n" +
             "Karrot empty connection probe enabled: ${BuildConfig.KARROT_EMPTY_CONNECTION_PROBE}\n" +
             "Karrot no-read probe enabled: ${BuildConfig.KARROT_NO_READ_PROBE}\n" +
+            "Visual test enabled: ${BuildConfig.VISUAL_TEST}\n" +
+            "Relative empty insertion: ${BuildConfig.RELATIVE_EMPTY_INSERT}\n" +
+            relativeEmptyInsert.status() + "\n" +
+            reviewedStatus() + "\n" +
             "Speech input enabled: ${BuildConfig.SPEECH_INPUT}\n" +
             "Translation input enabled: ${BuildConfig.TRANSLATION_INPUT}\n" +
             "Original intent phase: ${autoDestination?.policy?.phase?.name ?: stableSession?.phase ?: autoLastPhase}\n" +
@@ -2293,6 +3046,83 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun dump(fd: FileDescriptor, writer: PrintWriter, args: Array<out String>) {
+        if (args.size == 1 && args[0] == "--instagram-observe-dm-arm") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" +
+                armInstagramReview(InstagramReviewObserver.Surface.DM))
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-comment-arm") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" +
+                armInstagramReview(InstagramReviewObserver.Surface.COMMENT))
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-refocus-check") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" + checkInstagramRefocus())
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-clear") {
+            writer.println("INSTAGRAM_REVIEW_OBSERVER_V1 REQUEST=" + clearInstagramReview())
+            return
+        }
+        if (args.size == 1 && args[0] == "--instagram-observe-status") {
+            writer.println(if (InstagramReviewNoWriteMode.enabled)
+                instagramObserver.status() +
+                    " SERVICE_CAPTURES=$destinationCaptureCount SERVICE_COMMITS=$commitRequestCount"
+                else "INSTAGRAM_REVIEW_OBSERVER_V1 DISABLED")
+            return
+        }
+        if (KarrotManualTrialMode.enabled) {
+            writer.println(karrotTrialStatus.get())
+            return
+        }
+        if (args.size == 1 && args[0] == "--karrot-read-only-decision-once") {
+            writer.println("KARROT_READ_ONLY_DECISION_V1 REQUEST=${requestKarrotReadOnlyDecision()}")
+            return
+        }
+        if (args.size == 1 && args[0] == "--karrot-read-only-decision-status") {
+            writer.println(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyStatus.get()
+                else "KARROT_READ_ONLY_DECISION_V1 DISABLED")
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-decision-once") {
+            writer.println("RELATIVE_EMPTY_DECISION_V1 REQUEST=${requestRelativeDecision()}")
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-decision-status") {
+            writer.println(relativeDecisionStatus.get())
+            return
+        }
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.TAP_CHECK_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestTapCheck() else "OFF"
+            writer.println("RELATIVE_EMPTY_TAP_CHECK_V1 REQUEST=$request")
+            return
+        }
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.TAP_ARM_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestTapArm() else "OFF"
+            writer.println("RELATIVE_EMPTY_TAP_V1 REQUEST=$request")
+            return
+        }
+        if (args.size == 1 && args[0] == RelativeEmptyCompareMode.ARM_COMMAND) {
+            val request = if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.requestArm() else "OFF"
+            writer.println("RELATIVE_EMPTY_COMPARE_V1 REQUEST=$request")
+            return
+        }
+        if (RelativeEmptyReplayMode.enabled) {
+            writer.println(relativeReplayStatus())
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-replay-status") {
+            writer.println("RELATIVE_EMPTY_REPLAY_V1 ARM=OFF")
+            return
+        }
+        if (args.size == 1 && args[0] == "--relative-empty-insert-status") {
+            writer.println(relativeEmptyInsert.status())
+            return
+        }
+        if (args.size == 1 && args[0] == "--karrot-reviewed-insert-status") {
+            writer.println(reviewedStatus())
+            return
+        }
         if (args.size == 1 && args[0] == "--karrot-editor-probe-metadata-once") {
             writer.println(karrotServiceProbeOnce())
             return
@@ -3007,12 +3837,298 @@ class KoScribeService : AccessibilityService() {
         else outcome.name
     }
 
+    private data class KarrotDecisionRead(val code: String, val sample: RelativeEmptyPolicy.Sample? = null)
+
+    private fun karrotDecisionSwiftKey(): Boolean = runCatching {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ==
+            "com.touchtype.swiftkey/com.touchtype.KeyboardService"
+    }.getOrDefault(false)
+
+    private fun karrotDecisionComplete(token: KarrotReadOnlyToken, state: String, reason: String,
+        first: String = token.firstCode.get(), second: String = token.secondCode.get(),
+        source: String = token.source, position: String = token.position,
+        stableBinding: Boolean = false) {
+        val line = synchronized(token.gate) {
+            if (!token.completed.compareAndSet(false, true)) return
+            val firstObserved = if (first == "NOT_CALLED" && token.calls.get() > 0)
+                "ATTEMPTED_NO_RETURN" else first
+            val secondObserved = if (second == "NOT_CALLED" && token.calls.get() > 1)
+                "ATTEMPTED_NO_RETURN" else second
+            ("KARROT_READ_ONLY_DECISION_V1 STATE=$state REASON=$reason" +
+                " READ1=$firstObserved READ2=$secondObserved SOURCE=$source POSITION=$position" +
+                " INDEPENDENT_CARET=${token.caretEvidence}" +
+                " COMPOSITION=${token.composition} UNRESOLVED=${token.dirty}" +
+                " STABLE_INPUT_AND_FOCUSED_NODE=${if (stableBinding) "YES" else "NO"}" +
+                " CALLS_ATTEMPTED=${token.calls.get()} CALLS_RETURNED=${token.returns.get()}" +
+                " CALLS_THROWN=${token.throws.get()} CAPTURES=$destinationCaptureCount" +
+                " COMMIT_REQUESTS=$commitRequestCount" +
+                " SCOPE=FOCUSED_KARROT_NO_WRITE").also { karrotReadOnlyStatus.set(it) }
+        }
+        Log.i(KARROT_READ_ONLY_TAG, line)
+        token.screenReceiver?.let { receiver ->
+            token.screenReceiver = null
+            main.post { runCatching { unregisterReceiver(receiver) } }
+        }
+        if (!token.workerStarted.get() || token.workerReturned.get()) {
+            if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+        }
+    }
+
+    private fun karrotDecisionLive(token: KarrotReadOnlyToken): Boolean {
+        if (karrotReadOnlyToken.get() !== token || token.completed.get()) return false
+        if (SystemClock.uptimeMillis() >= token.deadlineUptimeMs) {
+            karrotDecisionComplete(token, "INCOMPLETE", "TIMEOUT")
+            return false
+        }
+        return true
+    }
+
+    private fun requestKarrotReadOnlyDecision(): String {
+        if (!KarrotReadOnlyDecisionMode.enabled) return "OFF"
+        if (!karrotReadOnlyRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
+        val token = KarrotReadOnlyToken(SystemClock.uptimeMillis() + 3000L)
+        if (!karrotProbeBusy.compareAndSet(false, true)) {
+            karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=INCOMPLETE" +
+                " REASON=BUSY READ1=NOT_CALLED READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+            return "BUSY"
+        }
+        karrotReadOnlyToken.set(token)
+        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=QUEUED READ1=NOT_CALLED" +
+            " READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+        if (!main.post { startKarrotReadOnlyDecision(token) }) {
+            karrotDecisionComplete(token, "INCOMPLETE", "START_POST_FAILED")
+            return "POST_FAILED"
+        }
+        return "QUEUED"
+    }
+
+    private fun startKarrotReadOnlyDecision(token: KarrotReadOnlyToken) {
+        if (!karrotDecisionLive(token)) return
+        if (!serviceConnected || !karrotDecisionSwiftKey()) {
+            karrotDecisionComplete(token, "REFUSED", "SERVICE_OR_SWIFTKEY_UNAVAILABLE")
+            return
+        }
+        val selection = relativeEmptyEvidence.current()
+        token.source = selection?.source?.name ?: "NONE"
+        token.position = if (selection?.let { it.start == 0 && it.end == 0 } == true)
+            "ZERO" else "UNKNOWN"
+        token.caretEvidence = when {
+            token.position != "ZERO" -> "UNPROVEN"
+            selection?.source == RelativeEmptyPolicy.Source.INITIAL_ONLY -> "INITIAL_REPORTED_ZERO"
+            selection?.source == RelativeEmptyPolicy.Source.CALLBACK_CURRENT_GEN ->
+                "CURRENT_SESSION_CALLBACK_ZERO"
+            else -> "UNPROVEN"
+        }
+        token.composition = selection?.composition?.name ?: "UNKNOWN"
+        token.dirty = if (selection?.unresolvedMutation == true) "YES" else "NO"
+        if (!RelativeEmptyPolicy.admits(selection)) {
+            karrotDecisionComplete(token, "REFUSED", "INDEPENDENT_ZERO_CARET_UNPROVEN",
+                source = selection?.source?.name ?: "NONE",
+                position = token.position)
+            return
+        }
+        val admitted = selection!!
+        val preflight = runCatching { karrotMetadataPreflight { karrotDecisionLive(token) } }
+            .getOrNull()
+        val frame = preflight?.first
+        if (frame == null) {
+            karrotDecisionComplete(token, "REFUSED", preflight?.second ?: "PREFLIGHT_UNAVAILABLE",
+                source = admitted.source.name, position = "ZERO")
+            return
+        }
+        if (admitted != relativeEmptyEvidence.current() || frame.generation != admitted.generation) {
+            karrotDecisionComplete(token, "REFUSED", "INPUT_SELECTION_CHANGED",
+                source = admitted.source.name, position = "ZERO")
+            return
+        }
+        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=PREFLIGHT_PASSED" +
+            " READ1=NOT_CALLED READ2=NOT_CALLED SOURCE=${token.source}" +
+            " POSITION=ZERO CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF)
+                    karrotDecisionComplete(token, "INCOMPLETE", "SCREEN_OFF")
+            }
+        }
+        token.screenReceiver = receiver
+        if (runCatching { registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                Context.RECEIVER_NOT_EXPORTED) }.isFailure) {
+            karrotDecisionComplete(token, "INCOMPLETE", "SCREEN_WATCH_UNAVAILABLE")
+            return
+        }
+        if (!main.postDelayed({ karrotDecisionComplete(token, "INCOMPLETE", "TIMEOUT") }, 3000L)) {
+            karrotDecisionComplete(token, "INCOMPLETE", "TIMER_UNAVAILABLE")
+            return
+        }
+        // Yield once so already queued focus and input notifications can invalidate the sample.
+        if (!main.post {
+                if (!karrotDecisionLive(token)) return@post
+                if (!karrotDecisionStable(frame, token, admitted)) {
+                    karrotDecisionComplete(token, "REFUSED", "PREREAD_CONTINUITY_CHANGED",
+                        source = admitted.source.name, position = "ZERO")
+                    return@post
+                }
+                val proof = RelativeEmptyPolicy.Attempt(admitted, OutputMode.POLITE.sampleOutput,
+                    SystemClock.uptimeMillis())
+                karrotDecisionReadAsync(frame, token, admitted, proof, null)
+            }) karrotDecisionComplete(token, "INCOMPLETE", "FIRST_POST_FAILED")
+    }
+
+    private fun karrotDecisionStable(frame: KarrotEmptyFrame, token: KarrotReadOnlyToken,
+        selection: RelativeEmptyPolicy.Selection): Boolean = karrotDecisionLive(token) &&
+        karrotDecisionSwiftKey() && relativeEmptyEvidence.current() == selection &&
+        RelativeEmptyPolicy.admits(selection) &&
+        karrotMetadataContinuity(frame) { karrotDecisionLive(token) } == "CONTINUITY_STABLE"
+
+    /** Inspect length before touching any content. Retain only a synthetic empty sample. */
+    private fun karrotDecisionRead(frame: KarrotEmptyFrame,
+        token: KarrotReadOnlyToken): KarrotDecisionRead {
+        if (!karrotDecisionLive(token) || !karrotEmptyDeviceReady() ||
+            !karrotMetadataQuickStable(frame, { karrotDecisionLive(token) }))
+            return KarrotDecisionRead("PREREAD_CHANGED")
+        val reserved = synchronized(token.gate) {
+            if (token.completed.get() || karrotReadOnlyToken.get() !== token ||
+                SystemClock.uptimeMillis() >= token.deadlineUptimeMs) false
+            else { token.calls.incrementAndGet(); true }
+        }
+        if (!reserved || token.completed.get()) return KarrotDecisionRead("INTERRUPTED_BEFORE_CALL")
+        val surrounding = try {
+            frame.connection.getSurroundingText(1, 1, InputConnection.GET_TEXT_WITH_STYLES)
+                .also { token.returns.incrementAndGet() }
+        } catch (_: Throwable) {
+            token.throws.incrementAndGet()
+            null
+        } ?: return KarrotDecisionRead(if (token.throws.get() > 0) "THROWN" else "UNAVAILABLE")
+        if (!karrotDecisionLive(token)) return KarrotDecisionRead("INTERRUPTED_AFTER_CALL")
+        val length = surrounding.text.length
+        if (length != 0) return KarrotDecisionRead("NONEMPTY_REJECTED")
+        val composing = (surrounding.text as? Spanned)?.let { styled ->
+            styled.getSpans(0, 0, Any::class.java).any {
+                styled.getSpanFlags(it) and Spanned.SPAN_COMPOSING != 0
+            }
+        } ?: false
+        val offset = surrounding.offset
+        val start = surrounding.selectionStart
+        val end = surrounding.selectionEnd
+        val code = KarrotReadOnlyDecisionResult.classify(length, offset, start, end, composing)
+        if (code !in setOf(KarrotReadOnlyDecisionResult.EMPTY_RELATIVE_LOCAL_ZERO,
+                KarrotReadOnlyDecisionResult.EMPTY_ABSOLUTE_ZERO,
+                KarrotReadOnlyDecisionResult.EMPTY_OFFSET_OTHER))
+            return KarrotDecisionRead(code.name)
+        return KarrotDecisionRead(code.name,
+            RelativeEmptyPolicy.Sample("", offset, start, end, composing))
+    }
+
+    private fun karrotDecisionReadAsync(frame: KarrotEmptyFrame, token: KarrotReadOnlyToken,
+        selection: RelativeEmptyPolicy.Selection, proof: RelativeEmptyPolicy.Attempt,
+        first: KarrotDecisionRead?) {
+        if (!karrotDecisionLive(token)) return
+        token.workerReturned.set(false)
+        val worker = Thread({
+            val result = runCatching { karrotDecisionRead(frame, token) }
+                .getOrDefault(KarrotDecisionRead("READ_FAILURE"))
+            if (first == null) token.firstCode.set(result.code) else token.secondCode.set(result.code)
+            token.workerReturned.set(true)
+            if (!main.post {
+                    if (!karrotDecisionLive(token)) {
+                        if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+                        return@post
+                    }
+                    if (!karrotDecisionStable(frame, token, selection)) {
+                        karrotDecisionComplete(token, "REFUSED", "POSTREAD_CONTINUITY_CHANGED",
+                            first?.code ?: result.code,
+                            if (first == null) "NOT_CALLED" else result.code,
+                            selection.source.name, "ZERO")
+                        return@post
+                    }
+                    if (first == null) {
+                        if (result.sample == null) {
+                            karrotDecisionComplete(token, "REFUSED", "FIRST_READ_NOT_EMPTY_ZERO",
+                                result.code, source = selection.source.name, position = "ZERO")
+                            return@post
+                        }
+                        proof.captureFirst(result.sample, SystemClock.uptimeMillis())
+                        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=FIRST_RETURNED" +
+                            " READ1=${result.code} READ2=NOT_CALLED SOURCE=${selection.source.name}" +
+                            " POSITION=ZERO CALLS_ATTEMPTED=${token.calls.get()}" +
+                            " CALLS_RETURNED=${token.returns.get()} COMMIT_REQUESTS=0")
+                        if (!main.post {
+                                if (karrotDecisionStable(frame, token, selection))
+                                    karrotDecisionReadAsync(frame, token, selection, proof, result)
+                                else karrotDecisionComplete(token, "REFUSED", "BETWEEN_READS_CHANGED",
+                                    result.code, source = selection.source.name, position = "ZERO")
+                            }) karrotDecisionComplete(token, "INCOMPLETE", "SECOND_POST_FAILED",
+                            result.code, source = selection.source.name, position = "ZERO")
+                    } else {
+                        val pair = first.sample != null && result.sample != null
+                        val relative = pair && RelativeEmptyPolicy.empty(first.sample) &&
+                            RelativeEmptyPolicy.empty(result.sample)
+                        val absolute = pair && first.code == "EMPTY_ABSOLUTE_ZERO" &&
+                            result.code == "EMPTY_ABSOLUTE_ZERO"
+                        val wouldReserve = relative && proof.reserve(relativeEmptyEvidence.current(),
+                            result.sample, SystemClock.uptimeMillis())
+                        proof.end()
+                        karrotDecisionComplete(token,
+                            if (wouldReserve) "WOULD_RESERVE" else if (pair) "OBSERVED_NO_PROOF" else "REFUSED",
+                            when {
+                                wouldReserve -> "RELATIVE_LOCAL_AND_INDEPENDENT_ZERO"
+                                absolute -> "ABSOLUTE_ZERO_REPORTED_RELATIVE_POLICY_NOT_MET"
+                                pair -> "READ_SHAPES_OR_CARET_UNPROVEN"
+                                else -> "SECOND_READ_NOT_EMPTY_ZERO"
+                            }, first.code, result.code, selection.source.name, "ZERO",
+                            stableBinding = true)
+                    }
+                }) {
+                karrotDecisionComplete(token, "INCOMPLETE", "RESULT_POST_FAILED",
+                    first?.code ?: result.code, if (first == null) "NOT_CALLED" else result.code,
+                    selection.source.name, "ZERO")
+                if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
+            }
+        }, "KoScribe-karrot-decision-read")
+        token.workerStarted.set(true)
+        if (runCatching { worker.start() }.isFailure) {
+            token.workerStarted.set(false)
+            karrotDecisionComplete(token, "INCOMPLETE", "WORKER_START_FAILED",
+                first?.code ?: "NOT_CALLED", source = selection.source.name, position = "ZERO")
+        }
+    }
+
     private inner class TrackingInputMethod(service: AccessibilityService) : InputMethod(service) {
         var generation = 0
             private set
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            val relativeCallbackAt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
+            if (KarrotManualTrialMode.enabled) {
+                karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_STARTED") }
+                generation++
+                karrotTrialMutationGeneration = -1
+                if (attribute.packageName == KarrotManualTrialMode.PACKAGE &&
+                    safeInputType(attribute.inputType))
+                    relativeEmptyEvidence.start(generation, attribute.initialSelStart,
+                        attribute.initialSelEnd)
+                else relativeEmptyEvidence.clear()
+                return
+            }
+            if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_STARTED")
+                    }
+                    generation++
+                    if (attribute.packageName == "com.towneers.www" && safeInputType(attribute.inputType))
+                        relativeEmptyEvidence.start(generation, attribute.initialSelStart,
+                            attribute.initialSelEnd)
+                    else relativeEmptyEvidence.clear()
+                    return
+                }
+                markRelativeDecisionInvalid("INPUT_STARTED")
+                generation++
+                if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_STARTED")
+                relativeEmptyReplay.start(attribute, restarting)
+                return
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 generation++
                 composition.reset()
@@ -3038,14 +4154,22 @@ class KoScribeService : AccessibilityService() {
                 return
             }
             if (startupExperiment == StartupExperiment.REVIEW) {
+                val beforeGeneration = generation
                 generation++
                 composition.reset()
+                if (relativeWriterEnabled()) {
+                    relativeEmptyInsert.inputStarted(beforeGeneration, generation, attribute,
+                        restarting, relativeCallbackAt)
+                    if (attribute.packageName == relativeWriterTarget() && safeInputType(attribute.inputType))
+                        relativeEmptyEvidence.start(generation, attribute.initialSelStart, attribute.initialSelEnd)
+                    else relativeEmptyEvidence.clear()
+                }
                 stableSession?.inputStarted(attribute, generation, restarting)
                 trackAutoInputStarted(attribute, generation, restarting)
                 abortPostCommitProbe("INPUT_STARTED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
-                        guard.invalidate(it.id)
+                        invalidateFresh(it)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_START,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
                     } else finishUncertain(it, "INPUT_STARTED")
@@ -3060,6 +4184,29 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
+            val relativeCallbackAt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
+            if (KarrotManualTrialMode.enabled) {
+                karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_FINISHED") }
+                relativeEmptyEvidence.clear()
+                return
+            }
+            if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_FINISHED")
+                    }
+                    relativeEmptyEvidence.clear()
+                    return
+                }
+                markRelativeDecisionInvalid("INPUT_FINISHED")
+                if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("INPUT_FINISHED")
+                relativeEmptyReplay.finish()
+                return
+            }
+            if (relativeWriterEnabled()) {
+                relativeEmptyInsert.inputFinished(generation, relativeCallbackAt)
+                relativeEmptyEvidence.clear()
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.reset()
                 surfaceProbe.onInput(false, probeInputRole())
@@ -3088,7 +4235,7 @@ class KoScribeService : AccessibilityService() {
                 abortPostCommitProbe("INPUT_FINISHED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
-                        guard.invalidate(it.id)
+                        invalidateFresh(it)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_FINISH,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
                     } else finishUncertain(it, "INPUT_FINISHED")
@@ -3114,6 +4261,49 @@ class KoScribeService : AccessibilityService() {
             oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
             candidatesStart: Int, candidatesEnd: Int
         ) {
+            if (KarrotManualTrialMode.enabled) {
+                relativeEmptyEvidence.update(generation, newSelStart, newSelEnd,
+                    candidatesStart, candidatesEnd)
+                karrotTrialSession?.let { session ->
+                    if (session.phase == "TERMINAL") return
+                    if (session.phase == "OBSERVING") {
+                        val frame = session.frame
+                        if (frame == null || !frame.proof.selectionChanged(relativeEmptyEvidence.current()))
+                            karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_CALLBACK")
+                    } else if (!RelativeEmptyPolicy.admits(relativeEmptyEvidence.current()))
+                        karrotTrialFinish(session, "REFUSED", "PRECOMMIT_CALLBACK")
+                }
+                return
+            }
+            if (RelativeEmptyReplayMode.enabled) {
+                if (KarrotReadOnlyDecisionMode.enabled) {
+                    karrotReadOnlyToken.get()?.let {
+                        karrotDecisionComplete(it, "INCOMPLETE", "INPUT_SELECTION_CALLBACK")
+                    }
+                    relativeEmptyEvidence.update(generation, newSelStart, newSelEnd,
+                        candidatesStart, candidatesEnd)
+                    return
+                }
+                val receipt = SystemClock.uptimeMillis()
+                relativeEmptyReplay.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd, receipt)
+                relativeDecisionPending?.let { frame ->
+                    if (!frame.proof.selectionChanged(relativeEmptyEvidence.current()))
+                        markRelativeDecisionInvalid("INPUT_SELECTION_CONTRADICTION")
+                }
+                if (RelativeEmptyCompareMode.enabled)
+                    relativeEmptyComparison.tapSelectionCallback(receipt, newSelStart, newSelEnd,
+                        candidatesStart, candidatesEnd)
+                return
+            }
+            if (relativeWriterEnabled()) {
+                relativeEmptyEvidence.update(generation, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+                freshDestination?.takeIf { it.relative != null }?.let {
+                    if (!it.relative!!.proof.selectionChanged(relativeEmptyEvidence.current())) {
+                        if (it.phase == DestinationPhase.PRECOMMIT) invalidateFresh(it)
+                        else finishUncertain(it, "RELATIVE_CALLBACK_CONTRADICTION")
+                    }
+                }
+            }
             if (ReviewSurfaceProbeMode.enabled) {
                 composition.update(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
                 return
@@ -3339,6 +4529,37 @@ class KoScribeService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (KarrotManualTrialMode.enabled) {
+            instance = WeakReference(null)
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            serviceConnected = true
+            val screenReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_SCREEN_OFF)
+                        karrotTrialSession?.let {
+                            karrotTrialFinish(it, "REFUSED", "SCREEN_OFF")
+                        }
+                }
+            }
+            if (runCatching { registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    Context.RECEIVER_NOT_EXPORTED) }.isSuccess)
+                karrotTrialScreenReceiver = screenReceiver
+            registerReceiver(karrotTrialReceiver, IntentFilter(KARROT_TRIAL_ACTION),
+                android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
+            karrotTrialReceipt("IDLE", if (karrotTrialScreenReceiver != null)
+                "READY_FOR_DUMP_ARM" else "SCREEN_WATCH_UNAVAILABLE")
+            return
+        }
+        if (RelativeEmptyReplayMode.enabled) {
+            instance = WeakReference(null)
+            serviceConnected = true
+            registerReceiver(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyReceiver
+                else relativeDecisionReceiver,
+                IntentFilter(if (KarrotReadOnlyDecisionMode.enabled) KARROT_READ_ONLY_ACTION
+                    else RELATIVE_DECISION_ACTION),
+                android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
+            return
+        }
         instance = WeakReference(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         serviceConnected = true
@@ -3348,7 +4569,134 @@ class KoScribeService : AccessibilityService() {
 
     override fun onCreateInputMethod(): InputMethod = TrackingInputMethod(this)
 
+    private fun karrotTrialEvent(event: AccessibilityEvent) {
+        val fromKarrot = event.packageName?.toString() == KarrotManualTrialMode.PACKAGE
+        val kind = event.eventType
+        if (fromKarrot) {
+            when (kind) {
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                    relativeEmptyEvidence.textChanged()
+                    karrotTrialMutationGeneration = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+                }
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                    relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+            }
+        }
+        val session = karrotTrialSession ?: return
+        if (session.phase == "TERMINAL") return
+        val relation = when (event.windowId) {
+            session.hostWindowId -> "HOST"
+            session.binding.window -> "TARGET"
+            -1 -> "UNKNOWN"
+            else -> "OTHER"
+        }
+        val mask = if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED) event.windowChanges
+            else event.contentChangeTypes
+        val eventCode = "EVENT_${kind}_WINDOW_${relation}_MASK_${mask}"
+        if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            kind == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            kind == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
+            val owner = event.packageName?.toString()
+            val waitingForHost = session.phase in setOf("HOST_WAIT", "HOST_SETTLING")
+            val appearanceMask = AccessibilityEvent.WINDOWS_CHANGE_ADDED or
+                AccessibilityEvent.WINDOWS_CHANGE_BOUNDS
+            val hostAppearance = waitingForHost && kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                event.windowId >= 0 && event.windowId != session.binding.window &&
+                mask != 0 && mask and appearanceMask == mask &&
+                (owner == null || owner == packageName) &&
+                (session.hostWindowId < 0 || event.windowId == session.hostWindowId) &&
+                (session.hostWindowCandidate == null ||
+                    session.hostWindowCandidate == event.windowId)
+            if (hostAppearance) session.hostWindowCandidate = event.windowId
+            val ownHostEvent = kind != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                event.windowId == session.hostWindowId && owner == packageName
+            if (!hostAppearance && !ownHostEvent)
+                karrotTrialFinish(session, "REFUSED", "WINDOW_OR_FOCUS_CHANGED_$eventCode")
+            return
+        }
+        if (!fromKarrot) return
+        if (session.phase != "OBSERVING") {
+            if (kind == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                kind == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                (kind == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED &&
+                    !RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())))
+                karrotTrialFinish(session, "REFUSED", "TARGET_CHANGED_BEFORE_INSERT_$eventCode")
+            return
+        }
+        val frame = session.frame ?: return
+        if (event.windowId != frame.window || kind !in setOf(
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)) return
+        val receipt = SystemClock.uptimeMillis()
+        val binding = karrotTrialInsert.eventBinding(frame, event)
+        if (session.phase != "OBSERVING") return
+        val valid = if (kind == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+            frame.proof.selectionEvent(binding, frame.input.generation, event.eventTime,
+                receipt, SystemClock.uptimeMillis(), event.fromIndex, event.toIndex, event.itemCount)
+        else frame.proof.textEvent(binding)
+        if (!valid) karrotTrialFinish(session, "UNCERTAIN", "POSTCOMMIT_EVENT_${frame.proof.eventWitness}")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialEvent(event)
+            return
+        }
+        if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                if (event.packageName?.toString() == "com.towneers.www") {
+                    when (event.eventType) {
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
+                        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                            relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+                    }
+                }
+                if (event.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                        AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                        AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                        AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
+                    karrotReadOnlyToken.get()?.let {
+                        karrotProbeMutationEpoch++
+                        karrotDecisionComplete(it, "INCOMPLETE", "ACCESSIBILITY_EVENT")
+                    }
+                return
+            }
+            relativeDecisionPending?.let { frame ->
+                val kind = event.eventType
+                if (kind == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+                    kind == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    (kind == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+                        event.packageName?.toString() != packageName) ||
+                    (event.packageName?.toString() == RelativeEmptyInsertMode.PACKAGE &&
+                        event.windowId == frame.window && kind in setOf(
+                            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+                            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))
+                    markRelativeDecisionInvalid("RELEVANT_EVENT")
+            }
+            val compare = RelativeEmptyCompareMode.enabled
+            val receipt = if (compare) SystemClock.uptimeMillis() else 0L
+            val seq = relativeEmptyReplay.event(event)
+            if (compare) {
+                relativeEmptyComparison.contextEvent(event)
+                if (seq != null) relativeEmptyComparison.textEvent(event, seq, receipt)
+            }
+            return
+        }
+        val relativeEventReceipt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
+        if (relativeWriterEnabled() && event.packageName?.toString() == relativeWriterTarget()) {
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                    relativeEmptyEvidence.textChanged()
+                    if (ReviewedKarrotInsertMode.enabled)
+                        reviewedMutatedGeneration = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+                }
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                    relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
+            }
+        }
         val precommitReceipt = if (BuildConfig.STABLE_OVERLAY_AUTO &&
             freshDestination?.phase == DestinationPhase.PRECOMMIT && freshDestination?.stablePrecommitTrace != null)
             SystemClock.uptimeMillis() else null
@@ -3406,6 +4754,8 @@ class KoScribeService : AccessibilityService() {
             }
             val destination = freshDestination
             val target = destination?.let { guard.session(it.id)?.target }
+            val targetPackage = target?.packageName ?: destination?.relative?.let { relativeWriterTarget() }
+            val targetWindow = target?.windowId ?: destination?.relative?.window
             if (destination?.phase == DestinationPhase.OBSERVING &&
                 (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                     event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
@@ -3414,17 +4764,33 @@ class KoScribeService : AccessibilityService() {
                 finishUncertain(destination, "WINDOW_OR_FOCUS_CHANGED")
                 return
             }
+            if (destination?.phase == DestinationPhase.OBSERVING && destination.relative != null &&
+                event.packageName?.toString() == targetPackage && event.windowId == targetWindow &&
+                (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
+                val frame = destination.relative
+                if (!sameFreshHost(destination)) return finishUncertain(destination, "HOST_CHANGED")
+                val binding = relativeEmptyInsert.eventBinding(frame, event)
+                if (freshDestination !== destination || destination.phase != DestinationPhase.OBSERVING) return
+                if (!sameFreshHost(destination)) return finishUncertain(destination, "HOST_CHANGED")
+                val valid = if (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+                    frame.proof.selectionEvent(binding, frame.input.generation, event.eventTime,
+                        relativeEventReceipt, SystemClock.uptimeMillis(), event.fromIndex, event.toIndex, event.itemCount)
+                else frame.proof.textEvent(binding)
+                relativeEmptyInsert.recordEvent(frame)
+                if (!valid) return finishUncertain(destination, "RELATIVE_EVENT_${frame.proof.eventWitness}")
+            }
             if (destination?.phase == DestinationPhase.PRECOMMIT &&
                 (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                     event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                     (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
                         event.packageName?.toString() != packageName) ||
-                    (target != null && event.packageName?.toString() == target.packageName &&
-                        event.windowId == target.windowId &&
+                    (targetPackage != null && event.packageName?.toString() == targetPackage &&
+                        event.windowId == targetWindow &&
                         (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))) {
-                guard.invalidate(destination.id)
+                invalidateFresh(destination)
                 if (precommitReceipt != null && destination.autoIntent is StableOverlayAuto) {
                     val kind = when (event.eventType) {
                         AccessibilityEvent.TYPE_WINDOWS_CHANGED -> StablePrecommitTrace.Kind.WINDOWS
@@ -3799,6 +5165,25 @@ class KoScribeService : AccessibilityService() {
     }.getOrDefault("LOCAL_CONTENT_UNKNOWN")
 
     override fun onInterrupt() {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "SERVICE_INTERRUPTED") }
+            relativeEmptyEvidence.clear()
+            return
+        }
+        if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                karrotReadOnlyToken.get()?.let {
+                    karrotDecisionComplete(it, "INCOMPLETE", "SERVICE_INTERRUPTED")
+                }
+                relativeEmptyEvidence.clear()
+                return
+            }
+            markRelativeDecisionInvalid("SERVICE_INTERRUPTED")
+            if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_INTERRUPTED")
+            relativeEmptyReplay.interrupt()
+            return
+        }
+        relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_INTERRUPTED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_INTERRUPTED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
@@ -3816,6 +5201,43 @@ class KoScribeService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (KarrotManualTrialMode.enabled) {
+            karrotTrialSession?.let { session ->
+                karrotTrialFinish(session, "REFUSED", "SERVICE_DESTROYED")
+                runCatching { windowManager.removeView(session.host) }
+            }
+            karrotTrialSession = null
+            karrotTrialScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
+            karrotTrialScreenReceiver = null
+            runCatching { unregisterReceiver(karrotTrialReceiver) }
+            relativeEmptyEvidence.clear()
+            serviceConnected = false
+            instance = WeakReference(null)
+            super.onDestroy()
+            return
+        }
+        if (RelativeEmptyReplayMode.enabled) {
+            if (KarrotReadOnlyDecisionMode.enabled) {
+                karrotReadOnlyToken.get()?.let {
+                    karrotDecisionComplete(it, "INCOMPLETE", "SERVICE_DESTROYED")
+                }
+                runCatching { unregisterReceiver(karrotReadOnlyReceiver) }
+                relativeEmptyEvidence.clear()
+                serviceConnected = false
+                instance = WeakReference(null)
+                super.onDestroy()
+                return
+            }
+            markRelativeDecisionInvalid("SERVICE_DESTROYED")
+            runCatching { unregisterReceiver(relativeDecisionReceiver) }
+            if (RelativeEmptyCompareMode.enabled) relativeEmptyComparison.end("SERVICE_DESTROYED")
+            relativeEmptyReplay.interrupt()
+            serviceConnected = false
+            instance = WeakReference(null)
+            super.onDestroy()
+            return
+        }
+        relativeEmptyEvidence.clear()
         stableSession?.interrupt("SERVICE_DESTROYED")
         if (ReviewSurfaceProbeMode.enabled) surfaceProbe.terminate("SERVICE_DESTROYED")
         if (karrotProbeBusy.get()) karrotProbeMutationEpoch++
@@ -3837,7 +5259,7 @@ class KoScribeService : AccessibilityService() {
         unboundDraft.current()?.id?.let(ReviewActivity::closeDraft)
         unboundDraft.endActive()
         clearDraftOwnership()
-        freshDestination?.id?.let { guard.cancel(it); guard.end(it) }
+        freshDestination?.let(::endFreshProof)
         freshDestination = null
         stopOverlayOwnership()
         overlayCleanupPending?.close()
@@ -3917,6 +5339,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     fun requestInsert(id: String, owner: Any, output: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (pendingId != id) return
         if (startupExperiment != StartupExperiment.OFF) {
             invalidate(id, "EXPERIMENT_INSERT_BLOCKED")
@@ -3981,6 +5404,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startMode(mode: OutputMode) {
+        if (InstagramReviewNoWriteMode.enabled) return
         if (BuildConfig.STABLE_OVERLAY_AUTO) { startStableSample(mode); return }
         if (ReviewSurfaceProbeMode.enabled) {
             if (surfaceProbe.active) return
@@ -4114,6 +5538,8 @@ class KoScribeService : AccessibilityService() {
 
     /** Debug-only destination-free session. No target APIs are called until a later explicit action. */
     private fun startUnboundRecording(mode: OutputMode) {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (BuildConfig.SPEECH_INPUT) {
             if (mode != OutputMode.ENGLISH && !BuildConfig.TRANSLATION_INPUT) {
@@ -4162,6 +5588,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startUnboundRecordingReady(mode: OutputMode) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != null || unboundRecording.current() != null ||
             unboundDraft.current() != null || SessionActivity.isVisible ||
@@ -4188,6 +5615,7 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val draft = unboundRecording.begin(mode) ?: return
+        recordingStartCount++
         val id = draft.id
         autoDestination?.takeIf { it.recordingId == null && it.mode == mode }?.recordingId = id
         if (BuildConfig.SPEECH_INPUT && !speechGate.arm(id)) {
@@ -4304,6 +5732,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startSpeechTranscription(recordingId: String, wav: ByteArray) {
+        if (RelativeEmptyReplayMode.enabled) { wav.fill(0); return }
         if (ReviewSurfaceProbeMode.block()) { wav.fill(0); return }
         if (!BuildConfig.SPEECH_INPUT || startupExperiment != StartupExperiment.REVIEW ||
             !unboundRecording.owns(recordingId) || overlayPanel?.hostStable() != true ||
@@ -4341,6 +5770,7 @@ class KoScribeService : AccessibilityService() {
             }
         }
         speechJob = job
+        if (RelativeEmptyReplayMode.enabled) { wav.fill(0); return }
         job.start()
     }
 
@@ -4772,6 +6202,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startDraftTranslation(draft: UnboundDraftState.Draft, owner: Any): Boolean {
+        if (RelativeEmptyReplayMode.enabled) return false
         if (ReviewSurfaceProbeMode.block()) return false
         if (translationJob != null || draft.phase != UnboundDraftState.Phase.TRANSLATING ||
             draftReviewOwner !== owner || draft.mode == OutputMode.ENGLISH) return false
@@ -4831,6 +6262,7 @@ class KoScribeService : AccessibilityService() {
             translationLastDurationMs = null
             translationLastUsage = null
             experimentPhase = "TRANSLATING"
+            if (RelativeEmptyReplayMode.enabled) return false
             job.start()
             true
         } catch (_: Exception) {
@@ -4885,6 +6317,15 @@ class KoScribeService : AccessibilityService() {
             endDraft(id, "REVIEW_EXIT_WITHOUT_CONFIRMATION")
             return
         }
+        if (InstagramReviewNoWriteMode.enabled && instagramObserver.draftId() == id &&
+            instagramObserver.phase() == "REVIEW") {
+            instagramObserver.returnedImmediate(id, safeInstagramSample(restrictToBaseline = true))
+            main.postDelayed({
+                if (instagramObserver.draftId() == id &&
+                    instagramObserver.phase() == "RETURN_IMMEDIATE")
+                    instagramObserver.returnedSettled(id, safeInstagramSample(restrictToBaseline = true))
+            }, 250L)
+        }
         if (originalIntent != null &&
             originalIntent.policy.phase != OriginalDestinationIntent.Phase.RETURNING)
             clearAutoIntent("REVIEW_RETURN_NOT_ARMED")
@@ -4905,7 +6346,9 @@ class KoScribeService : AccessibilityService() {
         }
         experimentPhase = "REVIEW_READY"
         val automaticFallback = autoFallbackDraftId == id
-        status = if (automaticFallback)
+        status = if (InstagramReviewNoWriteMode.enabled)
+            "Read-only observation complete. Cancel to clear."
+        else if (automaticFallback)
             "Automatic insertion unavailable. Choose the field, then tap Insert."
         else if (originalIntent != null) "Checking original destination…"
         else "Tap the intended field, then Insert, or Copy & close."
@@ -5011,13 +6454,28 @@ class KoScribeService : AccessibilityService() {
 
     private fun endDraft(id: String, reason: String, completed: Boolean = false) {
         if (!unboundDraft.end(id)) return
+        if (reviewedAttemptedDraftId == id && reviewedState in setOf("TAPPED", "CAPTURED", "ATTEMPTED")) {
+            if (freshDestination?.takeIf { it.draftId == id && it.reviewed }?.phase ==
+                DestinationPhase.OBSERVING) {
+                reviewedState = "UNCERTAIN"
+                reviewedStage = "POSTCOMMIT"
+                reviewedReason = "DRAFT_ENDED_DURING_CONFIRMATION"
+                reviewedConfirmation = "UNCERTAIN"
+                reviewedUncertain++
+            } else {
+                reviewedState = "CANCELLED"
+                reviewedReason = "DRAFT_ENDED_BEFORE_DISPATCH"
+            }
+        }
+        if (InstagramReviewNoWriteMode.enabled && instagramObserver.draftId() == id)
+            instagramObserver.ended(reason)
         if (autoFallbackDraftId == id) autoFallbackDraftId = null
         if (autoForDraft(id) != null) clearAutoIntent(if (completed) "DRAFT_COMPLETED" else "DRAFT_ENDED")
         cancelTranslationJob()
         compactResultNotice = null
         clearPostCommitProbe()
         ReviewActivity.closeDraft(id)
-        freshDestination?.takeIf { it.draftId == id }?.let { guard.cancel(it.id); guard.end(it.id) }
+        freshDestination?.takeIf { it.draftId == id }?.let(::endFreshProof)
         freshDestination = null
         resetFreshComposition()
         releaseOwnHostLease("DRAFT_ENDED")
@@ -5035,6 +6493,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyDraft(id: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination != null || resultEdit != null) return
         val draft = unboundDraft.current() ?: return
@@ -5043,11 +6503,13 @@ class KoScribeService : AccessibilityService() {
         if (autoForDraft(id) != null)
             clearAutoIntent("MANUAL_COPY_SELECTED", renderReady = false)
         val result = draft.result ?: return
+        if (ReviewedKarrotInsertMode.enabled && reviewedAttemptedDraftId == id) reviewedCopyRequests++
         val clip = ClipData.newPlainText("KoScribe sample", result)
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
         if (runCatching {
+                check(!RelativeEmptyReplayMode.enabled) { "Replay forbids clipboard writes" }
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
             }.isSuccess) {
             commitConfirmation = "COPIED"
@@ -5161,6 +6623,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun finishResultEdit(edit: ResultEdit, save: Boolean) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (resultEdit !== edit || bubble !== edit.holder || !edit.holder.isShown ||
             freshDestination != null || draftReviewOwner != null || !serviceConnected ||
             unboundDraft.current()?.let { it.id == edit.draftId && it.phase == UnboundDraftState.Phase.READY &&
@@ -5173,12 +6636,15 @@ class KoScribeService : AccessibilityService() {
             edit.feedback.setText(R.string.result_invalid)
             return
         }
+        if (save) resultWriteCount++
         resultEdit = null
         refreshIdleBubble(forceRender = true) // Recreate the regular nonfocusable result panel.
     }
 
     /** A click owns one short transaction; no prior recording/review target is inherited. */
     private fun insertDraft(draftId: String, automatic: OriginalWriteBinding? = null) {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (resultEdit != null) return
         if (automatic == null && autoForDraft(draftId) != null)
@@ -5188,6 +6654,22 @@ class KoScribeService : AccessibilityService() {
         if (startupExperiment != StartupExperiment.REVIEW || draft.id != draftId ||
             draft.phase != UnboundDraftState.Phase.READY || draftReviewOwner != null ||
             freshDestination != null) return
+        val reviewedTap = automatic == null && reviewedTarget(draft)
+        if (reviewedTap) {
+            reviewedState = "TAPPED"
+            reviewedStage = "TAP"
+            reviewedReason = "NONE"
+            reviewedFirstSite = "NONE"
+            reviewedFirstReason = "NONE"
+            reviewedSecondRead = "NOT_REACHED"
+            reviewedDispatch = "NONE"
+            reviewedConfirmation = "NONE"
+            reviewedConfirmationSource = "NONE"
+            reviewedReadAttempted = false
+            if (reviewedAttemptedDraftId == draftId)
+                return reviewedRefuse("DRAFT_ALREADY_ATTEMPTED", "TAP")
+            reviewedAttemptedDraftId = draftId
+        }
         if (automatic != null && (!originalCanWrite(automatic) ||
                 automatic.draftId != draftId ||
                 automatic.policy.phase != OriginalDestinationIntent.Phase.RETURNING)) {
@@ -5196,18 +6678,55 @@ class KoScribeService : AccessibilityService() {
         }
         val result = draft.result ?: return
         if (result.any { it == '\n' || it == '\r' })
-            return if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
+            return if (reviewedTap) reviewedRefuse("RESULT_NOT_SINGLE_LINE", "TAP")
+                else if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
                 else finishOriginal(automatic, "RESULT_NOT_SINGLE_LINE")
         val host = bubble?.takeIf { it.isAttachedToWindow && it.isShown && it.isEnabled }
-        if (host == null) return if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
+        if (host == null) return if (reviewedTap) reviewedRefuse("BUBBLE_UNAVAILABLE", "TAP")
+            else if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
             else finishOriginal(automatic, "AUTO_HOST_UNAVAILABLE")
         host.findViewById<Button>(R.id.ready_insert)?.isEnabled = false
         host.findViewById<Button>(R.id.ready_copy)?.isEnabled = false
         val token = host.windowToken
         val hostWindowId = runCatching { host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
         if (token == null || hostWindowId < 0)
-            return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
+            return if (reviewedTap) reviewedRefuse("BUBBLE_UNVERIFIED", "TAP")
+                else if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
                 else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
+
+        if (reviewedTap) {
+            if (!reviewedReady()) return reviewedRefuse("REVIEWED_NOT_READY", "CAPTURE")
+            if (ReviewedKarrotInsertMode.karrot &&
+                (reviewedKarrotDispatchClaimed.get() ||
+                    !ReviewedKarrotInsertMode.liveCampaignAvailable(this)))
+                return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "CAPTURE")
+            destinationCaptureCount++
+            reviewedCaptures++
+            reviewedStage = "INITIAL_READ"
+            reviewedReadAttempted = true
+            val frame = relativeEmptyInsert.capture(result)
+                ?: return reviewedRefuse(relativeEmptyInsert.lastCaptureFailure, "INITIAL_READ")
+            reviewedState = "CAPTURED"
+            reviewedReason = "NONE"
+            val transaction = FreshDestination(draftId, frame.proof.id, frame.node, frame.root,
+                frame.input.generation, null, host, token, hostWindowId,
+                relative = frame, reviewed = true)
+            freshDestination = transaction
+            main.post { commitFreshDestination(transaction, result) }
+            return
+        }
+
+        if (RelativeEmptyInsertMode.enabled) {
+            if (automatic != null) return finishOriginal(automatic, "RELATIVE_MANUAL_ONLY")
+            destinationCaptureCount++
+            val frame = relativeEmptyInsert.capture(result)
+                ?: return refuseFreshInsertion("RELATIVE_CAPTURE_REFUSED")
+            val transaction = FreshDestination(draftId, frame.proof.id, frame.node, frame.root,
+                frame.input.generation, null, host, token, hostWindowId, relative = frame)
+            freshDestination = transaction
+            main.post { commitFreshDestination(transaction, result) }
+            return
+        }
 
         resetFreshComposition()
         if (automatic == null) destinationCaptureCount++
@@ -5257,12 +6776,44 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun commitFreshDestination(transaction: FreshDestination, result: String) {
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.takeIf {
                 it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                     it.result == result
             } == null) return
+        transaction.relative?.let { frame ->
+            val readyBeforeRead = !transaction.reviewed || reviewedReady()
+            val hostBeforeRead = readyBeforeRead && (if (transaction.reviewed)
+                reviewedHost(transaction, result) else sameFreshHost(transaction))
+            if (transaction.reviewed) reviewedStage = "FINAL_PRECOMMIT"
+            val second = if (hostBeforeRead) relativeEmptyInsert.read(frame, 1, 1, precommit = true) else null
+            if (transaction.reviewed && hostBeforeRead)
+                reviewedSecondRead = if (second == null) "REFUSED" else "SAMPLE_READY"
+            val readyAfterRead = !transaction.reviewed || reviewedReady()
+            val hostAfterRead = readyAfterRead && (if (transaction.reviewed)
+                reviewedHost(transaction, result) else sameFreshHost(transaction))
+            val reserved = hostAfterRead && frame.proof.reserve(relativeEmptyEvidence.current(), second,
+                SystemClock.uptimeMillis())
+            if (!reserved) {
+                relativeEmptyInsert.notePrecommitDecision(frame, "SERVICE_PRECOMMIT", when {
+                    !readyBeforeRead -> "REVIEWED_NOT_READY_BEFORE_READ"
+                    !hostBeforeRead -> "HOST_BEFORE_READ"
+                    !readyAfterRead -> "REVIEWED_NOT_READY_AFTER_READ"
+                    !hostAfterRead -> "HOST_AFTER_READ"
+                    else -> "PROOF_RESERVE"
+                })
+                endFreshProof(transaction)
+                freshDestination = null
+                relativeEmptyInsert.record("REFUSED", "PRECOMMIT", frame)
+                return if (transaction.reviewed)
+                    reviewedRefuse("RELATIVE_PRECOMMIT_REFUSED", "FINAL_PRECOMMIT")
+                    else refuseFreshInsertion("RELATIVE_PRECOMMIT_REFUSED")
+            }
+            requestFreshCommit(transaction, result, frame.input.connection)
+            return
+        }
         val second = observeEditor(requiredStableField = transaction.autoIntent is StableOverlayAuto)
         val same = second != null && sameFreshTarget(transaction, second)
         val automatic = transaction.autoIntent
@@ -5307,23 +6858,83 @@ class KoScribeService : AccessibilityService() {
             }
             finishOriginal(automatic, "AUTO_CONSUMED", fallback = false)
         }
+        requestFreshCommit(transaction, result, second!!.connection)
+    }
+
+    private fun requestFreshCommit(transaction: FreshDestination, result: String,
+        connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection) {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
+            unboundDraft.current()?.let { it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
+                it.result == result } != true ||
+            transaction.relative?.proof?.commitAuthorized(SystemClock.uptimeMillis()) == false) {
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT", "PRECONDITION")
+            }
+            endFreshProof(transaction)
+            if (freshDestination === transaction) freshDestination = null
+            return if (transaction.reviewed)
+                reviewedRefuse("COMMIT_PRECONDITION_CHANGED", "DISPATCH")
+                else refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED")
+        }
+        if (transaction.reviewed && ReviewedKarrotInsertMode.karrot &&
+            (!reviewedKarrotDispatchClaimed.compareAndSet(false, true) ||
+                !ReviewedKarrotInsertMode.claimLiveDispatch(this))) {
+            endFreshProof(transaction)
+            freshDestination = null
+            return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "DISPATCH")
+        }
+        if (transaction.reviewed && (!reviewedReady() || !reviewedHost(transaction, result) ||
+                transaction.relative?.let {
+                    runCatching { relativeEmptyInsert.stable(it, site = "SERVICE_COMMIT_AFTER_CLAIM") }
+                        .getOrDefault(false)
+                } != true)) {
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT_AFTER_CLAIM",
+                    "REVIEWED_TARGET_CHANGED")
+                relativeEmptyInsert.record("REFUSED", "AFTER_CLAIM", it)
+            }
+            endFreshProof(transaction)
+            freshDestination = null
+            return reviewedRefuse("REVIEWED_TARGET_CHANGED", "DISPATCH")
+        }
         // The guard has consumed the attempt before any editor IPC. No later tap can
         // get another Insert for this draft, even if the IPC throws or proves nothing.
         if (!unboundDraft.markAttempted(transaction.draftId)) {
-            guard.end(transaction.id)
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT", "DRAFT_CHANGED")
+            }
+            endFreshProof(transaction)
             freshDestination = null
             resetFreshComposition()
             releaseOwnHostLease("DRAFT_CHANGED")
-            return refuseFreshInsertion("DRAFT_CHANGED")
+            return if (transaction.reviewed) reviewedRefuse("DRAFT_CHANGED", "DISPATCH")
+                else refuseFreshInsertion("DRAFT_CHANGED")
         }
         transaction.phase = DestinationPhase.OBSERVING
         commitConfirmation = "PENDING"
         experimentPhase = "REVIEW_COMMIT_OBSERVING"
+        transaction.relative?.let { relativeEmptyInsert.record("ATTEMPTED", "SINGLE_COMMIT", it) }
+        if (transaction.relative?.proof?.commitAuthorized(SystemClock.uptimeMillis()) == false)
+            return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
         try {
-            commitRequestCount++
             transaction.commitRequestedUptimeMs = SystemClock.uptimeMillis()
+            if (transaction.relative?.proof?.commitDispatched(transaction.commitRequestedUptimeMs) == false)
+                return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
+            transaction.relative?.let { relativeEmptyInsert.noteCommitDispatch(it, transaction.commitRequestedUptimeMs) }
+            commitRequestCount++
+            if (transaction.reviewed) {
+                reviewedCommitRequests++
+                reviewedState = "ATTEMPTED"
+                reviewedStage = "DISPATCH"
+                reviewedReason = "COMMIT_REQUESTED"
+                reviewedDispatch = "REQUESTED"
+            }
             note("FRESH_COMMIT_REQUESTED_ONCE")
-            second!!.connection.commitText(result, 1, null)
+            if (RelativeEmptyReplayMode.enabled) return
+            if (InstagramReviewNoWriteMode.enabled) return
+            connection.commitText(result, 1, null)
         } catch (_: Exception) {
             finishUncertain(transaction, "COMMIT_EXCEPTION")
             return
@@ -5337,6 +6948,12 @@ class KoScribeService : AccessibilityService() {
             transaction.host.windowToken == transaction.hostToken &&
             runCatching { transaction.host.createAccessibilityNodeInfo().windowId }
                 .getOrDefault(-1) == transaction.hostWindowId
+
+    private fun reviewedHost(transaction: FreshDestination, result: String): Boolean =
+        sameFreshHost(transaction) && transaction.host.isShown && transaction.host.isEnabled &&
+            resultEdit == null && draftReviewOwner == null &&
+            unboundDraft.current()?.let { it.id == transaction.draftId &&
+                it.phase == UnboundDraftState.Phase.READY && it.result == result } == true
 
     private fun sameFreshTarget(transaction: FreshDestination, observed: Observation): Boolean =
         sameFreshHost(transaction) && observed.node == transaction.node &&
@@ -5367,11 +6984,32 @@ class KoScribeService : AccessibilityService() {
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING)
             return
         if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
-        val observed = observeEditor(transaction.expected.beforeCount,
-            transaction.expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
+        transaction.relative?.let { frame ->
+            val readWitness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
+            val observed = relativeEmptyInsert.read(frame, frame.proof.result.length + 1, 1, precommit = false)
+            if (freshDestination === transaction)
+                relativeEmptyInsert.recordPostRead(frame, frame.proof.result, observed)
+            val freshExactReviewed = transaction.reviewed && observed?.let { sample ->
+                sample.offset == -1 && sample.text == frame.proof.result &&
+                    sample.start == frame.proof.result.length && sample.end == sample.start
+            } == true
+            if (freshExactReviewed) {
+                // The read itself checked the captured target/session before and after its IPC.
+                // This local shape selects the fast path; only the live proof may confirm it.
+                finishRelativeObservation(transaction, frame, observed, readWitness, poll,
+                    exactReadCandidate = true)
+            } else {
+                // Nonexact and failed reads retain the queued identity recheck.
+                main.post { finishRelativeObservation(transaction, frame, observed, readWitness, poll) }
+            }
+            return
+        }
+        val expected = transaction.expected ?: return finishUncertain(transaction, "EXPECTED_CONTEXT_LOST")
+        val observed = observeEditor(expected.beforeCount,
+            expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
         if (observed == null || !sameFreshTarget(transaction, observed))
             return finishUncertain(transaction, "TARGET_CHANGED")
-        val verdict = CommitConfirmation.verdict(transaction.expected, observed.snapshot)
+        val verdict = CommitConfirmation.verdict(expected, observed.snapshot)
         if (verdict == CommitConfirmation.PostCommitVerdict.CONFIRMED) {
             guard.end(transaction.id)
             freshDestination = null
@@ -5397,8 +7035,55 @@ class KoScribeService : AccessibilityService() {
         main.postDelayed({ verifyFreshCommit(transaction, poll + 1) }, 120L)
     }
 
+    private fun finishRelativeObservation(transaction: FreshDestination, frame: RelativeEmptyInsert.Frame,
+        observed: RelativeEmptyPolicy.Sample?, readWitness: Long?, poll: Int,
+        exactReadCandidate: Boolean = false) {
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
+        if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
+        if (!frame.proof.postcommitLive(SystemClock.uptimeMillis()) ||
+                (!exactReadCandidate &&
+                    !runCatching { relativeEmptyInsert.stable(frame) }.getOrDefault(false)))
+            return finishUncertain(transaction, "RELATIVE_POST_EVENT_TARGET")
+        if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING) return
+        if (!exactReadCandidate && !sameFreshHost(transaction))
+            return finishUncertain(transaction, "HOST_CHANGED")
+        when (frame.proof.verdict(relativeEmptyEvidence.current(), observed,
+                SystemClock.uptimeMillis(), readWitness, allowExactRead = exactReadCandidate)) {
+                RelativeEmptyPolicy.Verdict.CONFIRMED -> {
+                    relativeEmptyInsert.record("CONFIRMED", "EXACT_RELATIVE_AND_${frame.proof.confirmationSource}", frame)
+                    if (transaction.reviewed) {
+                        reviewedState = "CONFIRMED"
+                        reviewedStage = "POSTCOMMIT"
+                        reviewedReason = if (frame.proof.confirmationSource ==
+                            RelativeEmptyPolicy.ConfirmationSource.EXACT_READ) "EXACT_READ"
+                            else "EXACT_RELATIVE"
+                        reviewedConfirmation = "CONFIRMED"
+                        reviewedConfirmationSource = frame.proof.confirmationSource.name
+                        reviewedConfirmed++
+                    }
+                    endFreshProof(transaction)
+                    freshDestination = null
+                    commitConfirmation = "CONFIRMED"
+                    endDraft(transaction.draftId, "INSERT_CONFIRMED", completed = true)
+                }
+                RelativeEmptyPolicy.Verdict.UNCERTAIN -> finishUncertain(transaction, "RELATIVE_POSTCONTEXT")
+                RelativeEmptyPolicy.Verdict.PENDING -> {
+                    if (poll >= 4) finishUncertain(transaction, "RELATIVE_POSTCONTEXT_TIMEOUT")
+                    else main.postDelayed({ verifyFreshCommit(transaction, poll + 1) }, 120L)
+                }
+            }
+    }
+
     private fun finishUncertain(transaction: FreshDestination, code: String) {
         if (freshDestination !== transaction) return
+        if (transaction.reviewed) {
+            reviewedState = "UNCERTAIN"
+            reviewedStage = "POSTCOMMIT"
+            reviewedReason = code
+            reviewedConfirmation = "UNCERTAIN"
+            reviewedUncertain++
+        }
+        transaction.relative?.let { relativeEmptyInsert.record("UNCERTAIN", code, it) }
         val original = guard.session(transaction.id)?.target
         val probeKind = when (observationCode) {
             ObservationCode.NODE_CARET_MISMATCH -> PostCommitProbeKind.CARET
@@ -5407,22 +7092,24 @@ class KoScribeService : AccessibilityService() {
         }
         val probe = if (BuildConfig.DEBUG && startupExperiment == StartupExperiment.REVIEW &&
             code == "TARGET_CHANGED" && probeKind != null &&
-            original?.packageName == "com.koscribe.smoke") {
+            original?.packageName == "com.koscribe.smoke" && transaction.expected != null) {
             val expected = transaction.expected
             PostCommitProbe(probeKind, transaction.draftId, transaction.node, transaction.root,
                 original.windowId, original.editorFieldId, original.inputType, transaction.generation,
                 expected.oldOffset, expected.caret, expected.text.length,
                 digestContext(expected.text), transaction.commitRequestedUptimeMs)
         } else null
-        guard.end(transaction.id)
+        endFreshProof(transaction)
         freshDestination = null
         resetFreshComposition()
         releaseOwnHostLease("INSERT_UNCERTAIN")
         commitConfirmation = "UNCERTAIN"
         experimentPhase = "REVIEW_UNCERTAIN"
         note("FRESH_COMMIT_UNCERTAIN_$code")
-        status = "Insertion could not be confirmed. Check the field before Copy or manual paste."
-        compactResultNotice = "Insertion unconfirmed. Check the field before Copy or manual paste."
+        status = if (transaction.reviewed) "Check the message box before pasting."
+            else "Insertion could not be confirmed. Check the field before Copy or manual paste."
+        compactResultNotice = if (transaction.reviewed) "Check the message box before pasting."
+            else "Insertion unconfirmed. Check the field before Copy or manual paste."
         refreshIdleBubble(forceRender = true)
         if (probe != null) beginPostCommitProbe(probe)
     }
@@ -5795,6 +7482,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun attemptInsertion(id: String) {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != id) return
         if (startupExperiment != StartupExperiment.OFF) {
@@ -5853,6 +7542,8 @@ class KoScribeService : AccessibilityService() {
         } else {
             try {
                 note("COMMIT_REQUESTED_ONCE")
+                if (RelativeEmptyReplayMode.enabled) return
+                if (InstagramReviewNoWriteMode.enabled) return
                 connection.commitText(session.result!!, 1, null)
                 status = if (observed?.compositionState == CompositionState.UNKNOWN)
                     "Commit requested once; composition state was unreported. Check the editor before further input. KoScribe never sends."
@@ -5880,9 +7571,17 @@ class KoScribeService : AccessibilityService() {
         val windowChildren: ChildWindowSnapshot?
     )
 
+    private data class InstagramExpected(
+        val root: AccessibilityNodeInfo,
+        val node: AccessibilityNodeInfo,
+        val generation: Int,
+        val info: EditorInfo
+    )
+
     private fun observeEditor(beforeCount: Int = 64, afterCount: Int = 64,
         postCommit: Boolean = false, requiredPackage: String? = if (BuildConfig.STABLE_OVERLAY_AUTO)
-            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false): Observation? {
+            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false,
+        expectedInstagram: InstagramExpected? = null): Observation? {
         if (startupExperiment == StartupExperiment.RESELECT) destinationCaptureCount++
         observationCode = ObservationCode.NOT_CHECKED
         editorMismatchDetail = "NONE"
@@ -5968,10 +7667,21 @@ class KoScribeService : AccessibilityService() {
             root.packageName?.toString() != requiredPackage ||
             focus.packageName?.toString() != requiredPackage))
             return mismatch("REQUIRED_SESSION_BEFORE_READ")
+        if (expectedInstagram != null) {
+            if (root != expectedInstagram.root || focus != expectedInstagram.node ||
+                method.generation != expectedInstagram.generation ||
+                info !== expectedInstagram.info || !method.currentInputStarted ||
+                !focus.isFocused || !focus.isEditable || focus.isPassword)
+                return refuse(ObservationCode.EXPECTED_SOURCE_CHANGED)
+            if (!focus.isShowingHintText && !focus.text.isNullOrEmpty())
+                return refuse(ObservationCode.EXPECTED_NONEMPTY)
+        }
         val surrounding = try {
             connection.getSurroundingText(beforeCount, afterCount,
                 InputConnection.GET_TEXT_WITH_STYLES)
         } catch (_: Exception) { null } ?: return refuse(ObservationCode.SURROUNDING_UNAVAILABLE)
+        if (expectedInstagram != null && surrounding.text.isNotEmpty())
+            return refuse(ObservationCode.EXPECTED_NONEMPTY)
         if (requiredPackage != null) {
             // The accessor creates new connection wrappers: compare the served session, not wrappers.
             if (!method.currentInputStarted || method.generation != observedGeneration ||
@@ -6059,7 +7769,7 @@ class KoScribeService : AccessibilityService() {
                 info.packageName == "com.koscribe.smoke" &&
                 transaction?.phase == DestinationPhase.OBSERVING &&
                 guard.session(transaction.id)?.target?.packageName == "com.koscribe.smoke") {
-                val expected = transaction.expected
+                val expected = transaction.expected ?: return refuse(ObservationCode.POSTCOMMIT_TARGET_CHANGED)
                 val elapsed = (SystemClock.uptimeMillis() - transaction.commitRequestedUptimeMs)
                     .coerceAtLeast(0L)
                 val contextMatches = surrounding.offset == expected.oldOffset &&
@@ -6122,6 +7832,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyRecovery() {
+        if (InstagramReviewNoWriteMode.enabled) return
+        if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (startupExperiment != StartupExperiment.OFF) return
         val result = recoveryText ?: return
@@ -6129,6 +7841,7 @@ class KoScribeService : AccessibilityService() {
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }
+        if (RelativeEmptyReplayMode.enabled) return
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
         status = "Copied. Clipboard contents were replaced; paste manually after checking the target."
         renderBubble()
@@ -6543,7 +8256,8 @@ class KoScribeService : AccessibilityService() {
             }
             resultDragHandle = dragHandle
             dragRow.addView(dragHandle, LinearLayout.LayoutParams(dp(104), dp(48)))
-            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY)
+            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY &&
+                !(reviewedAttemptedDraftId == resultDraft.id && reviewedTarget(resultDraft)))
                 dragRow.addView(bubbleButton(getString(R.string.result_edit), 0xFFE9F4ED.toInt(), 0xFF245D55.toInt()) {
                     if (currentPanel()) openResultEditor(resultDraft, holder)
                 }.apply { id = R.id.ready_edit; contentDescription = getString(R.string.result_edit_korean) },
@@ -6571,7 +8285,9 @@ class KoScribeService : AccessibilityService() {
                 gravity = Gravity.CENTER_VERTICAL
             }, LinearLayout.LayoutParams(-1, dp(25)))
             body.addView(TextView(this).apply {
-                text = if (resultDraft.phase == UnboundDraftState.Phase.READY)
+                text = if (InstagramReviewNoWriteMode.enabled)
+                    "Read-only observation. Cancel after collecting status."
+                else if (resultDraft.phase == UnboundDraftState.Phase.READY)
                     "Check field and cursor before Insert."
                     else "Insert is unavailable. Use Copy & close or Cancel."
                 textSize = 11f
@@ -6598,17 +8314,22 @@ class KoScribeService : AccessibilityService() {
                         LinearLayout.LayoutParams(-1, 0, 1f))
                 else resultControls.addView(body)
             }
-            if (resultDraft.phase == UnboundDraftState.Phase.READY)
+            if (resultDraft.phase == UnboundDraftState.Phase.READY &&
+                !InstagramReviewNoWriteMode.enabled &&
+                !(reviewedAttemptedDraftId == resultDraft.id && reviewedTarget(resultDraft)))
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
                     Color.WHITE, size = 14f) {
-                    if (!manualResult || currentPanel()) insertDraft(resultDraft.id)
+                    if ((!manualResult && !ReviewedKarrotInsertMode.enabled) || currentPanel())
+                        insertDraft(resultDraft.id)
                 }.apply {
                     id = R.id.ready_insert
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
             val secondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
+            if (!InstagramReviewNoWriteMode.enabled)
+                secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
                 0xFF245D55.toInt(), size = 12f) {
-                if (!manualResult || currentPanel()) copyDraft(resultDraft.id)
+                if ((!manualResult && !ReviewedKarrotInsertMode.enabled) || currentPanel())
+                    copyDraft(resultDraft.id)
             }.apply {
                 id = R.id.ready_copy
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })

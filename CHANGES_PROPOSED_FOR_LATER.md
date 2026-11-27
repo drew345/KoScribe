@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-22 (Asia/Seoul).
+Updated: 2026-11-27 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -52,6 +52,75 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    to background operation, not to the insertion method (see docs/RESEARCH.md).
 
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
+   The November 27 reviewed-Korean experiment passed the normal result panel’s
+   saved-edit, post-write warning and pre-write field-switch tests on the A35.
+   Andrew then saw his own edited Korean appear once in an unsent Karrot DM.
+   An exact read with an end caret preceded a focused-node mismatch by 17 ms.
+   Andrew selected a narrower dismissal rule for the empty Karrot box. A fresh
+   read of the saved Korean and reported end cursor in the original field can
+   close the panel after one write. A field switch before that read completes
+   should retain the warning. The earlier one-write real trial is complete.
+   Andrew subsequently verified that the panel closed when the saved Korean
+   appeared once in Karrot. His next priority is direct manual Insert without
+   retapping the destination after translation. Editing Korean is optional.
+   The fresh no-retap trial passed in an empty Karrot DM. The Korean appeared
+   once, the panel closed and the service confirmed one write. Repeated use
+   across new messages remains untested on the one-use experimental build.
+   [No-retap result](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
+   [Real DM result](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm).
+   [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
+   On November 19 Andrew selected the empty Karrot composer for the next
+   compatibility experiment. The Android 17 port and its five owned
+   tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).
+   One real Karrot DM passed the read-only destination proof on November 20.
+   Three further signed-editor checks passed. Selection and a between-read edit
+   were preserved. An acknowledged request with no visible change left the
+   draft available and stopped after one attempt. [Device record](docs/DEVICE_TESTS.md#november-20--selection-and-between-read-change).
+   Andrew observed the first fixed phrase appear once in a real Karrot DM after
+   one manual Insert. The signed editor has now verified the diagnostic for a
+   known class change. In the second unsent real DM, the phrase appeared once
+   and the focused accessibility node failed its identity check at 62 ms.
+   The signed editor reproduced the same node-identity refusal for both a
+   changed virtual node and a real switch to a lookalike field. The later
+   input-session generation changed only in the switch case. On November 27
+   the paired timing tests showed that Android still reported the original
+   input session at the first mismatch in both cases. In the switch case the
+   new start arrived 37 ms after refusal. Confirming through a replaced node
+   still needs evidence that distinguishes the actual destination at decision time.
+   [Timing measurements](docs/DEVICE_TESTS.md#november-27--input-session-timing-at-the-first-node-mismatch).
+   A separate precommit test on November 27 switched between two empty fields
+   during the final read. The existing node check refused before writing even
+   with the original keyboard session still reported. The unchanged-field
+   control confirmed one write.
+   [Precommit results](docs/DEVICE_TESTS.md#november-27--switching-empty-fields-before-a-karrot-style-insert).
+   Preserve all precommit checks and the one-write limit. [Device record](docs/DEVICE_TESTS.md#november-21--same-editor-and-lookalike-field-after-insert).
+   The November 21 Instagram comment result is recorded below. [Device record](docs/DEVICE_TESTS.md#november-20--first-manual-insertion-in-a-real-karrot-dm).
+   [Device receipt](docs/DEVICE_TESTS.md#november-20--read-only-check-in-a-real-karrot-dm).
+
+   On November 20 Wispr delivered one phrase through the same text-commit
+   operation KoScribe already uses. The signed receiver exposed Karrot-like
+   metadata and SwiftKey served the field. KoScribe subsequently passed its
+   shared destination checks in an untouched empty field with writes disabled.
+   The saved post-clear case blocked earlier. One guarded manual Insert in
+   the untouched signed fixture on Android 17 passed, with exactly one commit
+   and same-session callback confirmation.
+   [Device receipt](docs/DEVICE_TESTS.md#november-20--guarded-manual-insert-in-the-untouched-field).
+   [Decision comparison](docs/DEVICE_TESTS.md#november-20--untouched-empty-field-compared-with-the-recorded-clear).
+   [Wispr observation](docs/DEVICE_TESTS.md#november-20--wispr-in-the-signed-test-editor).
+
+   The no-write comparison found that a fresh read distinguishes a retained
+   character from the cleared fixture, even when the cached caret is zero
+   in both. Adding and clearing a character before the read also produced
+   empty. A future change that would re-enable Insert still needs independent
+   evidence for the intended field and selection after the notification.
+   [Comparison and edit-then-undo control](docs/DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
+   The November 20 test delivered one tap to the blocked empty field, but
+   the post-tap status report timed out. Before a future trial, verify a
+   bounded diagnostic that records callback receipt, same-target validation
+   and observation-window completion independently of the full service dump.
+   [One-tap result](docs/DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).
+
    Andrew reported OpenAI dot as another failing destination on November4; no
    focused-editor diagnosis has yet established its cause. This remains a
    separate follow-up to the selected automatic-flow goal. The
@@ -98,10 +167,13 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    this successful reselect behavior while investigating reliability.
    On November 21 Andrew tested again: direct-message insertion worked, and
    insertion into a comment under someone else’s post failed. The failure stage
-   and the effect of refocusing in this attempt were not measured. A subsequent
-   daily-build check confirmed the workaround: tap the comment field to bring
-   SwiftKey back after English review, then tap Insert once. Andrew saw one
-   copy in the unsent comment (`872b398` on the Android 17 branch).
+   and the effect of refocusing in this attempt were not measured. In a subsequent
+   no-write comparison, the DM remained recognizable after review, while the
+   comment field lacked input focus in both return samples. A deliberate tap
+   restored its empty-field and cursor checks. In a subsequent daily-build trial,
+   Andrew tapped that field to bring SwiftKey back, tapped Insert once, and saw
+   the phrase exactly once in the unsent comment. KoScribe confirmed one commit.
+   [Device record](docs/DEVICE_TESTS.md#november-21--unsent-instagram-comment-after-refocus).
 
    Wispr's public Android documentation says its own insertion can fail and
    then falls back to clipboard. Compare Wispr's actual behavior in Karrot with

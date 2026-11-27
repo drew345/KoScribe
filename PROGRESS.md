@@ -2,21 +2,13 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
-The no-retap Karrot trial passed on the A35 with build `89755438…`. Andrew went straight from translation to Insert in an empty Karrot DM. The Korean appeared once, the large panel closed, and KoScribe logged one write and exact confirmation at 42 ms. The build remains installed with its one-use Karrot allowance spent. The `codex/karrot-android17` worktree holds the trial record.
+## November 27 — Karrot and manual Insert integration
 
-On Karrot candidate `8DCF9241…`, Andrew saw the Korean appear once and the large panel close. The phone confirmed the exact read at 40 ms. A second tap without refocusing reached the spent one-write allowance before KoScribe could read the destination. Andrew also saw Wispr insert without a second field tap. He authorized a fresh trial using the unedited translation and going straight to Insert after review. See the latest entry in the `codex/karrot-android17` worktree’s `docs/DEVICE_TESTS.md`.
+The installed test build at this checkpoint is `89755438…`. In an empty Karrot DM Andrew went straight from the approved translation to Insert. The Korean appeared once, KoScribe confirmed by exact read at 42 ms and the panel closed. The single-use trial is spent. Andrew has requested a daily build with these improvements and per-tap diagnostics. [Karrot device evidence](docs/DEVICE_TESTS.md#november-27--karrot-insert-succeeded-without-a-second-field-tap).
 
-With the preceding experimental build (`7441B1AA…`), Andrew saw his saved Korean edit appear exactly once in an unsent Karrot DM. KoScribe matched the text and end caret at 41 ms. At 58 ms the field's accessibility node failed its identity check, so the result panel stayed open. This consumed that build's one Karrot write.
+The earlier manual branch verified two stable writes, two changed-field refusals and one moved-cursor refusal in the signed editor. Its one Karrot refusal stopped before writing because the node exposed neither focus nor editability. Detailed investigation checkpoints are `e6d3af9` (generic diagnostics) and `97a81cf` (Karrot).
 
-The subsequent precommit pair on `codex/karrot-android17` passed in the owned editor. The unchanged empty field confirmed one write. A switch to an identical empty field during the last read stopped at the changed accessibility node, with zero writes, even while the original keyboard session was still reported. See the device record at `508a2e2`. The preceding experimental manual-diagnostics app and helper are back on the A35.
-
-One subsequent Karrot DM tap on the manual diagnostics branch (A6) refused during initial editor verification. The refreshed node matched the app but reported both focused and editable false. KoScribe made zero new write requests, and Andrew reported the composer stayed empty.
-
-On November 27 five manual Insert tests passed on the A35 in the owned editor. The stable field confirmed one write in each of two controls. Two field switches and one same-field cursor move during the final read were refused with zero writes. The manual diagnostics worktree is `C:/AI/Codex/Worktrees/KoScribe-manual-insert-diagnostics`. Andrew requested leaving its API-free build installed and restoring daily only when he asks.
-
-Andrew subsequently resumed `codex/karrot-android17` for the two signed-editor timing tests. Both still reported the original input session at their first node mismatch (38 ms for the original field and 19 ms for the lookalike switch). Only the switch produced a new input session, at 56 ms, 37 ms too late for that decision. The measured record is `2d52d00` in `C:/AI/Codex/Worktrees/KoScribe-karrot-android17`. The manual-diagnostics build and helper were restored and verified after the comparison.
-
-The [compatibility backlog](CHANGES_PROPOSED_FOR_LATER.md) records the initial November 27 proposal. The November 25 entries below describe the latest daily translation build.
+## Earlier daily builds
 
 ## First-person subjects in 반말, November 25
 

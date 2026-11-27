@@ -63,6 +63,78 @@ require(karrotNoReadProbe != "true" ||
 }
 val reviewSurfaceProbe = providers.gradleProperty("koscribeReviewSurfaceProbe").orElse("OFF").get()
 val stableOverlayAuto = providers.gradleProperty("koscribeStableOverlayAuto").orElse("false").get()
+val relativeEmptyInsert = providers.gradleProperty("koscribeRelativeEmptyInsert").orElse("false").get()
+val karrotReviewedInsert = providers.gradleProperty("koscribeKarrotReviewedInsert").orElse("OFF").get()
+require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT")) {
+    "koscribeKarrotReviewedInsert must be OFF, FIXTURE, or KARROT"
+}
+val relativeEmptyReplay = providers.gradleProperty("koscribeRelativeEmptyReplay").orElse("false").get()
+require(relativeEmptyReplay in setOf("true", "false"))
+val relativeEmptyCompare = providers.gradleProperty("koscribeRelativeEmptyCompare").orElse("false").get()
+require(relativeEmptyCompare in setOf("true", "false"))
+require(relativeEmptyCompare != "true" || relativeEmptyReplay == "true") {
+    "Relative empty comparison requires the no-write relative empty replay"
+}
+val karrotReadOnlyDecision = providers.gradleProperty("koscribeKarrotReadOnlyDecision").orElse("false").get()
+require(karrotReadOnlyDecision in setOf("true", "false")) {
+    "koscribeKarrotReadOnlyDecision must be true or false"
+}
+val karrotManualTrial = providers.gradleProperty("koscribeKarrotManualTrial").orElse("false").get()
+require(karrotManualTrial in setOf("true", "false")) {
+    "koscribeKarrotManualTrial must be true or false"
+}
+val instagramReviewNoWrite = providers.gradleProperty("koscribeInstagramReviewNoWrite").orElse("false").get()
+require(instagramReviewNoWrite in setOf("true", "false")) {
+    "koscribeInstagramReviewNoWrite must be true or false"
+}
+require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    karrotManualTrial == "false" && instagramReviewNoWrite == "false" &&
+    listOf(visualTest, autoInsert, karrotServiceProbe, karrotEmptyConnectionProbe,
+        karrotNoReadProbe).all { it == "false" } &&
+    (karrotReviewedInsert != "FIXTURE" || (speechInput == "false" && translationInput == "false")) &&
+    (karrotReviewedInsert != "KARROT" || (speechInput == "true" && translationInput == "true")))) {
+    "Reviewed Karrot Insert requires isolated secure REVIEW; FIXTURE is API-free and KARROT uses live speech/translation"
+}
+require(instagramReviewNoWrite != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    karrotManualTrial == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Instagram review observation requires API-free REVIEW with every other experiment and destination writer disabled"
+}
+require(karrotManualTrial != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Karrot manual trial requires API-free secure REVIEW with every other experiment disabled"
+}
+require(karrotReadOnlyDecision != "true" || (relativeEmptyReplay == "true" &&
+    relativeEmptyCompare == "false" && startupExperimentArm == "OFF" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Karrot read-only decision requires replay with OFF startup, no comparison, and every writer/other experiment disabled"
+}
+require(relativeEmptyReplay != "true" || (startupExperimentArm == "OFF" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Relative empty replay requires OFF, API-free, and every writer/other experiment disabled"
+}
+require(relativeEmptyInsert in setOf("true", "false"))
+require(relativeEmptyInsert != "true" || (startupExperimentArm == "REVIEW" &&
+    reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+        karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Relative empty insertion requires secure API-free REVIEW with other experiments disabled"
+}
 require(stableOverlayAuto in setOf("true", "false"))
 require(stableOverlayAuto != "true" || (startupExperimentArm == "REVIEW" && reviewSurfaceProbe == "OFF" &&
     listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
@@ -104,6 +176,13 @@ android {
             buildConfigField("boolean", "KARROT_NO_READ_PROBE", karrotNoReadProbe)
             buildConfigField("String", "REVIEW_SURFACE_PROBE", "\"$reviewSurfaceProbe\"")
             buildConfigField("boolean", "STABLE_OVERLAY_AUTO", stableOverlayAuto)
+            buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", relativeEmptyInsert)
+            buildConfigField("String", "KARROT_REVIEWED_INSERT_TARGET", "\"$karrotReviewedInsert\"")
+            buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", relativeEmptyReplay)
+            buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", relativeEmptyCompare)
+            buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", karrotReadOnlyDecision)
+            buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
+            buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", instagramReviewNoWrite)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -116,6 +195,13 @@ android {
             buildConfigField("boolean", "KARROT_NO_READ_PROBE", "false")
             buildConfigField("String", "REVIEW_SURFACE_PROBE", "\"OFF\"")
             buildConfigField("boolean", "STABLE_OVERLAY_AUTO", "false")
+            buildConfigField("boolean", "RELATIVE_EMPTY_INSERT", "false")
+            buildConfigField("String", "KARROT_REVIEWED_INSERT_TARGET", "\"OFF\"")
+            buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", "false")
+            buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", "false")
+            buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", "false")
+            buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
+            buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", "false")
         }
     }
 

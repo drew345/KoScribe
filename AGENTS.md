@@ -15,6 +15,75 @@ recorded scope of the paused work before building, installing or testing.
 
 ## Work authorization and model roles
 
+- On November 20 Andrew separately approved one fresh, unsent Karrot DM trial
+  with the improved postcommit diagnostic. Use the fixed Korean phrase, an
+  untouched empty field he chooses, SwiftKey and one explicit Insert tap.
+  Keep both precommit reads, capture the terminal diagnostic, and restore the
+  daily APK. This trial is complete. Andrew saw the phrase once, KoScribe
+  stopped on a postcommit focused-node mismatch, and the daily APK was
+  restored. Both real insertion claims are consumed.
+
+- On November 20 Andrew approved the next Android 17 experiment, one explicit
+  manual insertion of a fixed phrase in a freshly opened empty Karrot DM of
+  his choice. Use the isolated trial build, SwiftKey and the visible Insert
+  once button. Verify the outcome from KoScribe's code-only receipt and his
+  observation, leave the draft unsent and restore the verified daily build.
+  The single arm is consumed. Andrew saw the phrase once. KoScribe ended
+  uncertain during postcommit verification, and the daily build was restored.
+
+- On November 20 Andrew authorized one read-only check in a freshly opened
+  empty Karrot DM of his choice. He opens the conversation and focuses the
+  untouched composer with SwiftKey selected. After his readiness reply,
+  KoScribe may compare two bounded reads of that focused field, its input
+  session and cursor evidence. Keep writes and sending disabled and inspect
+  no conversation history. The observation passed and the daily build was
+  restored. The one-shot measurement is complete.
+
+- On November 20 Andrew authorized one guarded manual Insert into the
+  freshly opened, untouched signed test editor on Android 17. Use the
+  prepared synthetic result, one explicit Insert with SwiftKey selected,
+  and the existing guarded writer. Verify the destination, caret, commit
+  counts and confirmation, then restore the daily build. After the charging
+  pause, this trial passed and its one Insert authorization was consumed.
+
+- On November 20 Andrew approved comparing KoScribe's decision in a newly
+  opened, untouched empty test editor with the recorded post-clear refusal.
+  Use the signed masked editor with SwiftKey and disable writes. The cleared
+  case already has a saved trace. Restore the daily build afterward.
+
+- On November 20 Andrew selected a receiver-side Wispr comparison in the
+  signed test editor. Andrew dictates one fixed phrase using Wispr with
+  SwiftKey selected. Observe which operations reach that editor and whether
+  the phrase appears. Keep the daily KoScribe app installed. The trial covers
+  only synthetic text in the owned editor.
+
+- On November 20 Andrew authorized one deliberate tap in the signed empty
+  fixture after a late text notification leaves Insert blocked. Compare it
+  with the saved waiting trace. Observe the keyboard selection callback,
+  original field and input session, zero caret and reported composition.
+  A missing callback or changed session is inconclusive. Keep Insert disabled
+  and restore the daily build after this comparison.
+
+- On November 19 Andrew authorized comparing the delayed text-change
+  notification with a real edit after clear in the signed, owned test
+  editor. The comparison may take bounded read-only observations of the
+  focused fixture while SwiftKey is selected. Keep Insert disabled, preserve
+  the existing decision rule, and restore the verified daily APK afterward.
+
+- On 2026-11-19 Andrew authorized an observation-only replay of the cleared
+  field in the owned editor and made the A35 available. Reproduce the fixed
+  type/select/clear sequence with SwiftKey and trace which delivered
+  notification changes Insert readiness. Keep the writer disabled, finish
+  before Insert and restore the November 17 daily APK afterward. The original
+  writer checks and a real Karrot trial are separate scopes.
+
+- On 2026-11-19 Andrew authorized porting the signed, owned-editor Karrot
+  experiment from `dc7f6a0` onto the corrected Android 17 build and preparing
+  the five remaining device checks. Work in `codex/karrot-android17` from
+  `1c20a15`. Use the five-case protocol in docs/INSTRUMENTATION.md after
+  Andrew confirms phone availability. The November 17 live APK is the restore.
+  A real Karrot read or write trial and automatic insertion remain separate.
+
 - On 2026-11-17 Andrew requested investigating and correcting manual Insert
   failing across previously supported apps, including KakaoTalk. This work is
   isolated on `codex/insertion-regression` from accepted MVP checkpoint

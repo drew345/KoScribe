@@ -1,5 +1,259 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Instagram DM and post-comment review return, writes disabled
+
+Use the isolated debug configuration `-PkoscribeStartupArm=REVIEW -PkoscribeInstagramReviewNoWrite=true`. The observer uses the real English review screen and its Confirm English action with a fixed sample. Each surface is identified by the user's choice. Keep SwiftKey selected. Check the installed daily APK and prepare its verified restore before installing the observer in place.
+
+1. Ask the user to focus an already-empty Instagram DM with SwiftKey visible. After confirmation, request `--instagram-observe-dm-arm` through the KoScribe service dump. The arm samples the baseline and opens KoScribe review. Have the user tap **Confirm English** and leave the Instagram field untouched.
+2. Save the code-only `--instagram-observe-status` receipt after `SETTLED`. Compare the baseline with the review Activity stop callback and the delayed return sample. Clear the observer's own result with `--instagram-observe-clear` and verify `IDLE` before changing surfaces.
+3. Repeat with `--instagram-observe-comment-arm` in an already-empty top-level comment composer under a post. After saving the untouched return receipt, ask for one tap in the same field. Request `--instagram-observe-refocus-check` once and save the result. Record missing field identity or a changed destination explicitly.
+4. Verify the actual destination capture and write request counters, clear the diagnostic and restore the daily APK in place. These observations cover initial field recognition. Successful recognition alone does not establish full precommit or postcommit behavior.
+
+## Paired postcommit node-identity check in the signed editor
+
+Use the verified signed relative-insert writer from the November 20 signed-editor test (`identity-writer-signed.apk`, SHA-256 `8BDD9496086A2B77862661FAAA7A2B6AA5214CB2B9DEED06C770FBAA039E4EDA`). Build and sign `:smoke:assembleDebug` from the paired fixture. Verify both signing identities, the helper payload and the daily restore APK before installing in place on the A35 with SwiftKey selected.
+
+Run each `com.koscribe.smoke.RelativeEmptyInsertSmokeTest` method separately through `.KoScribeTestRunner`. Each receives only its listed readiness argument besides the method selector.
+
+| Method | Readiness argument | Intended change after one Insert |
+| --- | --- | --- |
+| `sameServedEditorChangesFocusedNodeAfterOneInsert` | `relativeInsertNodeDriftReady=true` | The same served editor supplies a different focused accessibility node. |
+| `lookalikeFieldTakesFocusAfterOneInsert` | `relativeInsertLookalikeReady=true` | A second real field with matching presentation takes focus. |
+
+Compare the fixture's independent recipient, focus, text, caret and connection observations with KoScribe's first failed check and terminal state. An earlier guard, or missing independent evidence, leaves the node-identity comparison inconclusive. End each case after its single action, retain the code-only receipts, restore the daily APK and remove the signed helper.
+
+## Postcommit field identity in the signed editor
+
+Build the secure REVIEW writer with `-PkoscribeStartupArm=REVIEW -PkoscribeRelativeEmptyInsert=true` and the signed smoke helper. Run `RelativeEmptyInsertSmokeTest#appliedCommitWithPostcommitClassDriftStaysTerminal` with the sole readiness argument `relativeInsertPostcommitMetadataReady=true`. The real Karrot trial flag stays off.
+
+The receiver applies one ordinary text commit, then changes the accessibility class reported by the same focused editor. Compare the receiver's exact saved text, caret and commit counts with the first identity check the writer reports as failed. Only record a diagnostic match when the named property agrees with the independently observed receiver change. Record an earlier failure separately. Restore the daily APK and verify SwiftKey and helper removal.
+
+## One manual, unsent Karrot DM trial
+
+Build the debug app with `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotManualTrial=true`. The trial uses the fixed text **테스트 문구입니다.** (“This is a test phrase”). Prepare the signed APK and the verified daily restore. Check the A35, user 0, selected SwiftKey, installed daily hash and idle service. Install in place and check the trial's code-only IDLE status before asking Andrew to open a conversation.
+
+1. Andrew opens a Karrot DM of his choice and taps its already-empty message field to bring up SwiftKey. If it contains a draft, he can choose another conversation. Leave the field untouched and wait for his readiness reply.
+2. Arm once with the package-targeted, DUMP-protected broadcast `com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM`. This consumes the trial before the app shows its panel. Arming binds the focused field and input session. Only Andrew's tap on **Insert once** can request the write.
+3. Andrew taps **Insert once** once, leaves the message unsent, and reports whether the exact phrase appeared once. Record that observation independently of KoScribe's terminal state, reason, confirmation source and commit-call count. A refusal or uncertain result ends the trial. Use the code-only status or log tag `KoScribeKarrotTrial` for passive verification.
+4. For the diagnostic trial, save the terminal receipt before restoring the daily APK. Read `POSTCOMMIT_FIRST_SITE`, `POSTCOMMIT_FIRST_REASON`, `POSTCOMMIT_FIRST_EVENT` and `POSTCOMMIT_FIRST_MS` alongside `POSTREAD_POLL`, `POSTREAD_IPC` and `POSTREAD_MAIN`. These describe what KoScribe observed through the end of the attempt. Keep the two trials' receipts in separate directories.
+5. Restore the daily APK in place, verify its digest and idle service, and check that SwiftKey remains selected. Leave the draft under Andrew's control.
+
+## Real Karrot DM with writes disabled
+
+Build the debug app with both `-PkoscribeRelativeEmptyReplay=true` and
+`-PkoscribeKarrotReadOnlyDecision=true`. Verify the signed APK and daily
+restore before updating in place. Check the one-shot observer is installed
+and idle before inviting Andrew to choose a conversation. He opens a fresh
+DM with a blank composer and taps the field so SwiftKey appears. If the
+conversation has a draft, he should choose another DM. Wait for his signal
+before issuing the one observation.
+
+Use the package-targeted, DUMP-protected
+`com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE` broadcast. Save
+only its code-only receipt. Observe the focused Karrot field, its input
+session, and at most two styled surrounding-text requests of one character
+on either side. Separate absolute cursor evidence from the selection
+*within* the returned sample. A result with offset -1 has no absolute
+offset of its own. Stop on lost continuity, refusal or timeout. Use the
+status command for passive recovery. Restore the daily app and verify it.
+
+## One guarded manual Insert in a fresh empty field
+
+Use the signed Android 17 REVIEW writer and the signed smoke helper. Select
+only `RelativeEmptyInsertSmokeTest#freshUntouchedEmptyAfterEditedKoreanInsertsOnce`
+with `-e relativeInsertFreshReady true`. The helper saves a fixed edited
+Korean draft in KoScribe, focuses the newly constructed signed destination
+and checks its initial caret. It leaves the destination text and selection
+alone during setup. One action on the result panel's Insert control consumes
+the trial.
+
+Compare the destination's independent evidence (draft, final caret, applied
+commit count and unchanged source) with KoScribe's transaction counts and
+confirmation. Record which event confirmed the write. The historical
+November 6 check specifically observed a selection event without a later
+keyboard callback. Keep that observation separate when reporting a manual
+insert confirmed by a keyboard callback. Restore the verified daily APK
+and remove the helper after collecting the outcome.
+
+## Untouched empty field decision with writes disabled
+
+Use the masked `WisprProbeActivity` from the signed fixture and the debug
+KoScribe observer built with `-PkoscribeRelativeEmptyReplay=true`. Start
+from a newly constructed field, leave it empty and keep SwiftKey selected.
+The baseline for comparison is the November 19 cleared-field trace, rows
+17–19. Reuse that trace without typing and clearing the fixture again.
+
+Check the fixture's private status before and after the observation. Require
+the same new session, masked mode, foreground window, field focus, visible
+SwiftKey, served editor, zero length and a complete trace without an edit.
+The ready marker includes the original zero caret. The product reports its
+own selection evidence, reads and reservation independently.
+
+Once the fixture is ready, use this one-shot request from the Android shell:
+
+```shell
+adb shell am broadcast --user 0 --receiver-foreground -a com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE -p com.koscribe.prototype
+```
+
+Read the terminal `RELATIVE_EMPTY_DECISION_V1` line from the
+`KoScribeDecision` log tag for this observer process. `WOULD_RESERVE` means
+the relative capture, bounded reads and precommit policy passed for the
+focused signed editor. The diagnostic ends there with writes disabled.
+Record a refusal at its stated stage or a failed measurement separately.
+This trial omits the result-panel host, saved draft and dispatch.
+
+## Wispr insertion in the owned editor
+
+The debug smoke APK contains a standalone editor for one spoken phrase,
+“The blue lantern is ready.” Install the signed smoke helper and leave the
+daily KoScribe APK in place. Open the test editor with
+`adb shell am start --user 0 -W -n com.koscribe.smoke/.WisprProbeActivity`.
+The initial field reproduces the incomplete accessibility metadata and
+relative surrounding-text response used by the Karrot fixture. Record the
+field mode. An ordinary field is available if the Wispr bubble cannot target
+the masked one.
+
+Verify readiness from `adb shell run-as com.koscribe.smoke cat files/wispr-probe-status.txt`
+before asking Andrew to dictate. Andrew uses the Wispr bubble and stops
+dictation normally. Leave the resulting draft in the field during collection.
+Read the same session's phrase category and ordered editor callbacks.
+Nested operations can belong to one insertion. A received input-connection
+commit establishes the route into this field. Caller identity and behavior
+inside Karrot require separate evidence. Remove the helper after saving the
+code-only result.
+
+## November 20 single tap after a blocked clear
+
+The waiting baseline is row 17 (zero-caret callback), row 18 (text change),
+and row 19 (matching accessibility selection) in the
+[November 19 comparison](DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+The change was still unresolved 3.111 seconds after clear.
+
+On the signed no-write comparison build, run the isolated method
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedSingleTouchNoWriteReplay`
+with the sole readiness argument `-e relativeEmptyTapReady true`. The runner
+is `com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner` in user 0.
+Confirm the late notification left the same empty field blocked before
+dispatching the single tap. Record the handled touch and the service's
+input-method callback receipt against the same uptime clock. Compare the
+field, input session, selection and reported composition. An accessibility
+selection event alone cannot establish a new input-method callback.
+[Android InputMethod.onUpdateSelection](https://developer.android.com/reference/android/accessibilityservice/InputMethod#onUpdateSelection(int,%20int,%20int,%20int,%20int,%20int))
+
+The authorized tap was delivered. The post-tap status request failed and the
+callback outcome remains inconclusive. The retained log contains the touch
+boundary. [November 20 device result](DEVICE_TESTS.md#november-20--one-tap-in-the-blocked-empty-field).
+
+## Android 17 cleared field and later edit comparison
+
+The signed test editor supplies the
+ground truth about its own edits. KoScribe sees the callbacks, notifications
+and bounded read from the served editor. It classifies the returned state
+without receiving the fixture's expected result.
+
+Use both `-PkoscribeRelativeEmptyReplay=true` and
+`-PkoscribeRelativeEmptyCompare=true`. Run only
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedNoWriteComparison`
+with the single readiness argument `-e relativeEmptyCompareReady true`.
+The user 0 runner is
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner`. The fixture arms
+the comparison only after the masked target has focus. Ordinary replay status
+continues to work without arming a read.
+
+Read the four `COMPARE_PHASE` records and the paired `COMPARE_OUTCOME`
+alongside the JUnit result. A missing status header permits at most two
+additional passive status requests. A duplicate, incomplete trace or
+changed session still fails the run. Restore the verified daily APK and
+remove the helper after testing.
+[Completed comparison](DEVICE_TESTS.md#november-19--cleared-field-compared-with-a-genuine-later-edit).
+
+Compare an empty field after the original clear with a genuine subsequent
+edit which leaves a character in the field and the cursor at zero. Record
+which deliveries actually occurred after the clear callback, whether KoScribe
+could read the same target, and whether any intervening activity made the
+sample ambiguous. A genuine edit followed by a clear before sampling can
+also yield an empty result. A successful state comparison by itself says
+nothing conclusive about the origin of an individual notification.
+
+Android documents that the read can return null, may return less text than
+requested, and leaves the editor and selection intact.
+[AccessibilityInputConnection.getSurroundingText](https://developer.android.com/reference/android/accessibilityservice/InputMethod.AccessibilityInputConnection#getSurroundingText(int,%20int,%20int))
+
+## Android 17 cleared-field notification replay (November 19)
+
+Use the separate debug replay build with `-PkoscribeRelativeEmptyReplay=true`
+and the ordinary startup arm OFF. The test helper and app must share the
+installed KoScribe signing identity. Install the helper first, then update
+KoScribe in place. The helper supplies the fixed sample, selects it and clears
+its own masked editor. SwiftKey remains selected. KoScribe observes delivered
+input callbacks and accessibility notifications, with Insert disabled.
+
+Run the single `com.koscribe.smoke.RelativeEmptyInsertSmokeTest#callbackClearedNoWriteReplay`
+method with `-e relativeEmptyReplayReady true` and the
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner` runner in user 0.
+Read both the replay classification and the JUnit result. A clean run can
+collect usable evidence without reproducing the blocker.
+
+Compare the trace immediately before clear with the zero-caret callback and
+the later samples in that same input session. Identify the first notification
+that changed unresolved from false to true after the callback. An event while
+already unresolved can keep that state, and a later accepted callback can
+clear it. A clean replay is a distinct result. A session change or missing
+callbacks limits what can be attributed to the clear. Package-scoped events
+identify the test app. They cannot by themselves identify the exact emitting
+view. The Android event timestamp describes when the event was sent.
+[AccessibilityEvent.getEventTime](https://developer.android.com/reference/android/view/accessibility/AccessibilityEvent#getEventTime())
+
+Restore the November 17 live APK in place, verify its installed hash and
+normal service settings, and remove only the test helper after the replay.
+This observation is independent of the five insertion acceptance cases below.
+The third A35 replay reproduced the blocker.
+[Recorded sequence and results](DEVICE_TESTS.md#november-19--android-17-cleared-field-notification-replay).
+
+## Android 17 empty-composer experiment (November 19)
+
+Use the test artifacts identified in PROGRESS for `codex/karrot-android17`.
+The product build enables secure REVIEW and only `koscribeRelativeEmptyInsert`.
+It accepts only the same-signed `com.koscribe.smoke` editor. It uses fixed
+review text and the existing manual Insert action. The installed daily app is
+the November 17 Android 17 correction. The restore APK is
+`correction-live-review-verified-signer.apk` with SHA-256
+`A6B10E5F9FDABD0AE8B9C4F07820367048CB2F28A9D0639B7B5E3C47E192F23B`
+in the insertion-regression worktree's `app/build/insertion-regression-20261117/`.
+
+Once Andrew confirms the phone is plugged in, unlocked and available, verify
+the installed product matches that restore, SwiftKey is selected and KoScribe
+is idle. Update in place with the matching signer and install the matching
+test helper for user 0. Keep the live credential and app data intact.
+
+Run the five pending methods individually, in this order. Each takes one
+readiness argument set to `true`. The class prefix is
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest#` and the runner is
+`com.koscribe.smoke/com.koscribe.smoke.KoScribeTestRunner`.
+
+| Method | Sole readiness argument | Expected result |
+| --- | --- | --- |
+| `hiddenSelectedSuffixCannotConfirmApparentExactRelativeRead` | `relativeInsertHiddenSuffixReady` | The fixture appends and selects an extra character. One write, terminal uncertainty, saved result retained. |
+| `callbackClearedEmptyInsertsOnce` | `relativeInsertClearedReady` | After typing and clearing the target, one confirmed insertion of the saved Korean at the expected caret. |
+| `selectedRangeWithNullSelectedTextRefusesBeforeCommit` | `relativeInsertSelectedReady` | Existing selection survives. Zero writes. |
+| `firstReadOrdinaryTargetChangeRefusesBeforeCommit` | `relativeInsertChangedReadReady` | The target changes after the first read. Both fields are preserved. Zero writes. |
+| `acknowledgedWithoutVisibleChangeIsTerminalOneAttempt` | `relativeInsertUncertainReady` | Fixture acknowledges one request and applies zero. Terminal uncertainty and result retained. |
+
+The revised November 19 helper passed the first case and stopped at the
+second case's cleared-field setup, before Insert. Read the
+[device record](DEVICE_TESTS.md#november-19--android-17-hidden-selected-suffix)
+for that run. On November 20 all three remaining cases passed using newly
+constructed signed fixtures. The changed-field check samples the exact preview
+and usable Cancel in the same window for up to two seconds after refusal.
+The cleared-field case remains blocked before Insert. [Device record](DEVICE_TESTS.md#november-20--selection-and-between-read-change).
+
+Read the method's result, counters and fixed outcome code before advancing.
+Stop at the first failure or interruption. At the end restore the verified
+November 17 live APK in place, verify its installed hash and normal flags,
+check SwiftKey and service state, and remove only the test helper.
+The historical sixth method `freshUntouchedEmptyAfterEditedKoreanInsertsOnce`
+passed on November 6 and in a freshly constructed Android 17 editor on November 20. These five checks use only the owned editor.
+
 ## Automatic approval-to-insertion candidate — November4
 
 Use the reviewed secure API-free REVIEW build with AUTO_INSERT=true. Speech,

@@ -2,6 +2,10 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
+## Karrot DM manual Insert, November 27
+
+Andrew tried one manual Insert on the API-free diagnostics build and reported that the composer stayed empty. Tap A6 stopped in the initial observation with `NODE_EDITOR_MISMATCH_FOCUS_NOT_FOCUSED`. The refreshed accessibility node matched the input session's app, with `focused=0` and `editable=0`. KoScribe refused before its first surrounding-text read or final editor check. Captures increased from 5 to 6, write requests stayed at 2, and the result remained ready. This completes the single authorized Karrot tap.
+
 ## Manual Insert diagnostics and recheck, November 27
 
 Andrew authorized per-tap diagnostics and an owned-editor test that switches fields during the precommit read. Work is on the local branch `codex/manual-insert-diagnostics`, starting at `1a0a228`, which includes the November 25 phone build's translation source. Use the API-free manual REVIEW build in the controlled editor. The November 21 Karrot postcommit timing investigation stays paused at `a634e8d` on `codex/karrot-android17`.

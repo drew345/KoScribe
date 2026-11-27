@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Trace one manual Insert in a Karrot DM
+
+Andrew reported the composer stayed empty. Receipt A6 recorded `STAGE=INITIAL`, `INITIAL=NODE_EDITOR_MISMATCH_FOCUS_NOT_FOCUSED`, `FINAL=NOT_RUN`, `COMMIT=NO` and `OUTCOME=REFUSED`. The service recorded `FOCUS_FOCUSED_0_EDITABLE_0_PACKAGE_1`. The write-request count stayed at two from the owned controls. The draft remained ready when checked.
+
 ## 2026-11-27 — Verify manual Insert diagnostics and editor rechecks
 
 Created `codex/manual-insert-diagnostics` from main with the November 25 translation source. Each manual tap now records the first failed check and whether a write was requested. The served session and refreshed field are rechecked after each precommit read. Independent review passed, both the sample and daily configurations passed all 168 unit tests, and app and helper lint completed with zero errors.

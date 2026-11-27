@@ -64,6 +64,7 @@ class KoScribeService : AccessibilityService() {
         private const val KARROT_READ_ONLY_TAG = "KoScribeKarrotDecision"
         private const val KARROT_TRIAL_ACTION = "com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM"
         private const val KARROT_TRIAL_TAG = "KoScribeKarrotTrial"
+        private val reviewedKarrotDispatchClaimed = AtomicBoolean(false)
         private var instance = WeakReference<KoScribeService>(null)
         fun active(): KoScribeService? = instance.get()
     }
@@ -268,6 +269,70 @@ class KoScribeService : AccessibilityService() {
     }
     private val karrotProbeBusy = AtomicBoolean(false)
     private val relativeEmptyEvidence = RelativeEmptyPolicy.Evidence()
+    private var reviewedMutatedGeneration = -1
+    private var reviewedAttemptedDraftId: String? = null
+    @Volatile private var reviewedState = "IDLE"
+    @Volatile private var reviewedReason = "NONE"
+    @Volatile private var reviewedStage = "NONE"
+    @Volatile private var reviewedCaptures = 0
+    @Volatile private var reviewedCommitRequests = 0
+    @Volatile private var reviewedConfirmed = 0
+    @Volatile private var reviewedUncertain = 0
+    @Volatile private var reviewedCopyRequests = 0
+    @Volatile private var reviewedFirstSite = "NONE"
+    @Volatile private var reviewedFirstReason = "NONE"
+    @Volatile private var reviewedSecondRead = "NOT_REACHED"
+    @Volatile private var reviewedDispatch = "NONE"
+    @Volatile private var reviewedConfirmation = "NONE"
+    private var reviewedReadAttempted = false
+    private fun reviewedStatus(): String =
+        "KARROT_REVIEWED_INSERT_V1 MODE=${BuildConfig.KARROT_REVIEWED_INSERT_TARGET}" +
+            " STATE=$reviewedState STAGE=$reviewedStage REASON=$reviewedReason" +
+            " SECOND_READ=$reviewedSecondRead DISPATCH=$reviewedDispatch" +
+            " CONFIRMATION=$reviewedConfirmation" +
+            " CAPTURES=$reviewedCaptures COMMIT_REQUESTS=$reviewedCommitRequests" +
+            " CONFIRMED=$reviewedConfirmed UNCERTAIN=$reviewedUncertain" +
+            " COPY_REQUESTS=$reviewedCopyRequests" +
+            " ${relativeEmptyInsert.readCounts()}" +
+            " FIRST_SITE=$reviewedFirstSite FIRST_REASON=$reviewedFirstReason" +
+            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.karrot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
+
+    private fun reviewedReady(): Boolean {
+        if (!ReviewedKarrotInsertMode.enabled || !serviceConnected || Build.VERSION.SDK_INT != 37 ||
+            Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID) ||
+            !karrotEmptyDeviceReady() || !karrotDecisionSwiftKey() || !karrotTrialKeyboardShown())
+            return false
+        val method = inputMethod as? TrackingInputMethod ?: return false
+        val info = method.currentInputEditorInfo ?: return false
+        return method.currentInputStarted && ReviewedKarrotInsertMode.select(info.packageName) &&
+            method.generation != reviewedMutatedGeneration &&
+            RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())
+    }
+    private fun reviewedTarget(draft: UnboundDraftState.Draft): Boolean =
+        ReviewedKarrotInsertMode.routes(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
+            BuildConfig.DEBUG,
+            (inputMethod as? TrackingInputMethod)?.currentInputEditorInfo?.packageName,
+            draft.mode)
+    private fun reviewedRefuse(reason: String, stage: String) {
+        if (reviewedReadAttempted) {
+            reviewedFirstSite = relativeEmptyInsert.firstPrecommitSite
+            reviewedFirstReason = relativeEmptyInsert.firstPrecommitReason
+        }
+        reviewedState = "REFUSED"
+        reviewedReason = reason
+        reviewedStage = stage
+        reviewedConfirmation = "REFUSED"
+        commitConfirmation = "REFUSED"
+        experimentPhase = "REVIEW_READY"
+        note("REVIEWED_INSERT_REFUSED_$reason")
+        status = "Could not verify a safe destination. Use Copy & close."
+        compactResultNotice = status
+        refreshIdleBubble(forceRender = true)
+    }
+    private fun relativeWriterEnabled(): Boolean = RelativeEmptyInsertMode.enabled ||
+        ReviewedKarrotInsertMode.enabled
+    private fun relativeWriterTarget(): String = ReviewedKarrotInsertMode.target ?:
+        RelativeEmptyInsertMode.PACKAGE
     private fun replayFixtureSigned(): Boolean =
         Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) && runCatching {
         packageManager.checkSignatures(packageName, RelativeEmptyInsertMode.PACKAGE) ==
@@ -293,12 +358,14 @@ class KoScribeService : AccessibilityService() {
             if (method?.currentInputStarted == true && info != null && connection != null)
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
         }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
+            targetPackage = relativeWriterTarget(),
+            requireSignature = !ReviewedKarrotInsertMode.karrot,
             session = {
                 (inputMethod as? TrackingInputMethod)?.let { method ->
                     RelativeEmptyInsert.SessionSnapshot(method.generation,
                         method.currentInputStarted, method.currentInputEditorInfo)
                 }
-            })
+            }, reviewedMode = ReviewedKarrotInsertMode.enabled)
     }
     private val karrotTrialInsert by lazy {
         RelativeEmptyInsert(this, input = {
@@ -1068,7 +1135,8 @@ class KoScribeService : AccessibilityService() {
         var phase: DestinationPhase = DestinationPhase.PRECOMMIT,
         var commitRequestedUptimeMs: Long = 0L,
         var stablePrecommitTrace: StablePrecommitTrace? = null,
-        val relative: RelativeEmptyInsert.Frame? = null
+        val relative: RelativeEmptyInsert.Frame? = null,
+        val reviewed: Boolean = false
     ) {
         init { require((expected != null) != (relative != null)) }
     }
@@ -2942,6 +3010,7 @@ class KoScribeService : AccessibilityService() {
             "Visual test enabled: ${BuildConfig.VISUAL_TEST}\n" +
             "Relative empty insertion: ${BuildConfig.RELATIVE_EMPTY_INSERT}\n" +
             relativeEmptyInsert.status() + "\n" +
+            reviewedStatus() + "\n" +
             "Speech input enabled: ${BuildConfig.SPEECH_INPUT}\n" +
             "Translation input enabled: ${BuildConfig.TRANSLATION_INPUT}\n" +
             "Original intent phase: ${autoDestination?.policy?.phase?.name ?: stableSession?.phase ?: autoLastPhase}\n" +
@@ -3045,6 +3114,10 @@ class KoScribeService : AccessibilityService() {
         }
         if (args.size == 1 && args[0] == "--relative-empty-insert-status") {
             writer.println(relativeEmptyInsert.status())
+            return
+        }
+        if (args.size == 1 && args[0] == "--karrot-reviewed-insert-status") {
+            writer.println(reviewedStatus())
             return
         }
         if (args.size == 1 && args[0] == "--karrot-editor-probe-metadata-once") {
@@ -4023,7 +4096,7 @@ class KoScribeService : AccessibilityService() {
         private val composition = CompositionEvidence()
 
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
-            val relativeCallbackAt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
+            val relativeCallbackAt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
             if (KarrotManualTrialMode.enabled) {
                 karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_STARTED") }
                 generation++
@@ -4081,10 +4154,10 @@ class KoScribeService : AccessibilityService() {
                 val beforeGeneration = generation
                 generation++
                 composition.reset()
-                if (RelativeEmptyInsertMode.enabled) {
+                if (relativeWriterEnabled()) {
                     relativeEmptyInsert.inputStarted(beforeGeneration, generation, attribute,
                         restarting, relativeCallbackAt)
-                    if (attribute.packageName == RelativeEmptyInsertMode.PACKAGE && safeInputType(attribute.inputType))
+                    if (attribute.packageName == relativeWriterTarget() && safeInputType(attribute.inputType))
                         relativeEmptyEvidence.start(generation, attribute.initialSelStart, attribute.initialSelEnd)
                     else relativeEmptyEvidence.clear()
                 }
@@ -4108,7 +4181,7 @@ class KoScribeService : AccessibilityService() {
         }
 
         override fun onFinishInput() {
-            val relativeCallbackAt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
+            val relativeCallbackAt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
             if (KarrotManualTrialMode.enabled) {
                 karrotTrialSession?.let { karrotTrialFinish(it, "REFUSED", "INPUT_FINISHED") }
                 relativeEmptyEvidence.clear()
@@ -4127,7 +4200,7 @@ class KoScribeService : AccessibilityService() {
                 relativeEmptyReplay.finish()
                 return
             }
-            if (RelativeEmptyInsertMode.enabled) {
+            if (relativeWriterEnabled()) {
                 relativeEmptyInsert.inputFinished(generation, relativeCallbackAt)
                 relativeEmptyEvidence.clear()
             }
@@ -4219,7 +4292,7 @@ class KoScribeService : AccessibilityService() {
                         candidatesStart, candidatesEnd)
                 return
             }
-            if (RelativeEmptyInsertMode.enabled) {
+            if (relativeWriterEnabled()) {
                 relativeEmptyEvidence.update(generation, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
                 freshDestination?.takeIf { it.relative != null }?.let {
                     if (!it.relative!!.proof.selectionChanged(relativeEmptyEvidence.current())) {
@@ -4609,10 +4682,14 @@ class KoScribeService : AccessibilityService() {
             }
             return
         }
-        val relativeEventReceipt = if (RelativeEmptyInsertMode.enabled) SystemClock.uptimeMillis() else 0L
-        if (RelativeEmptyInsertMode.enabled && event.packageName?.toString() == RelativeEmptyInsertMode.PACKAGE) {
+        val relativeEventReceipt = if (relativeWriterEnabled()) SystemClock.uptimeMillis() else 0L
+        if (relativeWriterEnabled() && event.packageName?.toString() == relativeWriterTarget()) {
             when (event.eventType) {
-                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                    relativeEmptyEvidence.textChanged()
+                    if (ReviewedKarrotInsertMode.enabled)
+                        reviewedMutatedGeneration = (inputMethod as? TrackingInputMethod)?.generation ?: -1
+                }
                 AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
                     relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
             }
@@ -4674,7 +4751,7 @@ class KoScribeService : AccessibilityService() {
             }
             val destination = freshDestination
             val target = destination?.let { guard.session(it.id)?.target }
-            val targetPackage = target?.packageName ?: destination?.relative?.let { RelativeEmptyInsertMode.PACKAGE }
+            val targetPackage = target?.packageName ?: destination?.relative?.let { relativeWriterTarget() }
             val targetWindow = target?.windowId ?: destination?.relative?.window
             if (destination?.phase == DestinationPhase.OBSERVING &&
                 (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
@@ -6374,6 +6451,19 @@ class KoScribeService : AccessibilityService() {
 
     private fun endDraft(id: String, reason: String, completed: Boolean = false) {
         if (!unboundDraft.end(id)) return
+        if (reviewedAttemptedDraftId == id && reviewedState in setOf("TAPPED", "CAPTURED", "ATTEMPTED")) {
+            if (freshDestination?.takeIf { it.draftId == id && it.reviewed }?.phase ==
+                DestinationPhase.OBSERVING) {
+                reviewedState = "UNCERTAIN"
+                reviewedStage = "POSTCOMMIT"
+                reviewedReason = "DRAFT_ENDED_DURING_CONFIRMATION"
+                reviewedConfirmation = "UNCERTAIN"
+                reviewedUncertain++
+            } else {
+                reviewedState = "CANCELLED"
+                reviewedReason = "DRAFT_ENDED_BEFORE_DISPATCH"
+            }
+        }
         if (InstagramReviewNoWriteMode.enabled && instagramObserver.draftId() == id)
             instagramObserver.ended(reason)
         if (autoFallbackDraftId == id) autoFallbackDraftId = null
@@ -6410,6 +6500,7 @@ class KoScribeService : AccessibilityService() {
         if (autoForDraft(id) != null)
             clearAutoIntent("MANUAL_COPY_SELECTED", renderReady = false)
         val result = draft.result ?: return
+        if (ReviewedKarrotInsertMode.enabled && reviewedAttemptedDraftId == id) reviewedCopyRequests++
         val clip = ClipData.newPlainText("KoScribe sample", result)
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -6560,6 +6651,21 @@ class KoScribeService : AccessibilityService() {
         if (startupExperiment != StartupExperiment.REVIEW || draft.id != draftId ||
             draft.phase != UnboundDraftState.Phase.READY || draftReviewOwner != null ||
             freshDestination != null) return
+        val reviewedTap = automatic == null && reviewedTarget(draft)
+        if (reviewedTap) {
+            reviewedState = "TAPPED"
+            reviewedStage = "TAP"
+            reviewedReason = "NONE"
+            reviewedFirstSite = "NONE"
+            reviewedFirstReason = "NONE"
+            reviewedSecondRead = "NOT_REACHED"
+            reviewedDispatch = "NONE"
+            reviewedConfirmation = "NONE"
+            reviewedReadAttempted = false
+            if (reviewedAttemptedDraftId == draftId)
+                return reviewedRefuse("DRAFT_ALREADY_ATTEMPTED", "TAP")
+            reviewedAttemptedDraftId = draftId
+        }
         if (automatic != null && (!originalCanWrite(automatic) ||
                 automatic.draftId != draftId ||
                 automatic.policy.phase != OriginalDestinationIntent.Phase.RETURNING)) {
@@ -6568,18 +6674,43 @@ class KoScribeService : AccessibilityService() {
         }
         val result = draft.result ?: return
         if (result.any { it == '\n' || it == '\r' })
-            return if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
+            return if (reviewedTap) reviewedRefuse("RESULT_NOT_SINGLE_LINE", "TAP")
+                else if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
                 else finishOriginal(automatic, "RESULT_NOT_SINGLE_LINE")
         val host = bubble?.takeIf { it.isAttachedToWindow && it.isShown && it.isEnabled }
-        if (host == null) return if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
+        if (host == null) return if (reviewedTap) reviewedRefuse("BUBBLE_UNAVAILABLE", "TAP")
+            else if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
             else finishOriginal(automatic, "AUTO_HOST_UNAVAILABLE")
         host.findViewById<Button>(R.id.ready_insert)?.isEnabled = false
         host.findViewById<Button>(R.id.ready_copy)?.isEnabled = false
         val token = host.windowToken
         val hostWindowId = runCatching { host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
         if (token == null || hostWindowId < 0)
-            return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
+            return if (reviewedTap) reviewedRefuse("BUBBLE_UNVERIFIED", "TAP")
+                else if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
                 else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
+
+        if (reviewedTap) {
+            if (!reviewedReady()) return reviewedRefuse("REVIEWED_NOT_READY", "CAPTURE")
+            if (ReviewedKarrotInsertMode.karrot &&
+                (reviewedKarrotDispatchClaimed.get() ||
+                    !ReviewedKarrotInsertMode.liveCampaignAvailable(this)))
+                return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "CAPTURE")
+            destinationCaptureCount++
+            reviewedCaptures++
+            reviewedStage = "INITIAL_READ"
+            reviewedReadAttempted = true
+            val frame = relativeEmptyInsert.capture(result)
+                ?: return reviewedRefuse(relativeEmptyInsert.lastCaptureFailure, "INITIAL_READ")
+            reviewedState = "CAPTURED"
+            reviewedReason = "NONE"
+            val transaction = FreshDestination(draftId, frame.proof.id, frame.node, frame.root,
+                frame.input.generation, null, host, token, hostWindowId,
+                relative = frame, reviewed = true)
+            freshDestination = transaction
+            main.post { commitFreshDestination(transaction, result) }
+            return
+        }
 
         if (RelativeEmptyInsertMode.enabled) {
             if (automatic != null) return finishOriginal(automatic, "RELATIVE_MANUAL_ONLY")
@@ -6649,21 +6780,32 @@ class KoScribeService : AccessibilityService() {
                     it.result == result
             } == null) return
         transaction.relative?.let { frame ->
-            val hostBeforeRead = sameFreshHost(transaction)
+            val readyBeforeRead = !transaction.reviewed || reviewedReady()
+            val hostBeforeRead = readyBeforeRead && (if (transaction.reviewed)
+                reviewedHost(transaction, result) else sameFreshHost(transaction))
+            if (transaction.reviewed) reviewedStage = "FINAL_PRECOMMIT"
             val second = if (hostBeforeRead) relativeEmptyInsert.read(frame, 1, 1, precommit = true) else null
-            val hostAfterRead = sameFreshHost(transaction)
+            if (transaction.reviewed && hostBeforeRead)
+                reviewedSecondRead = if (second == null) "REFUSED" else "SAMPLE_READY"
+            val readyAfterRead = !transaction.reviewed || reviewedReady()
+            val hostAfterRead = readyAfterRead && (if (transaction.reviewed)
+                reviewedHost(transaction, result) else sameFreshHost(transaction))
             val reserved = hostAfterRead && frame.proof.reserve(relativeEmptyEvidence.current(), second,
                 SystemClock.uptimeMillis())
             if (!reserved) {
                 relativeEmptyInsert.notePrecommitDecision(frame, "SERVICE_PRECOMMIT", when {
+                    !readyBeforeRead -> "REVIEWED_NOT_READY_BEFORE_READ"
                     !hostBeforeRead -> "HOST_BEFORE_READ"
+                    !readyAfterRead -> "REVIEWED_NOT_READY_AFTER_READ"
                     !hostAfterRead -> "HOST_AFTER_READ"
                     else -> "PROOF_RESERVE"
                 })
                 endFreshProof(transaction)
                 freshDestination = null
                 relativeEmptyInsert.record("REFUSED", "PRECOMMIT", frame)
-                return refuseFreshInsertion("RELATIVE_PRECOMMIT_REFUSED")
+                return if (transaction.reviewed)
+                    reviewedRefuse("RELATIVE_PRECOMMIT_REFUSED", "FINAL_PRECOMMIT")
+                    else refuseFreshInsertion("RELATIVE_PRECOMMIT_REFUSED")
             }
             requestFreshCommit(transaction, result, frame.input.connection)
             return
@@ -6728,7 +6870,30 @@ class KoScribeService : AccessibilityService() {
             }
             endFreshProof(transaction)
             if (freshDestination === transaction) freshDestination = null
-            return refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED")
+            return if (transaction.reviewed)
+                reviewedRefuse("COMMIT_PRECONDITION_CHANGED", "DISPATCH")
+                else refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED")
+        }
+        if (transaction.reviewed && ReviewedKarrotInsertMode.karrot &&
+            (!reviewedKarrotDispatchClaimed.compareAndSet(false, true) ||
+                !ReviewedKarrotInsertMode.claimLiveDispatch(this))) {
+            endFreshProof(transaction)
+            freshDestination = null
+            return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "DISPATCH")
+        }
+        if (transaction.reviewed && (!reviewedReady() || !reviewedHost(transaction, result) ||
+                transaction.relative?.let {
+                    runCatching { relativeEmptyInsert.stable(it, site = "SERVICE_COMMIT_AFTER_CLAIM") }
+                        .getOrDefault(false)
+                } != true)) {
+            transaction.relative?.let {
+                relativeEmptyInsert.notePrecommitDecision(it, "SERVICE_COMMIT_AFTER_CLAIM",
+                    "REVIEWED_TARGET_CHANGED")
+                relativeEmptyInsert.record("REFUSED", "AFTER_CLAIM", it)
+            }
+            endFreshProof(transaction)
+            freshDestination = null
+            return reviewedRefuse("REVIEWED_TARGET_CHANGED", "DISPATCH")
         }
         // The guard has consumed the attempt before any editor IPC. No later tap can
         // get another Insert for this draft, even if the IPC throws or proves nothing.
@@ -6740,7 +6905,8 @@ class KoScribeService : AccessibilityService() {
             freshDestination = null
             resetFreshComposition()
             releaseOwnHostLease("DRAFT_CHANGED")
-            return refuseFreshInsertion("DRAFT_CHANGED")
+            return if (transaction.reviewed) reviewedRefuse("DRAFT_CHANGED", "DISPATCH")
+                else refuseFreshInsertion("DRAFT_CHANGED")
         }
         transaction.phase = DestinationPhase.OBSERVING
         commitConfirmation = "PENDING"
@@ -6754,6 +6920,13 @@ class KoScribeService : AccessibilityService() {
                 return finishUncertain(transaction, "RELATIVE_COMMIT_DEADLINE")
             transaction.relative?.let { relativeEmptyInsert.noteCommitDispatch(it, transaction.commitRequestedUptimeMs) }
             commitRequestCount++
+            if (transaction.reviewed) {
+                reviewedCommitRequests++
+                reviewedState = "ATTEMPTED"
+                reviewedStage = "DISPATCH"
+                reviewedReason = "COMMIT_REQUESTED"
+                reviewedDispatch = "REQUESTED"
+            }
             note("FRESH_COMMIT_REQUESTED_ONCE")
             if (RelativeEmptyReplayMode.enabled) return
             if (InstagramReviewNoWriteMode.enabled) return
@@ -6771,6 +6944,12 @@ class KoScribeService : AccessibilityService() {
             transaction.host.windowToken == transaction.hostToken &&
             runCatching { transaction.host.createAccessibilityNodeInfo().windowId }
                 .getOrDefault(-1) == transaction.hostWindowId
+
+    private fun reviewedHost(transaction: FreshDestination, result: String): Boolean =
+        sameFreshHost(transaction) && transaction.host.isShown && transaction.host.isEnabled &&
+            resultEdit == null && draftReviewOwner == null &&
+            unboundDraft.current()?.let { it.id == transaction.draftId &&
+                it.phase == UnboundDraftState.Phase.READY && it.result == result } == true
 
     private fun sameFreshTarget(transaction: FreshDestination, observed: Observation): Boolean =
         sameFreshHost(transaction) && observed.node == transaction.node &&
@@ -6854,6 +7033,13 @@ class KoScribeService : AccessibilityService() {
         when (frame.proof.verdict(relativeEmptyEvidence.current(), observed, SystemClock.uptimeMillis(), readWitness)) {
                 RelativeEmptyPolicy.Verdict.CONFIRMED -> {
                     relativeEmptyInsert.record("CONFIRMED", "EXACT_RELATIVE_AND_${frame.proof.confirmationSource}", frame)
+                    if (transaction.reviewed) {
+                        reviewedState = "CONFIRMED"
+                        reviewedStage = "POSTCOMMIT"
+                        reviewedReason = "EXACT_RELATIVE"
+                        reviewedConfirmation = "CONFIRMED"
+                        reviewedConfirmed++
+                    }
                     endFreshProof(transaction)
                     freshDestination = null
                     commitConfirmation = "CONFIRMED"
@@ -6869,6 +7055,13 @@ class KoScribeService : AccessibilityService() {
 
     private fun finishUncertain(transaction: FreshDestination, code: String) {
         if (freshDestination !== transaction) return
+        if (transaction.reviewed) {
+            reviewedState = "UNCERTAIN"
+            reviewedStage = "POSTCOMMIT"
+            reviewedReason = code
+            reviewedConfirmation = "UNCERTAIN"
+            reviewedUncertain++
+        }
         transaction.relative?.let { relativeEmptyInsert.record("UNCERTAIN", code, it) }
         val original = guard.session(transaction.id)?.target
         val probeKind = when (observationCode) {
@@ -6892,8 +7085,10 @@ class KoScribeService : AccessibilityService() {
         commitConfirmation = "UNCERTAIN"
         experimentPhase = "REVIEW_UNCERTAIN"
         note("FRESH_COMMIT_UNCERTAIN_$code")
-        status = "Insertion could not be confirmed. Check the field before Copy or manual paste."
-        compactResultNotice = "Insertion unconfirmed. Check the field before Copy or manual paste."
+        status = if (transaction.reviewed) "Check the message box before pasting."
+            else "Insertion could not be confirmed. Check the field before Copy or manual paste."
+        compactResultNotice = if (transaction.reviewed) "Check the message box before pasting."
+            else "Insertion unconfirmed. Check the field before Copy or manual paste."
         refreshIdleBubble(forceRender = true)
         if (probe != null) beginPostCommitProbe(probe)
     }
@@ -8040,7 +8235,8 @@ class KoScribeService : AccessibilityService() {
             }
             resultDragHandle = dragHandle
             dragRow.addView(dragHandle, LinearLayout.LayoutParams(dp(104), dp(48)))
-            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY)
+            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY &&
+                !(reviewedAttemptedDraftId == resultDraft.id && reviewedTarget(resultDraft)))
                 dragRow.addView(bubbleButton(getString(R.string.result_edit), 0xFFE9F4ED.toInt(), 0xFF245D55.toInt()) {
                     if (currentPanel()) openResultEditor(resultDraft, holder)
                 }.apply { id = R.id.ready_edit; contentDescription = getString(R.string.result_edit_korean) },
@@ -8098,10 +8294,12 @@ class KoScribeService : AccessibilityService() {
                 else resultControls.addView(body)
             }
             if (resultDraft.phase == UnboundDraftState.Phase.READY &&
-                !InstagramReviewNoWriteMode.enabled)
+                !InstagramReviewNoWriteMode.enabled &&
+                !(reviewedAttemptedDraftId == resultDraft.id && reviewedTarget(resultDraft)))
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
                     Color.WHITE, size = 14f) {
-                    if (!manualResult || currentPanel()) insertDraft(resultDraft.id)
+                    if ((!manualResult && !ReviewedKarrotInsertMode.enabled) || currentPanel())
+                        insertDraft(resultDraft.id)
                 }.apply {
                     id = R.id.ready_insert
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
@@ -8109,7 +8307,8 @@ class KoScribeService : AccessibilityService() {
             if (!InstagramReviewNoWriteMode.enabled)
                 secondaryRow.addView(bubbleButton("Copy & close", 0xFFE9F4ED.toInt(),
                 0xFF245D55.toInt(), size = 12f) {
-                if (!manualResult || currentPanel()) copyDraft(resultDraft.id)
+                if ((!manualResult && !ReviewedKarrotInsertMode.enabled) || currentPanel())
+                    copyDraft(resultDraft.id)
             }.apply {
                 id = R.id.ready_copy
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })

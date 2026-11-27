@@ -49,6 +49,7 @@ class RelativeEmptyInsertSmokeTest {
         "relativeInsertPostcommitMetadataReady",
         "relativeInsertNodeDriftReady", "relativeInsertLookalikeReady",
         "relativeInsertPrecommitStableReady", "relativeInsertPrecommitSwitchReady",
+        "reviewedStableReady", "reviewedNodeDriftReady", "reviewedPrecommitSwitchReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -142,7 +143,8 @@ class RelativeEmptyInsertSmokeTest {
         val cancelPresent: Boolean, val cancelUsable: Boolean, val insertPresent: Boolean,
         val insertEnabled: Boolean, val insertUsable: Boolean,
         val editPresent: Boolean, val editEnabled: Boolean, val editUsable: Boolean,
-        val copyPresent: Boolean, val copyUsable: Boolean, val windowMatch: Boolean) {
+        val copyPresent: Boolean, val copyUsable: Boolean, val windowMatch: Boolean,
+        val warningExact: Boolean) {
         val retained: Boolean get() = previewPresent && previewEqual && cancelPresent &&
             cancelUsable && !insertPresent && !editPresent && windowMatch
         val retainedAfterRefusal: Boolean get() = previewPresent && previewVisible && previewEqual &&
@@ -157,7 +159,7 @@ class RelativeEmptyInsertSmokeTest {
                 "_EDIT_${bit(editPresent)}_ENABLED_${bit(editEnabled)}" +
                 "_USABLE_${bit(editUsable)}" +
                 "_COPY_${bit(copyPresent)}_USABLE_${bit(copyUsable)}" +
-                "_WINDOW_MATCH_${bit(windowMatch)}"
+                "_WINDOW_MATCH_${bit(windowMatch)}_WARNING_EXACT_${bit(warningExact)}"
         }
     }
 
@@ -180,7 +182,11 @@ class RelativeEmptyInsertSmokeTest {
             "relativeInsertPrecommitStableReady" to
                 "unchangedMaskedEmptyEditorInsertsOnce",
             "relativeInsertPrecommitSwitchReady" to
-                "secondPrecommitReadReturnsStaleAAfterLookalikeFocusSwitch")) {
+                "secondPrecommitReadReturnsStaleAAfterLookalikeFocusSwitch",
+            "reviewedStableReady" to "reviewedStableEditedResultInsertsOnce",
+            "reviewedNodeDriftReady" to "reviewedNodeReplacementAfterOneWriteStaysUncertain",
+            "reviewedPrecommitSwitchReady" to
+                "reviewedLookalikeSwitchBeforeCommitWritesNothing")) {
             if (args.getString(flag) == "true")
                 assertTrue("NODE_PAIR_REQUIRES_SOLE_METHOD_$flag",
                     args.getString("class") ==
@@ -205,8 +211,17 @@ class RelativeEmptyInsertSmokeTest {
             return
         }
         val lines = diagnostics()
+        val reviewedCase = listOf("reviewedStableReady", "reviewedNodeDriftReady",
+            "reviewedPrecommitSwitchReady").any { args.getString(it) == "true" }
         assertTrue("WRONG_RELATIVE_INSERT_ARM", field(lines, "Experiment arm") == "REVIEW" &&
-            field(lines, "Relative empty insertion") == "true")
+            field(lines, "Relative empty insertion") ==
+                (if (reviewedCase) "false" else "true"))
+        if (reviewedCase) {
+            val reviewedStatus = reviewed()
+            assertTrue("WRONG_REVIEWED_INSERT_SCOPE",
+                reviewedStatus.word("MODE") == "FIXTURE" &&
+                    reviewedStatus.word("SCOPE") == "SIGNED_FIXTURE")
+        }
         assertTrue("OTHER_EXPERIMENT_ENABLED", listOf("Visual test enabled",
             "Auto insert enabled",
             "Stable overlay auto enabled", "Speech input enabled", "Translation input enabled",
@@ -223,7 +238,8 @@ class RelativeEmptyInsertSmokeTest {
         ui.serviceInfo = info
         assertTrue("UNCLEAN_INITIAL_SESSION", ownSessionClean())
         assertTrue("RELATIVE_STATUS_SCOPE_CHANGED", relative().let {
-            it.word("SCOPE") == "SIGNED_FIXTURE_ONLY" && it.word("STATE") in setOf(
+            it.word("SCOPE") == (if (reviewedCase) "SIGNED_FIXTURE_REVIEWED" else
+                "SIGNED_FIXTURE_ONLY") && it.word("STATE") in setOf(
                 "IDLE", "REFUSED", "CONFIRMED", "UNCERTAIN")
         })
     }
@@ -1182,9 +1198,26 @@ class RelativeEmptyInsertSmokeTest {
         comparePrecommitRead("PRECOMMIT_SWITCH")
     }
 
+    @Test fun reviewedStableEditedResultInsertsOnce() {
+        only("reviewedStableReady")
+        comparePrecommitRead("PRECOMMIT_STABLE", reviewedMode = true)
+    }
+
+    @Test fun reviewedLookalikeSwitchBeforeCommitWritesNothing() {
+        only("reviewedPrecommitSwitchReady")
+        comparePrecommitRead("PRECOMMIT_SWITCH", reviewedMode = true)
+    }
+
+    @Test fun reviewedNodeReplacementAfterOneWriteStaysUncertain() {
+        only("reviewedNodeDriftReady")
+        comparePostcommitNodePair("NODE_DRIFT", reviewedMode = true)
+    }
+
     /** Fresh signed editors, one explicit Insert, and no fixture-simulated service callback. */
-    private fun comparePrecommitRead(mode: String) {
+    private fun comparePrecommitRead(mode: String, reviewedMode: Boolean = false) {
         val switching = mode == "PRECOMMIT_SWITCH"
+        if (reviewedMode) assertTrue("REVIEWED_RESULT_NOT_EDITED", saved != prepared)
+        val reviewedBefore = if (reviewedMode) reviewed() else null
         val fixture = launchFixture(false, freshlyConstructed = true,
             precommitStable = !switching, precommitSwitch = switching)
         val before = productState()
@@ -1218,7 +1251,8 @@ class RelativeEmptyInsertSmokeTest {
         assertTrue("PRECOMMIT_READ_NOT_CLEAN_BEFORE_INSERT", armedRead?.armed == true &&
             armedRead.originalStyledReads == 0 && armedRead.alternateStyledReads == 0 &&
             armedRead.triggerRead == 0 && statusBefore.word("SCOPE") ==
-                "SIGNED_FIXTURE_ONLY" && statusBefore.word("GENERATION").toIntOrNull() != null)
+                (if (reviewedMode) "SIGNED_FIXTURE_REVIEWED" else "SIGNED_FIXTURE_ONLY") &&
+            statusBefore.word("GENERATION").toIntOrNull() != null)
         assertNoWrites(before, fixture)
         precommitReadReceipt(mode, "BASELINE", baseline, armedRead, before, statusBefore,
             nodeBefore, null)
@@ -1256,7 +1290,7 @@ class RelativeEmptyInsertSmokeTest {
         }
         if (terminal == null) {
             if (switching) precommitInconclusive(mode, "NO_NEW_TERMINAL", fixture, before,
-                nodeBefore)
+                nodeBefore, reviewedBefore)
             else fail("PRECOMMIT_STABLE_NO_NEW_TERMINAL")
             return
         }
@@ -1301,7 +1335,8 @@ class RelativeEmptyInsertSmokeTest {
                 finalTerminal.word("EARLY_START") != "NONE" ||
                 finalTerminal.word("EARLY_FINISH") != "NONE" ||
                 finalTerminal.word("EVIDENCE") != "COMPLETE") {
-                precommitInconclusive(mode, "EARLY_STOP_OR_CALLBACK", fixture, before, nodeBefore)
+                precommitInconclusive(mode, "EARLY_STOP_OR_CALLBACK", fixture, before,
+                    nodeBefore, reviewedBefore)
                 return
             }
             assertTrue("PRECOMMIT_STALE_READ_ACTION_AMBIGUOUS", clicked == true)
@@ -1405,13 +1440,31 @@ class RelativeEmptyInsertSmokeTest {
             lateStatus.word("EVIDENCE") == finalTerminal.word("EVIDENCE"))
         if (switching) assertTrue("PRECOMMIT_LATE_RESULT_LOST",
             awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        if (reviewedMode) {
+            val start = reviewedBefore ?: throw AssertionError("REVIEWED_START_MISSING")
+            val end = reviewed()
+            reviewedReceipt(mode, "LATE", end)
+            assertTrue("REVIEWED_PRECOMMIT_STATUS_WRONG", end.word("MODE") == "FIXTURE" &&
+                end.word("SCOPE") ==
+                "SIGNED_FIXTURE" && end.word("STATE") ==
+                (if (switching) "REFUSED" else "CONFIRMED"))
+            assertTrue("REVIEWED_PRECOMMIT_COUNTERS_WRONG",
+                end.number("CAPTURES") == start.number("CAPTURES") + 1 &&
+                    end.number("COMMIT_REQUESTS") == start.number("COMMIT_REQUESTS") +
+                        (if (switching) 0 else 1) &&
+                    end.number("CONFIRMED") == start.number("CONFIRMED") +
+                        (if (switching) 0 else 1) &&
+                    end.number("UNCERTAIN") == start.number("UNCERTAIN") &&
+                    end.number("COPY_REQUESTS") == start.number("COPY_REQUESTS"))
+        }
         precommitOutcome(mode, if (switching) "STALE_SESSION_REFUSED_ZERO_WRITES"
             else "UNCHANGED_EDITOR_CONFIRMED_ONE_WRITE")
     }
 
     /** A safe earlier stop does not establish behavior for a returned stale A sample. */
     private fun precommitInconclusive(mode: String, reason: String, fixture: Fixture,
-        before: Product, nodeBefore: MaskedAccessibilityMetadata?) {
+        before: Product, nodeBefore: MaskedAccessibilityMetadata?,
+        reviewedBefore: Relative? = null) {
         var firstTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
         var firstRead: SmokeEditorActivity.RelativePrecommitReadSnapshot? = null
         var sourceUnchanged = false
@@ -1456,10 +1509,18 @@ class RelativeEmptyInsertSmokeTest {
             lateRead?.alternateStyledReads == firstRead?.alternateStyledReads)
         assertTrue("PRECOMMIT_INCONCLUSIVE_LATE_RESULT_LOST",
             awaitFirstReadRefusedResultUi().retainedAfterRefusal)
+        if (reviewedBefore != null) {
+            val end = reviewed()
+            reviewedReceipt(mode, "INCONCLUSIVE_LATE", end)
+            assertTrue("REVIEWED_INCONCLUSIVE_CLIPBOARD_OR_WRITE",
+                end.number("COMMIT_REQUESTS") == reviewedBefore.number("COMMIT_REQUESTS") &&
+                    end.number("COPY_REQUESTS") == reviewedBefore.number("COPY_REQUESTS"))
+        }
         precommitOutcome(mode, "INCONCLUSIVE_$reason")
     }
 
-    private fun comparePostcommitNodePair(mode: String) {
+    private fun comparePostcommitNodePair(mode: String, reviewedMode: Boolean = false) {
+        val reviewedBefore = if (reviewedMode) reviewed() else null
         val fixture = launchFixture(false, freshlyConstructed = true,
             nodeDrift = mode == "NODE_DRIFT", lookalikeSwitch = mode == "LOOKALIKE_SWITCH")
         val before = productState()
@@ -1585,6 +1646,9 @@ class RelativeEmptyInsertSmokeTest {
         val attemptedWrite = (truth?.original?.commitCalls ?: 0) > 0 ||
             (truth?.alternate?.commitCalls ?: 0) > 0 ||
             (productAfter?.commits ?: before.commits) > before.commits
+        var fullWindowStatus: Relative? = null
+        var fullWindowSameTrace = false
+        var fullWindowFixtureReady = false
         if (attemptedWrite) {
             val windowAnchorMs = if (terminalAtMs >= 0L) terminalAtMs else
                 maxOf(readEndMs, insertAtMs)
@@ -1597,7 +1661,7 @@ class RelativeEmptyInsertSmokeTest {
             val fullReadBeginMs = SystemClock.elapsedRealtime()
             val fullStatus = runCatching { relative() }.getOrNull()
             val fullReadEndMs = SystemClock.elapsedRealtime()
-            val sameTrace = sameNodePairAttemptTrace(terminalStatus, fullStatus)
+            val sameTrace = sameNodePairAttemptTrace(terminalStatus, fullStatus, reviewedMode)
             var fixtureOwned = false
             var fixtureWindowFocused = false
             var fixtureActive = false
@@ -1627,10 +1691,14 @@ class RelativeEmptyInsertSmokeTest {
                 fullReadBeginMs, fullReadEndMs, terminalAtMs >= 0L,
                 terminalAtMs, windowEndpointMs, sameTrace, fixtureOwned,
                 fixtureWindowFocused, fixtureActive)
+            fullWindowStatus = fullStatus
+            fullWindowSameTrace = sameTrace
+            fullWindowFixtureReady = fixtureOwned && fixtureWindowFocused && fixtureActive
         }
         val finalProduct = productAfter
         val finalStatus = statusAfter
         if (truth == null || finalProduct == null || finalStatus == null) {
+            if (reviewedMode) fail("REVIEWED_NODE_PAIR_MISSING_RECEIPT")
             nodePairOutcome(mode, "INCONCLUSIVE_MISSING_RECEIPT")
             return
         }
@@ -1646,6 +1714,7 @@ class RelativeEmptyInsertSmokeTest {
                 !controls.insertUsable && !controls.editUsable)
         }
         if (calls != 1 || applied != 1 || clicked != true) {
+            if (reviewedMode) fail("REVIEWED_NODE_PAIR_NO_EXACT_SINGLE_WRITE")
             nodePairOutcome(mode, "INCONCLUSIVE_EARLIER_STOP_OR_ACTION_RETURN")
             return
         }
@@ -1696,6 +1765,7 @@ class RelativeEmptyInsertSmokeTest {
             else -> false
         }
         if (!groundTruth) {
+            if (reviewedMode) fail("REVIEWED_NODE_DRIFT_ORACLE_NOT_APPLIED")
             nodePairOutcome(mode, "INCONCLUSIVE_ORACLE_ACTIVE_FIELD")
             return
         }
@@ -1714,11 +1784,67 @@ class RelativeEmptyInsertSmokeTest {
             observed.viewId == nodeBefore.viewId &&
             observed.uniqueId == nodeBefore.uniqueId
         if (!metadataComparable) {
+            if (reviewedMode) fail("REVIEWED_NODE_DRIFT_ACCESSIBILITY_NOT_CHANGED")
             nodePairOutcome(mode, "INCONCLUSIVE_ACCESSIBILITY_NODE_PAIR")
             return
         }
         val firstReason = finalStatus.word("POSTCOMMIT_FIRST_REASON")
         val firstSite = finalStatus.word("POSTCOMMIT_FIRST_SITE")
+        if (reviewedMode) {
+            val start = reviewedBefore ?: throw AssertionError("REVIEWED_NODE_START_MISSING")
+            val end = reviewed()
+            val ui = sampleTerminalResultUi()
+            var lateTruth: SmokeEditorActivity.RelativeNodePairSnapshot? = null
+            var lateOwned = false
+            var lateWindowFocused = false
+            var lateSourceUnchanged = false
+            instrumentation.runOnMainSync {
+                lateTruth = fixture.activity.relativeNodePairSnapshot()
+                lateOwned = SmokeEditorActivity.current.get() === fixture.activity
+                lateWindowFocused = fixture.activity.window.decorView.hasWindowFocus()
+                lateSourceUnchanged = fixture.source.text.toString() == sourceText
+            }
+            val lateProduct = productState()
+            reviewedReceipt(mode, "FULL_WINDOW", end)
+            assertTrue("REVIEWED_NODE_DRIFT_TERMINAL_WRONG",
+                saved != prepared && end.word("MODE") == "FIXTURE" &&
+                    end.word("SCOPE") == "SIGNED_FIXTURE" &&
+                    end.word("STATE") == "UNCERTAIN" &&
+                    end.word("REASON") in setOf("RELATIVE_POST_EVENT_TARGET",
+                        "RELATIVE_EVENT_IDENTITY_CHANGED", "WINDOW_OR_FOCUS_CHANGED") &&
+                    end.number("CAPTURES") == start.number("CAPTURES") + 1 &&
+                    end.number("COMMIT_REQUESTS") == start.number("COMMIT_REQUESTS") + 1 &&
+                    end.number("CONFIRMED") == start.number("CONFIRMED") &&
+                    end.number("UNCERTAIN") == start.number("UNCERTAIN") + 1 &&
+                    end.number("COPY_REQUESTS") == start.number("COPY_REQUESTS") &&
+                    fullWindowStatus?.word("STATE") == "UNCERTAIN" &&
+                    fullWindowFixtureReady && ui.retained && ui.warningExact &&
+                    !ui.insertPresent && !ui.editPresent)
+            assertTrue("REVIEWED_NODE_DRIFT_LATE_WRITE_OR_EDITOR_CHANGE",
+                lateOwned && lateWindowFocused && lateSourceUnchanged &&
+                    lateProduct.captures == finalProduct.captures &&
+                    lateProduct.commits == finalProduct.commits &&
+                    lateTruth?.mode == "NODE_DRIFT" &&
+                    lateTruth?.transition == "APPLIED" &&
+                    lateTruth?.original?.text == saved &&
+                    lateTruth?.original?.selectionStart == saved.length &&
+                    lateTruth?.original?.selectionEnd == saved.length &&
+                    lateTruth?.original?.commitCalls == 1 &&
+                    lateTruth?.original?.appliedCommits == 1 &&
+                    lateTruth?.original?.viewIdentity == initial.original.viewIdentity &&
+                    lateTruth?.original?.editableIdentity == initial.original.editableIdentity &&
+                    lateTruth?.original?.focused == true &&
+                    lateTruth?.original?.inputActive == true &&
+                    lateTruth?.alternate == null)
+            if (!fullWindowSameTrace || firstReason != "NODE_IDENTITY" ||
+                firstSite !in setOf("EVENT_BEFORE_SOURCE", "EVENT_AFTER_SOURCE",
+                    "READ_BEFORE_IPC", "READ_AFTER_IPC", "DIRECT")) {
+                nodePairOutcome(mode, "INCONCLUSIVE_EARLIER_GUARD_OR_TRACE")
+                return
+            }
+            nodePairOutcome(mode, "REVIEWED_UNCERTAIN_EXACT_WARNING_ONE_WRITE_NODE_IDENTITY")
+            return
+        }
         nodePairOutcome(mode, if (firstReason == "NODE_IDENTITY" && firstSite in setOf(
                 "EVENT_BEFORE_SOURCE", "EVENT_AFTER_SOURCE", "READ_BEFORE_IPC",
                 "READ_AFTER_IPC", "DIRECT"))
@@ -2525,11 +2651,14 @@ class RelativeEmptyInsertSmokeTest {
     }
 
     /** Match immutable attempt facts, not the current input generation, which may advance. */
-    private fun sameNodePairAttemptTrace(terminal: Relative?, endpoint: Relative?): Boolean {
+    private fun sameNodePairAttemptTrace(terminal: Relative?, endpoint: Relative?,
+        reviewedMode: Boolean = false): Boolean {
         if (terminal == null || endpoint == null ||
             terminal.word("STATE") != "UNCERTAIN" || endpoint.word("STATE") != "UNCERTAIN" ||
-            terminal.word("SCOPE") != "SIGNED_FIXTURE_ONLY" ||
-            endpoint.word("SCOPE") != "SIGNED_FIXTURE_ONLY") return false
+            terminal.word("SCOPE") != (if (reviewedMode) "SIGNED_FIXTURE_REVIEWED" else
+                "SIGNED_FIXTURE_ONLY") ||
+            endpoint.word("SCOPE") != (if (reviewedMode) "SIGNED_FIXTURE_REVIEWED" else
+                "SIGNED_FIXTURE_ONLY")) return false
         val immutable = listOf("POST_INPUT_CAPTURE_GEN", "POST_INPUT_FAIL_GEN",
             "POST_INPUT_FAIL_STARTED", "POST_INPUT_FAIL_INFO",
             "POSTCOMMIT_FIRST_SITE", "POSTCOMMIT_FIRST_REASON",
@@ -2650,6 +2779,16 @@ class RelativeEmptyInsertSmokeTest {
         })
     }
 
+    private fun reviewedReceipt(mode: String, stage: String, status: Relative) {
+        val keys = listOf("MODE", "SCOPE", "STATE", "STAGE", "REASON", "CAPTURES",
+            "COMMIT_REQUESTS", "CONFIRMED", "UNCERTAIN", "COPY_REQUESTS",
+            "FIRST_SITE", "FIRST_REASON")
+        val stream = "REVIEWED_INSERT_${mode}_${stage}" + keys.joinToString("") {
+            "_${it}_${status.word(it)}"
+        }
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "$stream\n") })
+    }
+
     private fun assertTarget(fixture: Fixture, text: String, start: Int, end: Int) {
         instrumentation.runOnMainSync { assertTrue("OWN_RELATIVE_TARGET_MISMATCH",
             fixture.target.text.toString() == text && fixture.target.selectionStart == start &&
@@ -2698,6 +2837,11 @@ class RelativeEmptyInsertSmokeTest {
         val insert = unique("ready_insert")
         val edit = unique("ready_edit")
         val copy = unique("ready_copy")
+        val warningMatches = nodes.filter {
+            it.className?.toString() == "android.widget.TextView" &&
+                it.text?.toString() == "Check the message box before pasting." &&
+                it.isVisibleToUser
+        }
         val windowIds = listOfNotNull(preview, cancel, insert, edit, copy).map { it.windowId }
         val previewText = preview?.text?.toString()
         val previewTextKind = when {
@@ -2713,7 +2857,8 @@ class RelativeEmptyInsertSmokeTest {
             insert != null, insert?.isEnabled == true, insert?.let(::usable) == true,
             edit != null, edit?.isEnabled == true, edit?.let(::usable) == true,
             copy != null, copy?.let(::usable) == true,
-            windowIds.isNotEmpty() && windowIds.distinct().size == 1)
+            windowIds.isNotEmpty() && windowIds.distinct().size == 1,
+            warningMatches.size == 1 && warningMatches.single().windowId == preview?.windowId)
     }
 
     private fun productState(): Product {
@@ -2743,6 +2888,25 @@ class RelativeEmptyInsertSmokeTest {
         }
         assertTrue("RELATIVE_EMPTY_STATUS_DUPLICATE", entries.map { it.first }.distinct().size ==
             entries.size)
+        return Relative(entries.toMap())
+    }
+
+    private fun reviewed(): Relative {
+        val descriptor = automation().executeShellCommand("$service --karrot-reviewed-insert-status")
+        val line = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+            it.lineSequence().take(8).map(String::trim).singleOrNull { value ->
+                value.startsWith("KARROT_REVIEWED_INSERT_V1 ")
+            }
+        } ?: throw AssertionError("REVIEWED_INSERT_STATUS_MISSING")
+        val entries = line.removePrefix("KARROT_REVIEWED_INSERT_V1 ").split(' ').map {
+            val parts = it.split('=', limit = 2)
+            if (parts.size != 2 || !Regex("[A-Z_]+").matches(parts[0]) ||
+                !Regex("[A-Z0-9_-]+").matches(parts[1]))
+                throw AssertionError("REVIEWED_INSERT_STATUS_UNSAFE")
+            parts[0] to parts[1]
+        }
+        assertTrue("REVIEWED_INSERT_STATUS_DUPLICATE",
+            entries.map { it.first }.distinct().size == entries.size)
         return Relative(entries.toMap())
     }
 

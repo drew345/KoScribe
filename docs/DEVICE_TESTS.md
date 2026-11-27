@@ -1,5 +1,19 @@
 # Phase 1 device acceptance record
 
+## November 27 — Reviewed Korean through the normal Insert button
+
+Each case ran separately on the A35 with SwiftKey and the signed test editor. In each, the helper opened the normal 요 flow, saved `수정했어요🙂 지금 출발해요.` with Done and tapped the result panel’s Insert button once. The fixture build used a local sample for English and Korean. No translation API call was needed.
+
+| What changed in the test editor | What the field received | What KoScribe reported |
+| --- | --- | --- |
+| A remained focused | A received the saved Korean once, caret at offset 16. B stayed empty. | Confirmed by exact text and the end-caret callback. |
+| A replaced its accessibility node immediately after the write | A received the exact edit once and stayed focused. | Node identity failed 24 ms after dispatch. The panel retained the saved Korean and showed “Check the message box before pasting.” Insert and Edit were unavailable. There was no second write or copy through the five-second check. |
+| B took focus before A returned its second empty sample | A and B both stayed empty. Each received zero writes. | Refused at `READ_AFTER_IPC / NODE_IDENTITY`. Input generation 32 and the EditorInfo still matched A at the decision. |
+
+The three separate instrumentation cases passed and their receipts were independently checked. Across the three taps KoScribe counted three captures, two commit requests, one confirmation, one uncertainty and zero copies. Fixture and live builds each passed 220 unit tests. App and helper lint reported zero errors, with 56 and 20 warnings respectively. Release kept the experiment off.
+
+The frozen APK SHA-256 values were `C82C07607565B9CFEF452F5D1206CF123E001D23934030483DD4B23ADB3F47E2` (fixture), `A033CE3F915E92B2ECAE8E05DB6580500AC077203353185483D17988012CCE3B` (helper), and `7441B1AA395C5BB21F35BF853BA21CC7A225004E96E1B080AB3EA9A2F41E7777` (live Karrot). Receipts are under `app/build/karrot-reviewed-insert-20261127/`.
+
 ## November 27 — Switching empty fields before a Karrot-style Insert
 
 Two separate one-tap cases ran on the A35 with SwiftKey and the signed fixture's relative-empty writer. Both started with empty fields A and B at cursor zero. The fixture recorded which field received each read and write. KoScribe separately recorded its first failed check and the input-session metadata at that check.

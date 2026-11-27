@@ -1,5 +1,9 @@
 # Session log
 
+## 2026-11-27 — Test the saved Korean from the result panel
+
+Added an isolated reviewed-Korean mode to the normal manual Insert button. Independent review covered the two empty reads, final identity check, saved-draft ownership, terminal warning and durable one-write limit for the real trial. Three separate fixture tests on the A35 passed. Installed the live speech/translation build in place for Andrew’s one unsent Karrot test and verified its idle receipt and zero writes. His observation is pending. [Receipts and hashes](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
+
 ## 2026-11-27 — Verify the empty-field switch before a write
 
 Added a signed-fixture precommit diagnostic and two matched, single-Insert phone tests. The control wrote once to A and confirmed. When the second read returned A's stale empty sample with B already focused, the changed node stopped Insert. The input generation and EditorInfo still matched A, both fields stayed empty and the result was retained. All 218 host tests passed. Independent review verified the two phone receipts. Restored the preceding manual-diagnostics app and helper and checked SwiftKey and idle state.

@@ -2,6 +2,12 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
+## November 27 — Live Karrot build installed for one reviewed Korean Insert
+
+The A35 is running the experimental speech and translation APK (`7441B1AA…`) on this branch. The Korean prompt matches the November 25 build. The normal result-panel Insert uses the saved Korean in a verified, untouched empty Karrot field. The experiment permits a single real write request across app restarts. Copy remains explicit. The generic manual path still serves other apps. Release keeps the experiment off.
+
+Three separately observed tests of that button passed in the signed editor. A stable field received the edited Korean once. A post-write node replacement retained the draft and warning. A field switch during the second empty read refused before any write. The live app and preceding helper were verified by hash on the A35, with SwiftKey selected, the draft idle and zero captures or write requests. Andrew has the steps for one unsent real DM with his own wording and edit. Its visible result and service receipt are pending. Leave the experimental build installed at his request. [Device results](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
+
 ## November 27 — Field switch on the final read before writing
 
 The unchanged-field control and the mid-read switch both passed on the A35 in the signed test editor. The control confirmed one write to A with the caret at the end. In the switch case, B took focus before A returned its empty sample. KoScribe refused on the changed accessibility node while the keyboard session still reported generation 21 and the original EditorInfo. Both fields received zero writes and the prepared result remained available. The A35 is back on the hash-verified manual-diagnostics build and helper with SwiftKey selected. [Precommit test evidence](docs/DEVICE_TESTS.md#november-27--switching-empty-fields-before-a-karrot-style-insert).

@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-21 (Asia/Seoul).
+Updated: 2026-11-27 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -52,6 +52,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    to background operation, not to the insertion method (see docs/RESEARCH.md).
 
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
+   The November 27 reviewed-Korean experiment passed the normal result panel’s
+   saved-edit, post-write warning and pre-write field-switch tests on the A35.
+   The next measurement uses one unsent Karrot DM with Andrew’s own saved edit.
+   [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
    On November 19 Andrew selected the empty Karrot composer for the next
    compatibility experiment. The Android 17 port and its five owned
    tests are tracked in [PROGRESS](PROGRESS.md) and [INSTRUMENTATION](docs/INSTRUMENTATION.md#android-17-empty-composer-experiment-november-19).

@@ -30,8 +30,14 @@ internal class RelativeEmptyInsert(
     private val safeType: (Int) -> Boolean,
     private val targetPackage: String = RelativeEmptyInsertMode.PACKAGE,
     private val requireSignature: Boolean = true,
-    private val session: (() -> SessionSnapshot?)? = null
+    private val session: (() -> SessionSnapshot?)? = null,
+    private val reviewedMode: Boolean = false
 ) {
+    private fun reviewedEnabled(): Boolean = reviewedMode &&
+        ReviewedKarrotInsertMode.target == targetPackage &&
+        requireSignature == ReviewedKarrotInsertMode.fixture
+    private fun signedFixtureTrace(): Boolean = requireSignature &&
+        (RelativeEmptyInsertMode.enabled || (reviewedEnabled() && ReviewedKarrotInsertMode.fixture))
     private companion object {
         const val PRECOMMIT_NOT_CAPTURED = "PRECOMMIT_TRACE=ON SECOND_READ=NOT_REACHED" +
             " FIRST_SITE=NONE FIRST_REASON=NONE CAPTURE_GEN=NA FAIL_GEN=NA" +
@@ -65,6 +71,10 @@ internal class RelativeEmptyInsert(
     @Volatile private var confirmationSource = RelativeEmptyPolicy.ConfirmationSource.NONE
     @Volatile var lastCaptureFailure = "NONE"
         private set
+    @Volatile var firstPrecommitSite = "NONE"
+        private set
+    @Volatile var firstPrecommitReason = "NONE"
+        private set
     fun recordPostRead(frame: Frame, result: String, sample: RelativeEmptyPolicy.Sample?) {
         synchronized(statusLock) {
             if (statusTrace !== frame.trace) return
@@ -78,6 +88,7 @@ internal class RelativeEmptyInsert(
         return "PRE_READ_CALLS=$preReadCalls POST_READ_CALLS=$postReadCalls" +
             " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace)
     }
+    fun readCounts(): String = "PRE_READ_CALLS=$preReadCalls POST_READ_CALLS=$postReadCalls"
     private fun diagnosticReceipt(trace: RelativePostcommitTrace?): String =
         trace?.summary() ?: RelativePostcommitTrace().summary()
     /** Passive signed-fixture callback timeline, including a short interval after terminal stop. */
@@ -90,7 +101,7 @@ internal class RelativeEmptyInsert(
     fun inputStarted(before: Int, after: Int, info: EditorInfo, restarting: Boolean, at: Long) {
         if (!requireSignature) return
         synchronized(statusLock) {
-            if (RelativeEmptyInsertMode.enabled)
+            if (signedFixtureTrace())
                 statusPrecommitTrace?.inputStarted(before, after,
                     info.packageName == targetPackage, restarting)
             val dispatch = statusDispatchUptime ?: return
@@ -102,7 +113,7 @@ internal class RelativeEmptyInsert(
     fun inputFinished(generation: Int, at: Long) {
         if (!requireSignature) return
         synchronized(statusLock) {
-            if (RelativeEmptyInsertMode.enabled) statusPrecommitTrace?.inputFinished(generation)
+            if (signedFixtureTrace()) statusPrecommitTrace?.inputFinished(generation)
             val dispatch = statusDispatchUptime ?: return
             statusTrace?.inputFinished(generation, (at - dispatch).takeIf { it >= 0 })
         }
@@ -139,19 +150,20 @@ internal class RelativeEmptyInsert(
             latest.start == 0 -> "ORIGIN"
             else -> "NONZERO"
         }
-        return "RELATIVE_EMPTY_V1 ${if (RelativeEmptyInsertMode.enabled || KarrotManualTrialMode.enabled) outcome else "STATE=DISABLED REASON=FLAG_OFF ORIGIN=NONE"}" +
+        return "RELATIVE_EMPTY_V1 ${if (RelativeEmptyInsertMode.enabled || KarrotManualTrialMode.enabled || reviewedEnabled()) outcome else "STATE=DISABLED REASON=FLAG_OFF ORIGIN=NONE"}" +
             " READS=$reads CURRENT_SOURCE=${latest?.source ?: "NONE"} CURRENT_SHAPE=$shape" +
             " CURRENT_POSITION=$position CURRENT_COMPOSITION=${latest?.composition ?: "UNKNOWN"}" +
             " GENERATION=${latest?.generation ?: -1} UPDATES=${latest?.updates ?: 0}" +
             " UNRESOLVED=${if (latest?.unresolvedMutation == true) "YES" else "NO"}" +
             " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace) +
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
-            " SCOPE=${if (requireSignature) "SIGNED_FIXTURE_ONLY" else "KARROT_MANUAL_TRIAL_ONLY"}" +
-            (if (requireSignature && RelativeEmptyInsertMode.enabled)
+            " SCOPE=${when { reviewedEnabled() && ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE_REVIEWED"; reviewedEnabled() -> "KARROT_REVIEWED_ONLY"; requireSignature -> "SIGNED_FIXTURE_ONLY"; else -> "KARROT_MANUAL_TRIAL_ONLY" }}" +
+            (if (signedFixtureTrace())
                 " " + (precommitTrace?.summary() ?: PRECOMMIT_NOT_CAPTURED)
             else "")
     }
     private fun ready(): Boolean = (RelativeEmptyInsertMode.enabled || RelativeEmptyReplayMode.enabled ||
+        reviewedEnabled() ||
         (KarrotManualTrialMode.enabled && targetPackage == KarrotManualTrialMode.PACKAGE && !requireSignature)) &&
         Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) &&
         (service.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive &&
@@ -169,6 +181,8 @@ internal class RelativeEmptyInsert(
 
     fun capture(result: String, bound: Binding? = null, active: (() -> Boolean)? = null): Frame? {
         lastCaptureFailure = "NONE"
+        firstPrecommitSite = "NONE"
+        firstPrecommitReason = "NONE"
         synchronized(statusLock) {
             statusTrace = null; statusPrecommitTrace = null; statusDispatchUptime = null
         }
@@ -271,7 +285,7 @@ internal class RelativeEmptyInsert(
             node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
         synchronized(statusLock) {
             statusTrace = frame.trace
-            statusPrecommitTrace = if (requireSignature && RelativeEmptyInsertMode.enabled)
+            statusPrecommitTrace = if (signedFixtureTrace())
                 frame.precommitTrace else null
             statusDispatchUptime = null
         }
@@ -293,7 +307,8 @@ internal class RelativeEmptyInsert(
     private fun failed(frame: Frame, precommit: Boolean, site: String, reason: String,
         eventKind: String = "NONE"): Boolean {
         if (statusTrace === frame.trace) {
-            if (precommit && requireSignature && RelativeEmptyInsertMode.enabled &&
+            if (precommit) recordReviewedPrecommitFailure(frame, site, reason)
+            if (precommit && signedFixtureTrace() &&
                 statusPrecommitTrace === frame.precommitTrace)
                 frame.precommitTrace.fail(site, reason, precommitWitness(frame))
             // Sample only service-owned session metadata at the first postcommit node mismatch.
@@ -314,9 +329,19 @@ internal class RelativeEmptyInsert(
 
     /** Metadata-only sample at an existing service-side precommit refusal. */
     fun notePrecommitDecision(frame: Frame, site: String, reason: String) {
-        if (requireSignature && RelativeEmptyInsertMode.enabled &&
+        recordReviewedPrecommitFailure(frame, site, reason)
+        if (signedFixtureTrace() &&
             statusTrace === frame.trace && statusPrecommitTrace === frame.precommitTrace)
             frame.precommitTrace.fail(site, reason, precommitWitness(frame))
+    }
+
+    private fun recordReviewedPrecommitFailure(frame: Frame, site: String, reason: String) {
+        if (!reviewedEnabled()) return
+        synchronized(statusLock) {
+            if (statusTrace !== frame.trace || firstPrecommitSite != "NONE") return
+            firstPrecommitSite = site
+            firstPrecommitReason = reason
+        }
     }
 
     private fun precommitWitness(frame: Frame): RelativePrecommitTrace.InputWitness {
@@ -432,7 +457,7 @@ internal class RelativeEmptyInsert(
 
     fun read(frame: Frame, before: Int, after: Int, precommit: Boolean,
         active: (() -> Boolean)? = null): RelativeEmptyPolicy.Sample? {
-        val secondPrecommit = if (precommit && requireSignature && RelativeEmptyInsertMode.enabled &&
+        val secondPrecommit = if (precommit && signedFixtureTrace() &&
             statusPrecommitTrace === frame.precommitTrace) frame.precommitTrace.beginRead() else false
         var site = "READ_BEFORE_IPC"
         fun fail(reason: String): Boolean = failed(frame, precommit, site, reason)

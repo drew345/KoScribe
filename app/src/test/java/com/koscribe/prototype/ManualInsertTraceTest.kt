@@ -43,6 +43,7 @@ class ManualInsertTraceTest {
     @Test fun firstFailureAndTerminalSnapshotSurviveLateCallbacksAndAnotherAttempt() {
         val trace = ManualInsertTrace()
         val first = trace.begin()
+        first.route(ManualInsertTrace.Route.REVIEWED)
         first.stage(ManualInsertTrace.Stage.INITIAL)
         first.observation("READY")
         first.stage(ManualInsertTrace.Stage.FINAL_PRECOMMIT)
@@ -58,12 +59,13 @@ class ManualInsertTraceTest {
         assertEquals(ManualInsertTrace.Commit.NO, terminal.commit)
 
         val second = trace.begin()
+        second.route(ManualInsertTrace.Route.ORDINARY)
         second.stage(ManualInsertTrace.Stage.INITIAL)
         second.observation("READY")
         second.finish(ManualInsertTrace.Outcome.CANCELLED, "DRAFT_ENDED")
         assertEquals(terminal, first.snapshot())
-        assertTrue(trace.diagnostics().contains("A2 ROUTE=UNRESOLVED STAGE=INITIAL"))
-        assertTrue(trace.diagnostics().contains("A1 ROUTE=UNRESOLVED STAGE=FINAL_PRECOMMIT"))
+        assertTrue(trace.diagnostics().contains("A2 ROUTE=ORDINARY STAGE=INITIAL"))
+        assertTrue(trace.diagnostics().contains("A1 ROUTE=REVIEWED STAGE=FINAL_PRECOMMIT"))
     }
 
     @Test fun boundedHistoryAndUnexpectedCodesCannotExposeRawValuesOrThrow() {
@@ -91,5 +93,23 @@ class ManualInsertTraceTest {
         older.finish(ManualInsertTrace.Outcome.CANCELLED, "DRAFT_ENDED")
         assertTrue(trace.diagnostics().contains("Manual insert receipt latest: MANUAL_INSERT_V1 A2 "))
         assertTrue(trace.diagnostics().contains("A1 ROUTE=UNRESOLVED STAGE=ENTRY"))
+    }
+
+    @Test fun cleanupAfterWriteRequestIsTerminalUncertain() {
+        val trace = ManualInsertTrace()
+        val attempt = trace.begin()
+        attempt.route(ManualInsertTrace.Route.REVIEWED)
+        attempt.stage(ManualInsertTrace.Stage.INITIAL)
+        attempt.observation("READY")
+        attempt.stage(ManualInsertTrace.Stage.FINAL_PRECOMMIT)
+        attempt.observation("READY")
+        attempt.requested()
+        attempt.finish(ManualInsertTrace.Outcome.CANCELLED, "DRAFT_ENDED")
+
+        assertEquals(ManualInsertTrace.Commit.REQUESTED, attempt.snapshot().commit)
+        assertEquals(ManualInsertTrace.Outcome.UNCERTAIN, attempt.snapshot().outcome)
+        assertTrue(trace.diagnostics().contains("OUTCOME=UNCERTAIN"))
+        attempt.finish(ManualInsertTrace.Outcome.CONFIRMED)
+        assertEquals(ManualInsertTrace.Outcome.UNCERTAIN, attempt.snapshot().outcome)
     }
 }

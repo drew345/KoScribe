@@ -81,7 +81,9 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
             require(result != Outcome.ACTIVE)
             if (outcome != Outcome.ACTIVE) return@synchronized
             if (code != null) failLocked(safeCode(code))
-            outcome = result
+            // A requested write can outlive its draft or service; cleanup cannot prove it absent.
+            outcome = if (result == Outcome.CANCELLED && commit == Commit.REQUESTED)
+                Outcome.UNCERTAIN else result
             active.remove(this)
             recent.add(snapshotLocked())
             recent.sortBy { it.number }

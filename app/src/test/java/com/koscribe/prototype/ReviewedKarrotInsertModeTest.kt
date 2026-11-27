@@ -20,8 +20,10 @@ class ReviewedKarrotInsertModeTest {
     }
 
     @Test fun realCampaignHasNewPersistentIdentity() {
-        assertEquals("karrot_reviewed_manual_insert_20261127_exact_read_v2",
+        assertEquals("karrot_reviewed_manual_insert_20261127_no_retap_v3",
             ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES)
+        assertFalse(ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES ==
+            "karrot_reviewed_manual_insert_20261127_exact_read_v2")
         assertFalse(ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES ==
             "karrot_reviewed_manual_insert_20261127_v1")
         assertFalse(ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES ==

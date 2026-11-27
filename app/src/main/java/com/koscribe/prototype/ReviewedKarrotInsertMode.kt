@@ -6,8 +6,8 @@ import android.content.Context
 internal object ReviewedKarrotInsertMode {
     const val FIXTURE_PACKAGE = "com.koscribe.smoke"
     const val KARROT_PACKAGE = "com.towneers.www"
-    // The prior reviewed campaign remains consumed in karrot_reviewed_manual_insert_20261127_v1.
-    internal const val CAMPAIGN_PREFERENCES = "karrot_reviewed_manual_insert_20261127_exact_read_v2"
+    // Prior reviewed campaigns remain consumed in their own v1 and exact-read v2 stores.
+    internal const val CAMPAIGN_PREFERENCES = "karrot_reviewed_manual_insert_20261127_no_retap_v3"
     private const val CONSUMED = "consumed"
     private var claim: OneShotTrialClaim? = null
 

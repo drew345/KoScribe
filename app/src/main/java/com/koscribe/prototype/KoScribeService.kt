@@ -326,7 +326,9 @@ class KoScribeService : AccessibilityService() {
         commitConfirmation = "REFUSED"
         experimentPhase = "REVIEW_READY"
         note("REVIEWED_INSERT_REFUSED_$reason")
-        status = "Could not verify a safe destination. Use Copy & close."
+        status = if (reason == "LIVE_DISPATCH_CONSUMED")
+            "This one-use Insert trial is unavailable. Use Copy & close."
+            else "Could not verify a safe destination. Use Copy & close."
         compactResultNotice = status
         refreshIdleBubble(forceRender = true)
     }

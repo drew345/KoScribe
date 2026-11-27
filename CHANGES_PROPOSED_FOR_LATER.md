@@ -60,6 +60,11 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    read of the saved Korean and reported end cursor in the original field can
    close the panel after one write. A field switch before that read completes
    should retain the warning. The earlier one-write real trial is complete.
+   Andrew subsequently verified that the panel closed when the saved Korean
+   appeared once in Karrot. His next priority is direct manual Insert without
+   retapping the destination after translation. Editing Korean is optional.
+   A separate one-use comparison is authorized, after the spent allowance
+   stopped his first no-retap attempt before the field was read.
    [Real DM result](docs/DEVICE_TESTS.md#november-27--edited-korean-appeared-once-in-an-unsent-karrot-dm).
    [Reviewed Insert tests](docs/DEVICE_TESTS.md#november-27--reviewed-korean-through-the-normal-insert-button).
    On November 19 Andrew selected the empty Karrot composer for the next

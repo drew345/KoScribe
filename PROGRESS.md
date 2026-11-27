@@ -2,11 +2,15 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
+## November 27 — Manual Karrot Insert without a second field tap
+
+Andrew authorized one fresh no-retap test. The new live build `89755438…` is installed on the A35, with an unused write allowance, SwiftKey selected and speech and translation enabled. The change creates a separate persistent trial identifier and gives a specific explanation when that one-use test is unavailable. The insertion and confirmation logic matches the preceding verified build. All 223 unit tests passed and lint found zero errors. For this test Andrew starts with an empty Karrot field, translates once and taps Insert directly, without editing the Korean or retapping the field. Its result is pending. [Earlier two taps](docs/DEVICE_TESTS.md#november-27--live-karrot-panel-dismissal-and-the-attempted-no-retap-comparison).
+
 ## November 27 — Close the Karrot result panel on a matching read
 
 Andrew chose to try closing the result panel as soon as KoScribe reads back the saved Korean and reported end cursor from the original, initially empty Karrot field. The reviewed build checks the field and keyboard session on both sides of that read. Its `EXACT_READ` receipt distinguishes completion on this evidence from a separate cursor callback or selection event. The signed editor tests the two possible orders of an exact read and a field change. The pre-write checks and single-write limit still apply.
 
-All five signed-editor phone tests passed, including an exact read that closed the panel and an identical-looking field switch that retained the warning. Both builds passed 223 unit tests. The A35 now has the live build `8DCF9241…` with speech and translation enabled, SwiftKey selected and the previous helper restored. Installation was verified in place, with a fresh idle service receipt and zero write requests. Andrew has the steps for one fresh, unsent Karrot test. The result on this live build is pending. [Device evidence](docs/DEVICE_TESTS.md#november-27--close-on-an-exact-read-from-the-original-karrot-style-editor).
+All five signed-editor phone tests passed. Andrew subsequently saw the Korean appear once and the large panel close in a real unsent Karrot DM on `8DCF9241…`. KoScribe confirmed the exact read at 40 ms. His later no-retap attempt passed preliminary readiness but stopped at the spent one-write allowance before reading the field. He also saw Wispr insert without a second field tap. The current question is whether KoScribe can insert the unedited translation after review with no return tap. [Real Karrot results](docs/DEVICE_TESTS.md#november-27--live-karrot-panel-dismissal-and-the-attempted-no-retap-comparison).
 
 ## November 27 — Edited Korean reached Karrot once
 

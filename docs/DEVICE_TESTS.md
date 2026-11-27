@@ -1,5 +1,13 @@
 # Phase 1 device acceptance record
 
+## November 27 — Live Karrot panel dismissal and the attempted no-retap comparison
+
+On build `8DCF9241…`, Andrew saw his saved Korean appear once in the unsent Karrot box and the large KoScribe panel close. The keyboard connection returned the result at 26 ms. KoScribe matched the exact result and reported end caret at 40 ms and confirmed via `EXACT_READ`. It recorded one write and zero copies.
+
+Andrew then translated again and tapped Insert without refocusing the message box. He saw a blinking cursor and an active keyboard, followed by “Could not verify a safe destination.” The tap passed the initial Karrot and keyboard readiness checks. It stopped at `CAPTURE / LIVE_DISPATCH_CONSUMED`, the previous trial’s persistent one-write limit. KoScribe did no new destination capture, text read or write. Across both taps the service recorded two successful translations, one capture, two pre-write reads, one write request and one post-write read. The retained relative receipt describes the first insertion. The second tap gives no measurement of whether the full destination checks would have passed. Combined code-only receipt: `app/build/karrot-exact-read-20261127/karrot-after-both-taps.txt`.
+
+Andrew also observed Wispr Flow insert into the Karrot message box without refocusing it. The next KoScribe test uses an initially empty box, the unedited translation, no tap back into Karrot after translation and one explicit Insert tap.
+
 ## November 27 — Close on an exact read from the original Karrot-style editor
 
 Two independent manual Insert cases used the A35, SwiftKey and the signed test editor. Both used a saved Korean edit, an initially empty field A, and a lookalike field B preloaded with the same words and end cursor. Each case issued one write to A. B received zero writes.

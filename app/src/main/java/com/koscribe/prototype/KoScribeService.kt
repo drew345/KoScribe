@@ -414,11 +414,14 @@ class KoScribeService : AccessibilityService() {
         val hostToken: IBinder?,
         val hostWindowId: Int,
         val autoIntent: OriginalWriteBinding? = null,
+        val manualReceipt: ManualInsertTrace.Attempt? = null,
+        val editorInfo: EditorInfo? = null,
         var phase: DestinationPhase = DestinationPhase.PRECOMMIT,
         var commitRequestedUptimeMs: Long = 0L,
         var stablePrecommitTrace: StablePrecommitTrace? = null
     )
     private var freshDestination: FreshDestination? = null
+    private val manualInsertTrace = ManualInsertTrace()
     private enum class PostCommitProbeKind(val prefix: String) {
         CARET("POST_DIAG"), COMPOSITION("POST_COMPOSE")
     }
@@ -2283,6 +2286,7 @@ class KoScribeService : AccessibilityService() {
             "Destination capture count: $destinationCaptureCount\n" +
             "Commit request count: $commitRequestCount\n" +
             "Commit confirmation: $commitConfirmation\n" +
+            manualInsertTrace.diagnostics() + "\n" +
             "Overlay cleanup pending: ${overlayCleanupPending != null}\n" +
             "Last idle refresh: ${lastIdleRefresh?.code() ?: "none"}\n" +
             "Last idle render: count=$idleRenderCount outcome=${idleRenderOutcome.name}\n" +
@@ -3045,6 +3049,7 @@ class KoScribeService : AccessibilityService() {
                 abortPostCommitProbe("INPUT_STARTED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
+                        it.manualReceipt?.failure("INPUT_STARTED")
                         guard.invalidate(it.id)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_START,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
@@ -3088,6 +3093,7 @@ class KoScribeService : AccessibilityService() {
                 abortPostCommitProbe("INPUT_FINISHED")
                 freshDestination?.let {
                     if (it.phase == DestinationPhase.PRECOMMIT) {
+                        it.manualReceipt?.failure("INPUT_FINISHED")
                         guard.invalidate(it.id)
                         it.stablePrecommitTrace?.invalidated(StablePrecommitTrace.Kind.INPUT_FINISH,
                             StablePrecommitTrace.Role.UNKNOWN, null, null, SystemClock.uptimeMillis())
@@ -3424,6 +3430,14 @@ class KoScribeService : AccessibilityService() {
                         (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))) {
+                destination.manualReceipt?.failure(when (event.eventType) {
+                    AccessibilityEvent.TYPE_WINDOWS_CHANGED -> "EVENT_WINDOWS_CHANGED"
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "EVENT_WINDOW_STATE_CHANGED"
+                    AccessibilityEvent.TYPE_VIEW_FOCUSED -> "EVENT_FOCUS_CHANGED"
+                    AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "EVENT_TARGET_TEXT_CHANGED"
+                    AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> "EVENT_TARGET_SELECTION_CHANGED"
+                    else -> "EVENT_TARGET_CONTENT_CHANGED"
+                })
                 guard.invalidate(destination.id)
                 if (precommitReceipt != null && destination.autoIntent is StableOverlayAuto) {
                     val kind = when (event.eventType) {
@@ -3837,7 +3851,10 @@ class KoScribeService : AccessibilityService() {
         unboundDraft.current()?.id?.let(ReviewActivity::closeDraft)
         unboundDraft.endActive()
         clearDraftOwnership()
-        freshDestination?.id?.let { guard.cancel(it); guard.end(it) }
+        freshDestination?.let {
+            it.manualReceipt?.finish(ManualInsertTrace.Outcome.CANCELLED, "SERVICE_DESTROYED")
+            guard.cancel(it.id); guard.end(it.id)
+        }
         freshDestination = null
         stopOverlayOwnership()
         overlayCleanupPending?.close()
@@ -5017,7 +5034,10 @@ class KoScribeService : AccessibilityService() {
         compactResultNotice = null
         clearPostCommitProbe()
         ReviewActivity.closeDraft(id)
-        freshDestination?.takeIf { it.draftId == id }?.let { guard.cancel(it.id); guard.end(it.id) }
+        freshDestination?.takeIf { it.draftId == id }?.let {
+            it.manualReceipt?.finish(ManualInsertTrace.Outcome.CANCELLED, "DRAFT_ENDED")
+            guard.cancel(it.id); guard.end(it.id)
+        }
         freshDestination = null
         resetFreshComposition()
         releaseOwnHostLease("DRAFT_ENDED")
@@ -5179,41 +5199,63 @@ class KoScribeService : AccessibilityService() {
 
     /** A click owns one short transaction; no prior recording/review target is inherited. */
     private fun insertDraft(draftId: String, automatic: OriginalWriteBinding? = null) {
-        if (ReviewSurfaceProbeMode.block()) return
-        if (resultEdit != null) return
+        val receipt = if (automatic == null) manualInsertTrace.begin() else null
+        if (ReviewSurfaceProbeMode.block()) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "PROBE_BLOCKED")
+            return
+        }
+        if (resultEdit != null) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "RESULT_EDIT_ACTIVE")
+            return
+        }
         if (automatic == null && autoForDraft(draftId) != null)
             clearAutoIntent("MANUAL_INSERT_SELECTED", renderReady = false)
-        if (automatic == null && stableSession != null) return
-        val draft = unboundDraft.current() ?: return
+        if (automatic == null && stableSession != null) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "STABLE_SESSION_ACTIVE")
+            return
+        }
+        val draft = unboundDraft.current() ?: run {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "DRAFT_MISSING")
+            return
+        }
         if (startupExperiment != StartupExperiment.REVIEW || draft.id != draftId ||
             draft.phase != UnboundDraftState.Phase.READY || draftReviewOwner != null ||
-            freshDestination != null) return
+            freshDestination != null) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "ENTRY_NOT_READY")
+            return
+        }
         if (automatic != null && (!originalCanWrite(automatic) ||
                 automatic.draftId != draftId ||
                 automatic.policy.phase != OriginalDestinationIntent.Phase.RETURNING)) {
             finishOriginal(automatic, "AUTO_NOT_ELIGIBLE")
             return
         }
-        val result = draft.result ?: return
+        val result = draft.result ?: run {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "RESULT_MISSING")
+            return
+        }
         if (result.any { it == '\n' || it == '\r' })
-            return if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE")
+            return if (automatic == null) refuseFreshInsertion("RESULT_NOT_SINGLE_LINE", receipt)
                 else finishOriginal(automatic, "RESULT_NOT_SINGLE_LINE")
         val host = bubble?.takeIf { it.isAttachedToWindow && it.isShown && it.isEnabled }
-        if (host == null) return if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE")
+        if (host == null) return if (automatic == null) refuseFreshInsertion("BUBBLE_UNAVAILABLE", receipt)
             else finishOriginal(automatic, "AUTO_HOST_UNAVAILABLE")
         host.findViewById<Button>(R.id.ready_insert)?.isEnabled = false
         host.findViewById<Button>(R.id.ready_copy)?.isEnabled = false
         val token = host.windowToken
         val hostWindowId = runCatching { host.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
         if (token == null || hostWindowId < 0)
-            return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED")
+            return if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED", receipt)
                 else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
 
         resetFreshComposition()
         if (automatic == null) destinationCaptureCount++
         val stableAuto = automatic as? StableOverlayAuto
         val readStarted = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
-        val first = observeEditor(requiredStableField = automatic is StableOverlayAuto)
+        receipt?.stage(ManualInsertTrace.Stage.INITIAL)
+        val first = observeEditor(requiredStableField = automatic is StableOverlayAuto,
+            manualPrecommit = receipt != null)
+        receipt?.observation(manualObservationCode())
         val readFinished = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         if (automatic != null) {
             val verdict = automatic.policy.checkReturn(first?.snapshot,
@@ -5225,13 +5267,13 @@ class KoScribeService : AccessibilityService() {
                 return
             }
         }
-        if (first == null) return refuseFreshInsertion(observationCode.name)
+        if (first == null) return refuseFreshInsertion(observationCode.name, receipt)
         val expected = CommitConfirmation.expected(first.snapshot, result)
-            ?: return if (automatic == null) refuseFreshInsertion("RESULT_TOO_LONG_OR_UNSAFE")
+            ?: return if (automatic == null) refuseFreshInsertion("RESULT_TOO_LONG_OR_UNSAFE", receipt)
                 else finishOriginal(automatic, "AUTO_RESULT_UNSAFE")
         val guardStarted = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         val session = guard.begin(draft.mode, first.snapshot, SystemClock.elapsedRealtime())
-            ?: return if (automatic == null) refuseFreshInsertion("CAPTURE_REJECTED")
+            ?: return if (automatic == null) refuseFreshInsertion("CAPTURE_REJECTED", receipt)
                 else finishOriginal(automatic, "AUTO_CAPTURE_REFUSED")
         if (automatic != null) {
             destinationCaptureCount++
@@ -5239,11 +5281,12 @@ class KoScribeService : AccessibilityService() {
         }
         if (!guard.publish(session.id, result)) {
             guard.end(session.id)
-            return if (automatic == null) refuseFreshInsertion("RESULT_REJECTED")
+            return if (automatic == null) refuseFreshInsertion("RESULT_REJECTED", receipt)
                 else finishOriginal(automatic, "AUTO_RESULT_REJECTED")
         }
         val transaction = FreshDestination(draftId, session.id, first.node, first.root,
-            first.generation, expected, host, token, hostWindowId, automatic)
+            first.generation, expected, host, token, hostWindowId, automatic, receipt,
+            if (receipt != null) first.editorInfo else null)
         freshDestination = transaction
         if (stableAuto != null) {
             val trace = StablePrecommitTrace(stableAuto.diagnosticReturnStart, readStarted, readFinished,
@@ -5257,13 +5300,23 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun commitFreshDestination(transaction: FreshDestination, result: String) {
-        if (ReviewSurfaceProbeMode.block()) return
+        val receipt = transaction.manualReceipt
+        if (ReviewSurfaceProbeMode.block()) {
+            receipt?.finish(ManualInsertTrace.Outcome.CANCELLED, "PROBE_BLOCKED")
+            return
+        }
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.PRECOMMIT ||
             unboundDraft.current()?.takeIf {
                 it.id == transaction.draftId && it.phase == UnboundDraftState.Phase.READY &&
                     it.result == result
-            } == null) return
-        val second = observeEditor(requiredStableField = transaction.autoIntent is StableOverlayAuto)
+            } == null) {
+            receipt?.finish(ManualInsertTrace.Outcome.CANCELLED, "PRECOMMIT_STALE")
+            return
+        }
+        receipt?.stage(ManualInsertTrace.Stage.FINAL_PRECOMMIT)
+        val second = observeEditor(requiredStableField = transaction.autoIntent is StableOverlayAuto,
+            manualPrecommit = receipt != null, manualExpected = if (receipt != null) transaction else null)
+        receipt?.observation(manualObservationCode())
         val same = second != null && sameFreshTarget(transaction, second)
         val automatic = transaction.autoIntent
         if (automatic != null && (!originalCanWrite(automatic) || !same ||
@@ -5284,13 +5337,15 @@ class KoScribeService : AccessibilityService() {
         transaction.stablePrecommitTrace?.finish(if (decision is GuardDecision.Refused)
             "RESERVE_${decision.reason.name}" else "RESERVE_READY")
         if (decision != GuardDecision.Ready) {
+            if (second != null && !same) receipt?.failure("TARGET_CHANGED")
+            if (decision is GuardDecision.Refused) receipt?.failure("GUARD_${decision.reason.name}")
             note("FRESH_INSERT_REFUSED")
             guard.end(transaction.id)
             freshDestination = null
             resetFreshComposition()
             if (automatic != null) finishOriginal(automatic, "AUTO_GUARD_REFUSED")
             else refuseFreshInsertion(if (second == null) observationCode.name else
-                (decision as GuardDecision.Refused).reason.name)
+                (decision as GuardDecision.Refused).reason.name, receipt)
             return
         }
         if (automatic != null) {
@@ -5314,7 +5369,7 @@ class KoScribeService : AccessibilityService() {
             freshDestination = null
             resetFreshComposition()
             releaseOwnHostLease("DRAFT_CHANGED")
-            return refuseFreshInsertion("DRAFT_CHANGED")
+            return refuseFreshInsertion("DRAFT_CHANGED", receipt)
         }
         transaction.phase = DestinationPhase.OBSERVING
         commitConfirmation = "PENDING"
@@ -5322,6 +5377,7 @@ class KoScribeService : AccessibilityService() {
         try {
             commitRequestCount++
             transaction.commitRequestedUptimeMs = SystemClock.uptimeMillis()
+            receipt?.requested()
             note("FRESH_COMMIT_REQUESTED_ONCE")
             second!!.connection.commitText(result, 1, null)
         } catch (_: Exception) {
@@ -5366,9 +5422,11 @@ class KoScribeService : AccessibilityService() {
     private fun verifyFreshCommit(transaction: FreshDestination, poll: Int) {
         if (freshDestination !== transaction || transaction.phase != DestinationPhase.OBSERVING)
             return
+        transaction.manualReceipt?.stage(ManualInsertTrace.Stage.POSTCOMMIT)
         if (!sameFreshHost(transaction)) return finishUncertain(transaction, "HOST_CHANGED")
         val observed = observeEditor(transaction.expected.beforeCount,
             transaction.expected.afterCount, postCommit = true, requiredStableField = transaction.autoIntent is StableOverlayAuto)
+        if (observed == null) transaction.manualReceipt?.failure("POST_OBS_${manualObservationCode()}")
         if (observed == null || !sameFreshTarget(transaction, observed))
             return finishUncertain(transaction, "TARGET_CHANGED")
         val verdict = CommitConfirmation.verdict(transaction.expected, observed.snapshot)
@@ -5377,6 +5435,7 @@ class KoScribeService : AccessibilityService() {
             freshDestination = null
             resetFreshComposition()
             commitConfirmation = "CONFIRMED"
+            transaction.manualReceipt?.finish(ManualInsertTrace.Outcome.CONFIRMED)
             endDraft(transaction.draftId, "INSERT_CONFIRMED", completed = true)
             return
         }
@@ -5420,6 +5479,7 @@ class KoScribeService : AccessibilityService() {
         releaseOwnHostLease("INSERT_UNCERTAIN")
         commitConfirmation = "UNCERTAIN"
         experimentPhase = "REVIEW_UNCERTAIN"
+        transaction.manualReceipt?.finish(ManualInsertTrace.Outcome.UNCERTAIN, "POST_$code")
         note("FRESH_COMMIT_UNCERTAIN_$code")
         status = "Insertion could not be confirmed. Check the field before Copy or manual paste."
         compactResultNotice = "Insertion unconfirmed. Check the field before Copy or manual paste."
@@ -5629,9 +5689,10 @@ class KoScribeService : AccessibilityService() {
 
     private fun Boolean.b(): Int = if (this) 1 else 0
 
-    private fun refuseFreshInsertion(code: String) {
+    private fun refuseFreshInsertion(code: String, receipt: ManualInsertTrace.Attempt? = null) {
         commitConfirmation = "REFUSED"
         experimentPhase = "REVIEW_READY"
+        receipt?.finish(ManualInsertTrace.Outcome.REFUSED, code)
         note("FRESH_INSERT_REFUSED_$code")
         status = when (code) {
             "SELECTION_NOT_COLLAPSED", "SELECTION_CHANGED" ->
@@ -5876,13 +5937,19 @@ class KoScribeService : AccessibilityService() {
         val root: AccessibilityNodeInfo,
         val connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection,
         val generation: Int,
+        val editorInfo: EditorInfo,
         val compositionState: CompositionState,
         val windowChildren: ChildWindowSnapshot?
     )
 
+    private fun manualObservationCode(): String =
+        if (observationCode == ObservationCode.NODE_EDITOR_MISMATCH)
+            ManualInsertTrace.mismatchCode(editorMismatchDetail) else observationCode.name
+
     private fun observeEditor(beforeCount: Int = 64, afterCount: Int = 64,
         postCommit: Boolean = false, requiredPackage: String? = if (BuildConfig.STABLE_OVERLAY_AUTO)
-            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false): Observation? {
+            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false,
+        manualPrecommit: Boolean = false, manualExpected: FreshDestination? = null): Observation? {
         if (startupExperiment == StartupExperiment.RESELECT) destinationCaptureCount++
         observationCode = ObservationCode.NOT_CHECKED
         editorMismatchDetail = "NONE"
@@ -5904,6 +5971,7 @@ class KoScribeService : AccessibilityService() {
         if (requiredPackage != null && info.packageName != requiredPackage)
             return mismatch("REQUIRED_PACKAGE")
         val observedGeneration = method.generation
+        val observedPackage = info.packageName
         val observedFieldId = info.fieldId
         val observedInputType = info.inputType
         if (startupExperiment == StartupExperiment.REVIEW && info.packageName == packageName)
@@ -5920,7 +5988,7 @@ class KoScribeService : AccessibilityService() {
             focusedWindows.single().displayId != Display.DEFAULT_DISPLAY)
             return refuse(ObservationCode.WRONG_DISPLAY)
         val focusedWindow = focusedWindows.single()
-        val root = focusedWindow.getRoot(0) ?: return refuse(ObservationCode.NO_FOCUSED_NODE)
+        var root = focusedWindow.getRoot(0) ?: return refuse(ObservationCode.NO_FOCUSED_NODE)
         if (!root.refresh()) return refuse(ObservationCode.NO_FOCUSED_NODE)
         if (startupExperiment == StartupExperiment.REVIEW) {
             val rootWindowMatches = root.windowId == focusedWindow.id
@@ -5929,8 +5997,10 @@ class KoScribeService : AccessibilityService() {
                 return mismatch("ROOT", "_WINDOW_${rootWindowMatches.b()}" +
                     "_PACKAGE_${rootPackageMatches.b()}")
         }
-        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        var focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return refuse(ObservationCode.NO_FOCUSED_NODE)
+        if (manualPrecommit && !runCatching { focus.refresh() }.getOrDefault(false))
+            return mismatch("MANUAL_NODE_BEFORE_READ")
         val focusFocused = focus.isFocused
         val focusEditable = focus.isEditable
         val focusPackageMatches = focus.packageName?.toString() == info.packageName
@@ -5962,6 +6032,22 @@ class KoScribeService : AccessibilityService() {
             stableFieldResource(info.fieldId) != StableFixtureField.ID))
             return mismatch("STABLE_FIELD")
         val initialUnique = focus.uniqueId?.takeIf(String::isNotBlank) ?: "source-node"
+        val initialViewId = focus.viewIdResourceName
+        val initialClass = focus.className?.toString()
+        val initialNodeType = focus.inputType
+        val manualTarget = manualExpected?.let { guard.session(it.id)?.target }
+        if (manualExpected != null && (manualTarget == null ||
+            guard.check(manualExpected.id, manualTarget,
+                SystemClock.elapsedRealtime()) != GuardDecision.Ready ||
+            method.generation != manualExpected.generation ||
+            info !== manualExpected.editorInfo || root != manualExpected.root ||
+            focus != manualExpected.node || observedPackage != manualTarget.packageName ||
+            focusedWindow.id != manualTarget.windowId || root.windowId != manualTarget.windowId ||
+            focus.windowId != manualTarget.windowId || initialUnique != manualTarget.uniqueNodeId ||
+            initialViewId != manualTarget.viewId || initialClass != manualTarget.className ||
+            observedFieldId != manualTarget.editorFieldId ||
+            observedInputType != manualTarget.inputType))
+            return mismatch("MANUAL_TARGET_BEFORE_READ")
         if (requiredPackage != null && (!method.currentInputStarted ||
             method.generation != observedGeneration || method.currentInputEditorInfo !== info ||
             info.fieldId != observedFieldId || info.inputType != observedInputType ||
@@ -5972,6 +6058,44 @@ class KoScribeService : AccessibilityService() {
             connection.getSurroundingText(beforeCount, afterCount,
                 InputConnection.GET_TEXT_WITH_STYLES)
         } catch (_: Exception) { null } ?: return refuse(ObservationCode.SURROUNDING_UNAVAILABLE)
+        if (manualPrecommit) {
+            if (!method.currentInputStarted || method.generation != observedGeneration ||
+                method.currentInputEditorInfo !== info || method.currentInputConnection == null ||
+                info.packageName != observedPackage || info.fieldId != observedFieldId ||
+                info.inputType != observedInputType)
+                return mismatch("MANUAL_SESSION_AFTER_READ")
+            val currentWindow = windows.filter {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+            }.singleOrNull()
+            val currentRoot = currentWindow?.getRoot(0)
+            if (currentWindow?.id != focusedWindow.id ||
+                currentWindow?.displayId != Display.DEFAULT_DISPLAY || currentRoot == null ||
+                currentRoot != root || !runCatching { currentRoot.refresh() }.getOrDefault(false) ||
+                currentRoot.windowId != focusedWindow.id ||
+                currentRoot.packageName?.toString() != observedPackage)
+                return mismatch("MANUAL_WINDOW_AFTER_READ")
+            val currentFocus = currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (currentFocus == null || currentFocus != focus ||
+                !runCatching { currentFocus.refresh() }.getOrDefault(false) ||
+                !currentFocus.isFocused || !currentFocus.isEditable || !currentFocus.isEnabled ||
+                currentFocus.isPassword || !safeInputType(currentFocus.inputType) ||
+                !EditorInputTypeAgreement.matches(currentFocus.inputType, observedInputType,
+                    Build.VERSION.SDK_INT) ||
+                currentFocus.windowId != focusedWindow.id ||
+                currentFocus.packageName?.toString() != observedPackage ||
+                (currentFocus.uniqueId?.takeIf(String::isNotBlank) ?: "source-node") != initialUnique ||
+                currentFocus.viewIdResourceName != initialViewId ||
+                currentFocus.className?.toString() != initialClass ||
+                currentFocus.inputType != initialNodeType)
+                return mismatch("MANUAL_NODE_AFTER_READ")
+            root = currentRoot
+            focus = currentFocus
+            if (!method.currentInputStarted || method.generation != observedGeneration ||
+                method.currentInputEditorInfo !== info || method.currentInputConnection == null ||
+                info.packageName != observedPackage || info.fieldId != observedFieldId ||
+                info.inputType != observedInputType)
+                return mismatch("MANUAL_SESSION_AFTER_READ")
+        }
         if (requiredPackage != null) {
             // The accessor creates new connection wrappers: compare the served session, not wrappers.
             if (!method.currentInputStarted || method.generation != observedGeneration ||
@@ -6108,7 +6232,8 @@ class KoScribeService : AccessibilityService() {
             note("POSTCOMMIT_COMPOSING_OBSERVED")
         observationCode = ObservationCode.READY
         note("OBS_READY_${composition.name}")
-        return Observation(snapshot, focus, root, connection, method.generation, composition,
+        return Observation(snapshot, focus, root, connection,
+            if (manualPrecommit) observedGeneration else method.generation, info, composition,
             if (startupExperiment == StartupExperiment.OVERLAY)
                 childWindowSnapshot(focusedWindows.single()) else null)
     }
@@ -6602,6 +6727,8 @@ class KoScribeService : AccessibilityService() {
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
                     Color.WHITE, size = 14f) {
                     if (!manualResult || currentPanel()) insertDraft(resultDraft.id)
+                    else manualInsertTrace.begin().finish(ManualInsertTrace.Outcome.REFUSED,
+                        "STALE_PANEL")
                 }.apply {
                     id = R.id.ready_insert
                 }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })

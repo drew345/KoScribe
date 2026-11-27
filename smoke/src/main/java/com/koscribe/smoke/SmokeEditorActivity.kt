@@ -16,11 +16,14 @@ import android.view.Display
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One standard editor containing only synthetic fixture text; no send action. */
 class SmokeEditorActivity : Activity() {
@@ -31,6 +34,7 @@ class SmokeEditorActivity : Activity() {
         const val EXTRA_REVIEW_SURFACE_PROBE = "com.koscribe.smoke.REVIEW_SURFACE_PROBE"
         const val EXTRA_STABLE_AUTO_FIXTURE = "com.koscribe.smoke.STABLE_AUTO_FIXTURE"
         const val EXTRA_MANUAL_RESULT_FIXTURE = "com.koscribe.smoke.MANUAL_RESULT_FIXTURE"
+        const val EXTRA_MANUAL_RECHECK_FIXTURE = "com.koscribe.smoke.MANUAL_RECHECK_FIXTURE"
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
         var current = WeakReference<SmokeEditorActivity>(null)
@@ -58,6 +62,95 @@ class SmokeEditorActivity : Activity() {
     private lateinit var heading: TextView
     private lateinit var messageEditor: EditText
     private var probeLogicalEpoch = 0
+    @Volatile private var manualRecheckArmed = false
+    @Volatile private var manualRecheckSwitch = false
+    @Volatile private var manualRecheckOriginalReads = 0
+    @Volatile private var manualRecheckAlternateReads = 0
+    @Volatile private var manualRecheckTriggerRead = 0
+    @Volatile private var manualRecheckSampleBeforeSwitch = false
+    @Volatile private var manualRecheckSampleMatchedOriginal = false
+    @Volatile private var manualRecheckSwitchFocusedAlternate = false
+    @Volatile private var manualRecheckSwitchCompletedBeforeReturn = false
+
+    data class ManualRecheckReceipt(val originalStyledReads: Int, val alternateStyledReads: Int,
+        val triggerRead: Int, val sampleBeforeSwitch: Boolean,
+        val sampleMatchedOriginal: Boolean, val switchedToAlternate: Boolean,
+        val switchCompletedBeforeReturn: Boolean,
+        val originalCommitCalls: Int, val alternateCommitCalls: Int)
+
+    fun manualRecheckOriginalEditor(): EditText? = findViewById(R.id.local_recheck_original_editor)
+    fun manualRecheckAlternateEditor(): EditText? = findViewById(R.id.local_recheck_alternate_editor)
+
+    /** A new owned test invocation may reuse this Activity after the previous one ended. */
+    fun resetManualPrecommitFixture(): Boolean {
+        if (!intent.getBooleanExtra(EXTRA_MANUAL_RECHECK_FIXTURE, false)) return false
+        val original = manualRecheckOriginalEditor() as? ManualRecheckEditor ?: return false
+        val alternate = manualRecheckAlternateEditor() as? ManualRecheckEditor ?: return false
+        manualRecheckArmed = false
+        original.resetCommitCalls()
+        alternate.resetCommitCalls()
+        return true
+    }
+
+    /** Arm only after REVIEW is READY and the test has deliberately selected the owned target. */
+    fun armManualPrecommitRecheck(switchDuringFinalRead: Boolean): Boolean {
+        if (!intent.getBooleanExtra(EXTRA_MANUAL_RECHECK_FIXTURE, false)) return false
+        val original = manualRecheckOriginalEditor() as? ManualRecheckEditor ?: return false
+        val alternate = manualRecheckAlternateEditor() as? ManualRecheckEditor ?: return false
+        if (!original.isFocused || alternate.isFocused || original.commitCalls != 0 ||
+            alternate.commitCalls != 0) return false
+        manualRecheckOriginalReads = 0
+        manualRecheckAlternateReads = 0
+        manualRecheckTriggerRead = 0
+        manualRecheckSampleBeforeSwitch = false
+        manualRecheckSampleMatchedOriginal = false
+        manualRecheckSwitchFocusedAlternate = false
+        manualRecheckSwitchCompletedBeforeReturn = false
+        manualRecheckSwitch = switchDuringFinalRead
+        manualRecheckArmed = true
+        return true
+    }
+
+    fun manualRecheckReceipt(): ManualRecheckReceipt = ManualRecheckReceipt(
+        manualRecheckOriginalReads, manualRecheckAlternateReads, manualRecheckTriggerRead,
+        manualRecheckSampleBeforeSwitch, manualRecheckSampleMatchedOriginal,
+        manualRecheckSwitchFocusedAlternate, manualRecheckSwitchCompletedBeforeReturn,
+        (manualRecheckOriginalEditor() as? ManualRecheckEditor)?.commitCalls ?: -1,
+        (manualRecheckAlternateEditor() as? ManualRecheckEditor)?.commitCalls ?: -1)
+
+    private fun manualRecheckRead(original: Boolean, sample: SurroundingText?) {
+        if (!manualRecheckArmed) return
+        if (!original) { manualRecheckAlternateReads++; return }
+        val count = ++manualRecheckOriginalReads
+        if (!manualRecheckSwitch || count != 2) return
+        manualRecheckTriggerRead = count
+        manualRecheckSampleBeforeSwitch = sample != null
+        val switchFocus = {
+            val source = manualRecheckOriginalEditor()
+            val alternate = manualRecheckAlternateEditor()
+            if (source != null && alternate != null) {
+                manualRecheckSampleMatchedOriginal = sample?.let {
+                    it.offset == 0 && it.text.toString() == source.text.toString() &&
+                        it.selectionStart == source.selectionStart && it.selectionEnd == source.selectionEnd
+                } == true
+                // The original connection already returned its real sample. Switch
+                // synchronously before that stale sample returns to KoScribe.
+                source.clearFocus()
+                manualRecheckSwitchFocusedAlternate = alternate.requestFocus() && alternate.isFocused
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) switchFocus()
+        else {
+            // Only wait for our own fixture UI operation, never a product callback.
+            val done = CountDownLatch(1)
+            if (!Handler(Looper.getMainLooper()).post {
+                    try { switchFocus() } finally { done.countDown() }
+                }) throw IllegalStateException("OWN_UI_SWITCH_POST_FAILED")
+            if (!done.await(1_500, TimeUnit.MILLISECONDS))
+                throw IllegalStateException("OWN_UI_SWITCH_TIMED_OUT")
+        }
+        manualRecheckSwitchCompletedBeforeReturn = manualRecheckSwitchFocusedAlternate
+    }
 
     /** Fixture-only oracle; the product cannot read this logical target marker. */
     fun probeLogicalEpoch(): Int = probeLogicalEpoch
@@ -146,6 +239,10 @@ class SmokeEditorActivity : Activity() {
         }
         if (intent.getBooleanExtra(EXTRA_MANUAL_RESULT_FIXTURE, false))
             root.addView(manualResultTargetField(), LinearLayout.LayoutParams(-1, -2))
+        if (intent.getBooleanExtra(EXTRA_MANUAL_RECHECK_FIXTURE, false)) {
+            root.addView(manualRecheckField(true), LinearLayout.LayoutParams(-1, -2))
+            root.addView(manualRecheckField(false), LinearLayout.LayoutParams(-1, -2))
+        }
         if (composedFixtures()) {
             root.addView(composedEditor(R.id.local_composed_match_editor, false),
                 LinearLayout.LayoutParams(-1, -2))
@@ -205,6 +302,18 @@ class SmokeEditorActivity : Activity() {
             if (manualTarget == null) fixtureRoot.addView(manualResultTargetField(),
                 LinearLayout.LayoutParams(-1, -2))
         } else if (manualTarget != null) fixtureRoot.removeView(manualTarget)
+        val recheckOriginal = manualRecheckOriginalEditor()
+        val recheckAlternate = manualRecheckAlternateEditor()
+        if (intent.getBooleanExtra(EXTRA_MANUAL_RECHECK_FIXTURE, false)) {
+            if (recheckOriginal == null) fixtureRoot.addView(manualRecheckField(true),
+                LinearLayout.LayoutParams(-1, -2))
+            if (recheckAlternate == null) fixtureRoot.addView(manualRecheckField(false),
+                LinearLayout.LayoutParams(-1, -2))
+        } else {
+            manualRecheckArmed = false
+            if (recheckAlternate != null) fixtureRoot.removeView(recheckAlternate)
+            if (recheckOriginal != null) fixtureRoot.removeView(recheckOriginal)
+        }
         val protectedField = fixtureRoot.findViewById<EditText>(R.id.local_protected_editor)
         if (manual || intent.getBooleanExtra(EXTRA_OMIT_PROTECTED_EDITOR, false)) {
             if (protectedField != null) fixtureRoot.removeView(protectedField)
@@ -262,6 +371,14 @@ class SmokeEditorActivity : Activity() {
     private fun manualResultTargetField(): EditText = EditText(this).apply {
         id = R.id.local_result_target_editor
         hint = "Synthetic manually chosen destination"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    }
+
+    private fun manualRecheckField(original: Boolean): EditText = ManualRecheckEditor(
+        this, { sample -> manualRecheckRead(original, sample) }).apply {
+        id = if (original) R.id.local_recheck_original_editor else R.id.local_recheck_alternate_editor
+        hint = if (original) "Original guarded manual destination" else "Different owned editor"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
     }
@@ -343,6 +460,38 @@ class SmokeEditorActivity : Activity() {
         super.onDestroy()
     }
 
+}
+
+/** Real InputConnection wrapper; reports the sample before a deterministic focus switch. */
+private class ManualRecheckEditor(context: Context,
+    private val onStyledRead: (SurroundingText?) -> Unit) : EditText(context) {
+    @Volatile var commitCalls = 0
+        private set
+    fun resetCommitCalls() { commitCalls = 0 }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val delegate = super.onCreateInputConnection(outAttrs) ?: return null
+        return object : InputConnectionWrapper(delegate, true) {
+            override fun getSurroundingText(beforeLength: Int, afterLength: Int,
+                flags: Int): SurroundingText? {
+                val sample = delegate.getSurroundingText(beforeLength, afterLength, flags)
+                if (beforeLength == 64 && afterLength == 64 &&
+                    flags and InputConnection.GET_TEXT_WITH_STYLES != 0) onStyledRead(sample)
+                return sample
+            }
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                commitCalls++
+                return delegate.commitText(text, newCursorPosition)
+            }
+
+            override fun commitText(text: CharSequence, newCursorPosition: Int,
+                textAttribute: TextAttribute?): Boolean {
+                commitCalls++
+                return delegate.commitText(text, newCursorPosition, textAttribute)
+            }
+        }
+    }
 }
 
 /** Test-only editor: acknowledges a commit without changing its visible text. */

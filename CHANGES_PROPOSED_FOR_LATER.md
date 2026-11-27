@@ -61,10 +61,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    destination evidence; a blinking cursor alone is not sufficient reason to
    remove the safeguards.
 
-   November 27 review proposals: test whether manual Insert still observes the
-   same served input session and focused field immediately after its precommit
-   editor read. Consider recording the first failed check and whether a write
-   was requested for each manual tap, using fixed codes and existing observations.
+   On November 27 Andrew approved checking the served input session and focused
+   field immediately after each manual precommit read, with a per-tap record
+   of the first failed check and whether a write was requested. The owned-editor
+   experiment is on `codex/manual-insert-diagnostics`. See [current progress](PROGRESS.md).
    OpenAI dot is the first undiagnosed destination. For Instagram comments,
    a longer passive observation could establish whether focus ever returns
    without a tap. The paused Karrot work retains its paired timing test.

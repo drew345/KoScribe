@@ -2,7 +2,15 @@
 
 Updated: 2026-11-27 (Asia/Seoul).
 
-November 27 source review identified two proposals for manual Insert: recheck the input session after the precommit read and record the first failed check per tap. See [compatibility backlog item 6](CHANGES_PROPOSED_FOR_LATER.md). The latest phone results remain those recorded below.
+## Manual Insert diagnostics and recheck, November 27
+
+Andrew authorized per-tap diagnostics and an owned-editor test that switches fields during the precommit read. Work is on the local branch `codex/manual-insert-diagnostics`, starting at `1a0a228`, which includes the November 25 phone build's translation source. Use the API-free manual REVIEW build in the controlled editor. The November 21 Karrot postcommit timing investigation stays paused at `a634e8d` on `codex/karrot-android17`.
+
+Each manual Insert tap now records its initial and final checks, first refusal and whether KoScribe requested a write. The eight most recent completed receipts use fixed codes and are held in memory. The service rechecks the served session and the focused editor after both precommit reads and uses the refreshed selection for the caret check.
+
+Independent source review cleared the app and fixture. All 168 unit tests passed. App and helper lint completed with zero errors (46 and 8 warnings respectively). The signed API-free REVIEW APK and helper are in `app/build/manual-insert-device/`. SHA-256 for the sample is `5BD2186AC11B31D53649CE5B4C9B33A8E92871172F495586D2B95CCFDAAA7B76`. The helper is `5F2B5BB10ED078C7BE602BECC795990A02C9102DBFDCF27FFDA9E71F24F7C0B4`. Both signatures match the verified November 25 daily rollback APK.
+
+Device status is pending. Run the two cases separately in `ManualPrecommitRecheckSmokeTest`, using one flag each. `manualPrecommitControlReady` checks for one preserving write in the original field. `manualPrecommitSwitchReady` moves focus while the final styled read is returning and requires zero writes to both fields. Restore the November 25 daily APK after the comparison. The next Karrot-specific test remains the signed-editor comparison recorded on its own branch.
 
 ## First-person subjects in 반말, November 25
 

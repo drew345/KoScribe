@@ -2,7 +2,7 @@ package com.koscribe.prototype
 
 import android.content.Context
 
-/** Compile-time destination for the isolated, explicit result-panel Insert experiment. */
+/** Compile-time destination for the reviewed result-panel Insert writer. */
 internal object ReviewedKarrotInsertMode {
     const val FIXTURE_PACKAGE = "com.koscribe.smoke"
     const val KARROT_PACKAGE = "com.towneers.www"
@@ -13,29 +13,31 @@ internal object ReviewedKarrotInsertMode {
 
     internal fun targetFor(config: String, debug: Boolean): String? = if (!debug) null else when (config) {
         "FIXTURE" -> FIXTURE_PACKAGE
-        "KARROT" -> KARROT_PACKAGE
+        "KARROT", "DAILY" -> KARROT_PACKAGE
         else -> null
     }
     val target: String? get() = targetFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
     val enabled: Boolean get() = target != null
     val fixture: Boolean get() = BuildConfig.DEBUG &&
         BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "FIXTURE"
-    val karrot: Boolean get() = BuildConfig.DEBUG &&
-        BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "KARROT"
+    internal fun oneShotFor(config: String, debug: Boolean): Boolean = debug && config == "KARROT"
+    val oneShot: Boolean get() = oneShotFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
+    val daily: Boolean get() = BuildConfig.DEBUG && BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "DAILY"
+    val real: Boolean get() = oneShot || daily
 
     /** Metadata-only routing; all editor reads still begin at the explicit Insert tap. */
     fun select(servedPackage: String?): Boolean = target != null && servedPackage == target
     internal fun routes(config: String, debug: Boolean, servedPackage: String?, mode: OutputMode): Boolean =
         mode != OutputMode.ENGLISH && targetFor(config, debug)?.let { it == servedPackage } == true
 
-    fun liveCampaignAvailable(context: Context): Boolean = karrot && runCatching {
+    fun liveCampaignAvailable(context: Context): Boolean = oneShot && runCatching {
         val app = context.applicationContext ?: context
         !app.getSharedPreferences(CAMPAIGN_PREFERENCES, Context.MODE_PRIVATE)
             .getBoolean(CONSUMED, false)
     }.getOrDefault(false)
 
     @Synchronized fun claimLiveDispatch(context: Context): Boolean {
-        if (!karrot) return false
+        if (!oneShot) return false
         return runCatching {
             val oneShot = claim ?: run {
                 val app = context.applicationContext ?: context

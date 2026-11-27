@@ -64,10 +64,6 @@ require(karrotNoReadProbe != "true" ||
 val reviewSurfaceProbe = providers.gradleProperty("koscribeReviewSurfaceProbe").orElse("OFF").get()
 val stableOverlayAuto = providers.gradleProperty("koscribeStableOverlayAuto").orElse("false").get()
 val relativeEmptyInsert = providers.gradleProperty("koscribeRelativeEmptyInsert").orElse("false").get()
-val karrotReviewedInsert = providers.gradleProperty("koscribeKarrotReviewedInsert").orElse("OFF").get()
-require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT")) {
-    "koscribeKarrotReviewedInsert must be OFF, FIXTURE, or KARROT"
-}
 val relativeEmptyReplay = providers.gradleProperty("koscribeRelativeEmptyReplay").orElse("false").get()
 require(relativeEmptyReplay in setOf("true", "false"))
 val relativeEmptyCompare = providers.gradleProperty("koscribeRelativeEmptyCompare").orElse("false").get()
@@ -87,6 +83,19 @@ val instagramReviewNoWrite = providers.gradleProperty("koscribeInstagramReviewNo
 require(instagramReviewNoWrite in setOf("true", "false")) {
     "koscribeInstagramReviewNoWrite must be true or false"
 }
+val quietDailyReview = startupExperimentArm == "REVIEW" && speechInput == "true" &&
+    translationInput == "true" && reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
+    relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
+    relativeEmptyCompare == "false" && karrotReadOnlyDecision == "false" &&
+    karrotManualTrial == "false" && instagramReviewNoWrite == "false" &&
+    listOf(visualTest, autoInsert, karrotServiceProbe, karrotEmptyConnectionProbe,
+        karrotNoReadProbe).all { it == "false" }
+// The established quiet daily REVIEW flags select this writer; explicit OFF still wins.
+val karrotReviewedInsert = providers.gradleProperty("koscribeKarrotReviewedInsert")
+    .orElse(if (quietDailyReview) "DAILY" else "OFF").get()
+require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT", "DAILY")) {
+    "koscribeKarrotReviewedInsert must be OFF, FIXTURE, KARROT, or DAILY"
+}
 require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
     relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
@@ -95,8 +104,9 @@ require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
     listOf(visualTest, autoInsert, karrotServiceProbe, karrotEmptyConnectionProbe,
         karrotNoReadProbe).all { it == "false" } &&
     (karrotReviewedInsert != "FIXTURE" || (speechInput == "false" && translationInput == "false")) &&
-    (karrotReviewedInsert != "KARROT" || (speechInput == "true" && translationInput == "true")))) {
-    "Reviewed Karrot Insert requires isolated secure REVIEW; FIXTURE is API-free and KARROT uses live speech/translation"
+    (karrotReviewedInsert !in setOf("KARROT", "DAILY") ||
+        (speechInput == "true" && translationInput == "true")))) {
+    "Reviewed Karrot Insert requires isolated secure REVIEW; FIXTURE is API-free and KARROT/DAILY use live speech/translation"
 }
 require(instagramReviewNoWrite != "true" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&

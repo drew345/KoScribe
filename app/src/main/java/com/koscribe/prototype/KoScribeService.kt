@@ -296,7 +296,7 @@ class KoScribeService : AccessibilityService() {
             " COPY_REQUESTS=$reviewedCopyRequests" +
             " ${relativeEmptyInsert.readCounts()}" +
             " FIRST_SITE=$reviewedFirstSite FIRST_REASON=$reviewedFirstReason" +
-            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.karrot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
+            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; ReviewedKarrotInsertMode.oneShot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
 
     private fun reviewedReady(): Boolean {
         if (!ReviewedKarrotInsertMode.enabled || !serviceConnected || Build.VERSION.SDK_INT != 37 ||
@@ -364,7 +364,7 @@ class KoScribeService : AccessibilityService() {
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
         }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
             targetPackage = relativeWriterTarget(),
-            requireSignature = !ReviewedKarrotInsertMode.karrot,
+            requireSignature = !ReviewedKarrotInsertMode.real,
             session = {
                 (inputMethod as? TrackingInputMethod)?.let { method ->
                     RelativeEmptyInsert.SessionSnapshot(method.generation,
@@ -6744,7 +6744,7 @@ class KoScribeService : AccessibilityService() {
 
         if (reviewedTap) {
             if (!reviewedReady()) return reviewedRefuse("REVIEWED_NOT_READY", "CAPTURE", receipt)
-            if (ReviewedKarrotInsertMode.karrot &&
+            if (ReviewedKarrotInsertMode.oneShot &&
                 (reviewedKarrotDispatchClaimed.get() ||
                     !ReviewedKarrotInsertMode.liveCampaignAvailable(this)))
                 return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "CAPTURE", receipt)
@@ -6955,7 +6955,7 @@ class KoScribeService : AccessibilityService() {
                 reviewedRefuse("COMMIT_PRECONDITION_CHANGED", "DISPATCH", receipt)
                 else refuseFreshInsertion("COMMIT_PRECONDITION_CHANGED", receipt)
         }
-        if (transaction.reviewed && ReviewedKarrotInsertMode.karrot &&
+        if (transaction.reviewed && ReviewedKarrotInsertMode.oneShot &&
             (!reviewedKarrotDispatchClaimed.compareAndSet(false, true) ||
                 !ReviewedKarrotInsertMode.claimLiveDispatch(this))) {
             endFreshProof(transaction)

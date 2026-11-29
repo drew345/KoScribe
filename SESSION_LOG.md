@@ -1,5 +1,18 @@
 # Session log
 
+## 2026-11-29 — Prepare isolated ChatGPT no-write decision probe
+
+Andrew reported two fresh empty ChatGPT EN Insert refusals with SwiftKey still
+visible, matching the ordinary Karrot refusal code. Added an explicit ChatGPT
+target to the existing one-shot read-only decision arm in a separate worktree.
+The observer remains bounded to two styled 1+1 reads, exact input/window/node
+continuity and independent zero-caret evidence. It discards nonempty results.
+Independent source review cleared the change. All 231 host tests passed, the
+debug APK assembled, release/default flag checks passed and an unarmed ChatGPT
+target was rejected at configuration. No device test, installation or writer
+change occurred. The candidate and BuildConfig are saved under ignored
+`app/build/chatgpt-read-only-20261129/`.
+
 ## 2026-11-27 — Install the merged daily build for everyday use
 
 At Andrew's request, merged the tested empty-Karrot writer and ordinary Insert diagnostics into local `main`, including the accepted Korean prompt changes. The daily configuration gives each fresh draft its own guarded write attempt. All 231 unit tests and six signed-editor A35 cases passed independent review. Installed the signed daily APK (`2C619CCB…`) in place, verified speech, translation, SwiftKey and idle status, and restored the pre-test helper. Kept signed rollback APKs and the unmerged `codex/karrot-insertion` experiment. Removed three fully merged local branch names. [Build and device record](docs/DEVICE_TESTS.md#november-27-daily-build-on-the-a35).

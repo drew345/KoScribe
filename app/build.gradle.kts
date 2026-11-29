@@ -75,6 +75,14 @@ val karrotReadOnlyDecision = providers.gradleProperty("koscribeKarrotReadOnlyDec
 require(karrotReadOnlyDecision in setOf("true", "false")) {
     "koscribeKarrotReadOnlyDecision must be true or false"
 }
+val readOnlyDecisionTarget = providers.gradleProperty("koscribeReadOnlyDecisionTarget")
+    .orElse("KARROT").get()
+require(readOnlyDecisionTarget in setOf("KARROT", "CHATGPT")) {
+    "koscribeReadOnlyDecisionTarget must be KARROT or CHATGPT"
+}
+require(readOnlyDecisionTarget != "CHATGPT" || karrotReadOnlyDecision == "true") {
+    "ChatGPT read-only target requires the isolated read-only decision arm"
+}
 val karrotManualTrial = providers.gradleProperty("koscribeKarrotManualTrial").orElse("false").get()
 require(karrotManualTrial in setOf("true", "false")) {
     "koscribeKarrotManualTrial must be true or false"
@@ -191,6 +199,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", relativeEmptyReplay)
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", relativeEmptyCompare)
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", karrotReadOnlyDecision)
+            buildConfigField("String", "READ_ONLY_DECISION_TARGET", "\"$readOnlyDecisionTarget\"")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", instagramReviewNoWrite)
         }
@@ -210,6 +219,7 @@ android {
             buildConfigField("boolean", "RELATIVE_EMPTY_REPLAY", "false")
             buildConfigField("boolean", "RELATIVE_EMPTY_COMPARE", "false")
             buildConfigField("boolean", "KARROT_READ_ONLY_DECISION", "false")
+            buildConfigField("String", "READ_ONLY_DECISION_TARGET", "\"OFF\"")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", "false")
         }

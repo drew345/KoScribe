@@ -1,6 +1,25 @@
 # Current progress
 
-Updated: 2026-11-27 (Asia/Seoul).
+Updated: 2026-11-29 (Asia/Seoul).
+
+## November 29 isolated ChatGPT read-only decision candidate
+
+In `codex/chatgpt-insert-probe` from `5059245`, the existing one-shot Karrot
+read-only decision observer can select the exact Android ChatGPT package through
+an explicit debug build flag. The replay arm still blocks all writes, recording,
+API and clipboard paths; the ordinary and reviewed writers are unchanged.
+The historical Karrot target remains the default for this observer. The daily
+build recorded below remains installed; this candidate has not run on a phone.
+
+The API-free ChatGPT configuration passed all 231 host tests with zero failures
+and assembled. Its generated BuildConfig has OFF startup, CHATGPT target,
+replay/read-only enabled and every writer, speech, translation and other probe
+flag disabled. Release generation hard-coded the target and replay/read-only
+flags OFF. Ordinary debug generation kept its read-only arm disabled and its
+historical Karrot target default. The isolated APK and matching BuildConfig are
+in ignored `app/build/chatgpt-read-only-20261129/`. The APK SHA-256 is
+`18063BA98A68D6B0D002F72461A28EE1A0EC895C67E47FEF134CDE0F3B3FCFEF`.
+[Scoped protocol](docs/INSTRUMENTATION.md#chatgpt-empty-composer-decision-with-writes-disabled-candidate-november-29).
 
 ## November 27 daily build on the A35
 

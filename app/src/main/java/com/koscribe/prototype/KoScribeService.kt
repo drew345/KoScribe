@@ -60,8 +60,6 @@ class KoScribeService : AccessibilityService() {
     companion object {
         private const val RELATIVE_DECISION_ACTION = "com.koscribe.prototype.RELATIVE_EMPTY_DECISION_ONCE"
         private const val RELATIVE_DECISION_TAG = "KoScribeDecision"
-        private const val KARROT_READ_ONLY_ACTION = "com.koscribe.prototype.KARROT_READ_ONLY_DECISION_ONCE"
-        private const val KARROT_READ_ONLY_TAG = "KoScribeKarrotDecision"
         private const val KARROT_TRIAL_ACTION = "com.koscribe.prototype.KARROT_MANUAL_TRIAL_ARM"
         private const val KARROT_TRIAL_TAG = "KoScribeKarrotTrial"
         private val reviewedKarrotDispatchClaimed = AtomicBoolean(false)
@@ -710,11 +708,13 @@ class KoScribeService : AccessibilityService() {
     private val karrotReadOnlyRequested = AtomicBoolean(false)
     private val karrotReadOnlyToken = AtomicReference<KarrotReadOnlyToken?>(null)
     private val karrotReadOnlyStatus = AtomicReference(
-        "KARROT_READ_ONLY_DECISION_V1 STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0")
+        "${KarrotReadOnlyDecisionMode.target?.receipt ?: "READ_ONLY_DECISION_V1"}" +
+            " STATE=IDLE READ_CALLS=0 COMMIT_REQUESTS=0")
     private val karrotReadOnlyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == KARROT_READ_ONLY_ACTION && KarrotReadOnlyDecisionMode.enabled)
-                Log.i(KARROT_READ_ONLY_TAG, "REQUEST=${requestKarrotReadOnlyDecision()}")
+            val target = KarrotReadOnlyDecisionMode.target ?: return
+            if (KarrotReadOnlyDecisionMode.enabled && intent?.action == target.action)
+                Log.i(target.tag, "REQUEST=${requestKarrotReadOnlyDecision()}")
         }
     }
 
@@ -3081,13 +3081,23 @@ class KoScribeService : AccessibilityService() {
             writer.println(karrotTrialStatus.get())
             return
         }
-        if (args.size == 1 && args[0] == "--karrot-read-only-decision-once") {
-            writer.println("KARROT_READ_ONLY_DECISION_V1 REQUEST=${requestKarrotReadOnlyDecision()}")
+        val readOnlyCommandTarget = if (args.size == 1) when (args[0]) {
+            "--karrot-read-only-decision-once", "--karrot-read-only-decision-status" ->
+                KarrotReadOnlyDecisionMode.Target.KARROT
+            "--chatgpt-read-only-decision-once", "--chatgpt-read-only-decision-status" ->
+                KarrotReadOnlyDecisionMode.Target.CHATGPT
+            else -> null
+        } else null
+        if (readOnlyCommandTarget != null && args[0].endsWith("-once")) {
+            val request = if (readOnlyCommandTarget == KarrotReadOnlyDecisionMode.target)
+                requestKarrotReadOnlyDecision() else "OFF"
+            writer.println("${readOnlyCommandTarget.receipt} REQUEST=$request")
             return
         }
-        if (args.size == 1 && args[0] == "--karrot-read-only-decision-status") {
-            writer.println(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyStatus.get()
-                else "KARROT_READ_ONLY_DECISION_V1 DISABLED")
+        if (readOnlyCommandTarget != null && args[0].endsWith("-status")) {
+            writer.println(if (KarrotReadOnlyDecisionMode.enabled &&
+                    readOnlyCommandTarget == KarrotReadOnlyDecisionMode.target)
+                karrotReadOnlyStatus.get() else "${readOnlyCommandTarget.receipt} DISABLED")
             return
         }
         if (args.size == 1 && args[0] == "--relative-empty-decision-once") {
@@ -3671,21 +3681,21 @@ class KoScribeService : AccessibilityService() {
         karrotMetadataQuickStable(frame) { karrotEmptyLive(token) }
 
     private fun karrotMetadataQuickStable(frame: KarrotEmptyFrame,
-        live: () -> Boolean): Boolean {
+        targetPackage: String = "com.towneers.www", live: () -> Boolean): Boolean {
         if (!live() || karrotProbeMutationEpoch != frame.mutationEpoch ||
             !karrotProbeIdle() || !karrotEmptyDeviceReady()) return false
         val method = frame.method
         val info = method.currentInputEditorInfo ?: return false
         return method.currentInputStarted && method.generation == frame.generation &&
-            info === frame.info && info.packageName == "com.towneers.www" &&
+            info === frame.info && info.packageName == targetPackage &&
             info.fieldId == frame.fieldId && info.inputType == frame.inputType &&
             karrotProbeAutofillId(info) == frame.autofillId &&
             KarrotEmptyReadPolicy.permitsPreReadSelection(
                 info.initialSelStart, info.initialSelEnd) &&
             frame.root.windowId == frame.windowId &&
-            frame.root.packageName?.toString() == "com.towneers.www" &&
+            frame.root.packageName?.toString() == targetPackage &&
             frame.node.windowId == frame.windowId &&
-            frame.node.packageName?.toString() == "com.towneers.www" &&
+            frame.node.packageName?.toString() == targetPackage &&
             karrotEmptyNodeSafe(frame.node)
     }
 
@@ -3702,14 +3712,15 @@ class KoScribeService : AccessibilityService() {
     private fun karrotEmptyPreflight(token: KarrotEmptyToken): Pair<KarrotEmptyFrame?, String> =
         karrotMetadataPreflight { karrotEmptyLive(token) }
 
-    private fun karrotMetadataPreflight(live: () -> Boolean): Pair<KarrotEmptyFrame?, String> {
+    private fun karrotMetadataPreflight(targetPackage: String = "com.towneers.www",
+        live: () -> Boolean): Pair<KarrotEmptyFrame?, String> {
         if (Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID))
             return null to "WRONG_USER"
         if (!karrotProbeIdle() || !karrotEmptyDeviceReady()) return null to "SERVICE_NOT_READY"
         val method = inputMethod as? TrackingInputMethod ?: return null to "NO_INPUT_METHOD"
         if (!method.currentInputStarted) return null to "INPUT_NOT_STARTED"
         val info = method.currentInputEditorInfo ?: return null to "NO_EDITOR_INFO"
-        if (info.packageName != "com.towneers.www" || !safeInputType(info.inputType))
+        if (info.packageName != targetPackage || !safeInputType(info.inputType))
             return null to "EDITOR_UNSAFE_OR_OTHER"
         if (!KarrotEmptyReadPolicy.permitsPreReadSelection(
                 info.initialSelStart, info.initialSelEnd)) return null to "INITIAL_SELECTION_INVALID"
@@ -3728,37 +3739,37 @@ class KoScribeService : AccessibilityService() {
         if (window.displayId != Display.DEFAULT_DISPLAY) return null to "WRONG_DISPLAY"
         if (!live()) return null to "TIMEOUT"
         val root = window.getRoot(0) ?: return null to "NO_ROOT"
-        if (root.windowId != window.id || root.packageName?.toString() != "com.towneers.www")
+        if (root.windowId != window.id || root.packageName?.toString() != targetPackage)
             return null to "ROOT_OWNER_MISMATCH"
         if (!live()) return null to "TIMEOUT"
         if (!root.refresh()) return null to "ROOT_REFRESH_FAILED"
-        if (root.windowId != window.id || root.packageName?.toString() != "com.towneers.www")
+        if (root.windowId != window.id || root.packageName?.toString() != targetPackage)
             return null to "ROOT_OWNER_CHANGED"
         if (!live()) return null to "TIMEOUT"
         val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return null to "NO_FOCUSED_INPUT_NODE"
-        if (node.windowId != window.id || node.packageName?.toString() != "com.towneers.www" ||
+        if (node.windowId != window.id || node.packageName?.toString() != targetPackage ||
             !karrotEmptyNodeSafe(node)) return null to "NODE_UNSAFE_OR_OTHER"
         if (!live()) return null to "TIMEOUT"
         if (!node.refresh()) return null to "NODE_REFRESH_FAILED"
-        if (node.windowId != window.id || node.packageName?.toString() != "com.towneers.www" ||
+        if (node.windowId != window.id || node.packageName?.toString() != targetPackage ||
             !karrotEmptyNodeSafe(node)) return null to "NODE_CHANGED_OR_UNSAFE"
         if (!live()) return null to "TIMEOUT"
         val currentRoot = window.getRoot(0) ?: return null to "ROOT_LOST"
         if (currentRoot != root) return null to "ROOT_CHANGED"
         if (!live()) return null to "TIMEOUT"
         if (!currentRoot.refresh() || currentRoot.windowId != window.id ||
-            currentRoot.packageName?.toString() != "com.towneers.www") return null to "ROOT_CHANGED"
+            currentRoot.packageName?.toString() != targetPackage) return null to "ROOT_CHANGED"
         if (!live()) return null to "TIMEOUT"
         val currentNode = currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return null to "NODE_LOST"
         if (currentNode != node || currentNode.windowId != window.id ||
-            currentNode.packageName?.toString() != "com.towneers.www" ||
+            currentNode.packageName?.toString() != targetPackage ||
             !karrotEmptyNodeSafe(currentNode)) return null to "NODE_CHANGED_OR_UNSAFE"
         if (!live() || karrotProbeMutationEpoch != epoch ||
             !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
             !method.currentInputStarted || method.generation != generation ||
-            method.currentInputEditorInfo !== info || info.packageName != "com.towneers.www" ||
+            method.currentInputEditorInfo !== info || info.packageName != targetPackage ||
             info.fieldId != fieldId || info.inputType != inputType ||
             karrotProbeAutofillId(info) != autofillId)
             return null to "PREFLIGHT_CHANGED"
@@ -3793,7 +3804,7 @@ class KoScribeService : AccessibilityService() {
         karrotMetadataContinuity(frame) { karrotEmptyLive(token) }
 
     private fun karrotMetadataContinuity(frame: KarrotEmptyFrame,
-        live: () -> Boolean): String {
+        targetPackage: String = "com.towneers.www", live: () -> Boolean): String {
         if (!live() || !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
             karrotProbeMutationEpoch != frame.mutationEpoch ||
             Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID))
@@ -3801,7 +3812,7 @@ class KoScribeService : AccessibilityService() {
         val method = frame.method
         val info = method.currentInputEditorInfo ?: return "INPUT_CHANGED"
         if (!method.currentInputStarted || method.generation != frame.generation ||
-            info !== frame.info || info.packageName != "com.towneers.www" ||
+            info !== frame.info || info.packageName != targetPackage ||
             info.fieldId != frame.fieldId || info.inputType != frame.inputType ||
             karrotProbeAutofillId(info) != frame.autofillId)
             return "INPUT_CHANGED"
@@ -3816,13 +3827,13 @@ class KoScribeService : AccessibilityService() {
         if (root != frame.root) return "ROOT_CHANGED"
         if (!live()) return "TIMEOUT"
         if (!root.refresh() || root.windowId != frame.windowId ||
-            root.packageName?.toString() != "com.towneers.www") return "ROOT_CHANGED"
+            root.packageName?.toString() != targetPackage) return "ROOT_CHANGED"
         if (!live()) return "TIMEOUT"
         val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "NODE_LOST"
         if (node != frame.node) return "NODE_CHANGED"
         if (!live()) return "TIMEOUT"
         if (!node.refresh() || node.windowId != frame.windowId ||
-            node.packageName?.toString() != "com.towneers.www" ||
+            node.packageName?.toString() != targetPackage ||
             !karrotEmptyNodeSafe(node)) return "NODE_CHANGED_OR_UNSAFE"
         if (!live() || karrotProbeMutationEpoch != frame.mutationEpoch ||
             !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
@@ -3860,7 +3871,7 @@ class KoScribeService : AccessibilityService() {
                 "ATTEMPTED_NO_RETURN" else first
             val secondObserved = if (second == "NOT_CALLED" && token.calls.get() > 1)
                 "ATTEMPTED_NO_RETURN" else second
-            ("KARROT_READ_ONLY_DECISION_V1 STATE=$state REASON=$reason" +
+            ("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=$state REASON=$reason" +
                 " READ1=$firstObserved READ2=$secondObserved SOURCE=$source POSITION=$position" +
                 " INDEPENDENT_CARET=${token.caretEvidence}" +
                 " COMPOSITION=${token.composition} UNRESOLVED=${token.dirty}" +
@@ -3868,9 +3879,9 @@ class KoScribeService : AccessibilityService() {
                 " CALLS_ATTEMPTED=${token.calls.get()} CALLS_RETURNED=${token.returns.get()}" +
                 " CALLS_THROWN=${token.throws.get()} CAPTURES=$destinationCaptureCount" +
                 " COMMIT_REQUESTS=$commitRequestCount" +
-                " SCOPE=FOCUSED_KARROT_NO_WRITE").also { karrotReadOnlyStatus.set(it) }
+                " SCOPE=${KarrotReadOnlyDecisionMode.target?.scope}").also { karrotReadOnlyStatus.set(it) }
         }
-        Log.i(KARROT_READ_ONLY_TAG, line)
+        Log.i(KarrotReadOnlyDecisionMode.target?.tag ?: "KoScribeReadOnlyDecision", line)
         token.screenReceiver?.let { receiver ->
             token.screenReceiver = null
             main.post { runCatching { unregisterReceiver(receiver) } }
@@ -3894,12 +3905,12 @@ class KoScribeService : AccessibilityService() {
         if (!karrotReadOnlyRequested.compareAndSet(false, true)) return "ALREADY_REQUESTED"
         val token = KarrotReadOnlyToken(SystemClock.uptimeMillis() + 3000L)
         if (!karrotProbeBusy.compareAndSet(false, true)) {
-            karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=INCOMPLETE" +
+            karrotReadOnlyStatus.set("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=INCOMPLETE" +
                 " REASON=BUSY READ1=NOT_CALLED READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
             return "BUSY"
         }
         karrotReadOnlyToken.set(token)
-        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=QUEUED READ1=NOT_CALLED" +
+        karrotReadOnlyStatus.set("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=QUEUED READ1=NOT_CALLED" +
             " READ2=NOT_CALLED CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
         if (!main.post { startKarrotReadOnlyDecision(token) }) {
             karrotDecisionComplete(token, "INCOMPLETE", "START_POST_FAILED")
@@ -3934,7 +3945,11 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val admitted = selection!!
-        val preflight = runCatching { karrotMetadataPreflight { karrotDecisionLive(token) } }
+        val preflight = runCatching {
+            karrotMetadataPreflight(KarrotReadOnlyDecisionMode.target!!.packageName) {
+                karrotDecisionLive(token)
+            }
+        }
             .getOrNull()
         val frame = preflight?.first
         if (frame == null) {
@@ -3947,7 +3962,7 @@ class KoScribeService : AccessibilityService() {
                 source = admitted.source.name, position = "ZERO")
             return
         }
-        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=PREFLIGHT_PASSED" +
+        karrotReadOnlyStatus.set("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=PREFLIGHT_PASSED" +
             " READ1=NOT_CALLED READ2=NOT_CALLED SOURCE=${token.source}" +
             " POSITION=ZERO CALLS_ATTEMPTED=0 COMMIT_REQUESTS=0")
         val receiver = object : BroadcastReceiver() {
@@ -3984,13 +3999,17 @@ class KoScribeService : AccessibilityService() {
         selection: RelativeEmptyPolicy.Selection): Boolean = karrotDecisionLive(token) &&
         karrotDecisionSwiftKey() && relativeEmptyEvidence.current() == selection &&
         RelativeEmptyPolicy.admits(selection) &&
-        karrotMetadataContinuity(frame) { karrotDecisionLive(token) } == "CONTINUITY_STABLE"
+        karrotMetadataContinuity(frame, KarrotReadOnlyDecisionMode.target!!.packageName) {
+            karrotDecisionLive(token)
+        } == "CONTINUITY_STABLE"
 
     /** Inspect length before touching any content. Retain only a synthetic empty sample. */
     private fun karrotDecisionRead(frame: KarrotEmptyFrame,
         token: KarrotReadOnlyToken): KarrotDecisionRead {
         if (!karrotDecisionLive(token) || !karrotEmptyDeviceReady() ||
-            !karrotMetadataQuickStable(frame, { karrotDecisionLive(token) }))
+            !karrotMetadataQuickStable(frame, KarrotReadOnlyDecisionMode.target!!.packageName, {
+                karrotDecisionLive(token)
+            }))
             return KarrotDecisionRead("PREREAD_CHANGED")
         val reserved = synchronized(token.gate) {
             if (token.completed.get() || karrotReadOnlyToken.get() !== token ||
@@ -4054,7 +4073,7 @@ class KoScribeService : AccessibilityService() {
                             return@post
                         }
                         proof.captureFirst(result.sample, SystemClock.uptimeMillis())
-                        karrotReadOnlyStatus.set("KARROT_READ_ONLY_DECISION_V1 STATE=FIRST_RETURNED" +
+                        karrotReadOnlyStatus.set("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=FIRST_RETURNED" +
                             " READ1=${result.code} READ2=NOT_CALLED SOURCE=${selection.source.name}" +
                             " POSITION=ZERO CALLS_ATTEMPTED=${token.calls.get()}" +
                             " CALLS_RETURNED=${token.returns.get()} COMMIT_REQUESTS=0")
@@ -4090,7 +4109,7 @@ class KoScribeService : AccessibilityService() {
                     selection.source.name, "ZERO")
                 if (karrotReadOnlyToken.compareAndSet(token, null)) karrotProbeBusy.set(false)
             }
-        }, "KoScribe-karrot-decision-read")
+        }, "KoScribe-read-only-decision-read")
         token.workerStarted.set(true)
         if (runCatching { worker.start() }.isFailure) {
             token.workerStarted.set(false)
@@ -4123,7 +4142,8 @@ class KoScribeService : AccessibilityService() {
                         karrotDecisionComplete(it, "INCOMPLETE", "INPUT_STARTED")
                     }
                     generation++
-                    if (attribute.packageName == "com.towneers.www" && safeInputType(attribute.inputType))
+                    if (attribute.packageName == KarrotReadOnlyDecisionMode.target!!.packageName &&
+                        safeInputType(attribute.inputType))
                         relativeEmptyEvidence.start(generation, attribute.initialSelStart,
                             attribute.initialSelEnd)
                     else relativeEmptyEvidence.clear()
@@ -4563,7 +4583,8 @@ class KoScribeService : AccessibilityService() {
             serviceConnected = true
             registerReceiver(if (KarrotReadOnlyDecisionMode.enabled) karrotReadOnlyReceiver
                 else relativeDecisionReceiver,
-                IntentFilter(if (KarrotReadOnlyDecisionMode.enabled) KARROT_READ_ONLY_ACTION
+                IntentFilter(if (KarrotReadOnlyDecisionMode.enabled)
+                    KarrotReadOnlyDecisionMode.target!!.action
                     else RELATIVE_DECISION_ACTION),
                 android.Manifest.permission.DUMP, main, Context.RECEIVER_EXPORTED)
             return
@@ -4652,7 +4673,8 @@ class KoScribeService : AccessibilityService() {
         }
         if (RelativeEmptyReplayMode.enabled) {
             if (KarrotReadOnlyDecisionMode.enabled) {
-                if (event.packageName?.toString() == "com.towneers.www") {
+                if (event.packageName?.toString() ==
+                    KarrotReadOnlyDecisionMode.target!!.packageName) {
                     when (event.eventType) {
                         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
                         AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->

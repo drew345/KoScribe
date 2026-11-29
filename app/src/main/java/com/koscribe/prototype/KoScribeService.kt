@@ -72,6 +72,20 @@ class KoScribeService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val instagramObserver = InstagramReviewObserver()
     private val instagramPackage = "com.instagram.android"
+    private var instagramPreviewOwner: Any? = null
+    private var instagramPreviewDraftId: String? = null
+
+    /** This checks input metadata only. A destination is captured later by Insert. */
+    private fun instagramPreviewEligible(draft: UnboundDraftState.Draft?): Boolean {
+        if (!BuildConfig.DEBUG || !BuildConfig.INSTAGRAM_ENGLISH_PREVIEW || !serviceConnected ||
+            draft?.mode != OutputMode.ENGLISH || draft.source != UnboundDraftState.Source.SPEECH ||
+            draft.phase != UnboundDraftState.Phase.REVIEW) return false
+        val method = inputMethod as? TrackingInputMethod
+        if (method?.currentInputStarted != true ||
+            method.currentInputEditorInfo?.packageName != instagramPackage) return false
+        return InstagramEnglishPreviewPolicy.eligible(
+            true, draft, true, instagramPackage, karrotTrialKeyboardShown())
+    }
 
     /** DUMP arm declares the selected surface and an empty Instagram composer. */
     private fun armInstagramReview(surface: InstagramReviewObserver.Surface): String {
@@ -4466,6 +4480,12 @@ class KoScribeService : AccessibilityService() {
         if (freshDestination != null) { gate = IdleRefreshGate.DESTINATION; return }
         val draft = unboundDraft.current()
         if (draft != null) {
+            if (instagramPreviewOwner != null && draft.phase == UnboundDraftState.Phase.REVIEW) {
+                gate = IdleRefreshGate.DRAFT_REVIEW
+                idleBubbleVisible = true
+                if (forceRender || bubble == null) renderBubble()
+                return
+            }
             if (draft.phase == UnboundDraftState.Phase.REVIEW ||
                 draft.phase == UnboundDraftState.Phase.TRANSLATING) {
                 gate = IdleRefreshGate.DRAFT_REVIEW
@@ -5954,8 +5974,107 @@ class KoScribeService : AccessibilityService() {
             if (autoForDraft(draft.id) === originalIntent)
                 clearAutoIntent("AUTO_HOST_LEASE_UNAVAILABLE")
         }
+        if (instagramPreviewEligible(draft) &&
+            bubbleFrame().area.let { it.bottom - it.top >= dp(190) && it.right - it.left >= dp(180) }) {
+            val owner = Any().also { draftReviewOwner = it }
+            instagramPreviewOwner = owner
+            instagramPreviewDraftId = draft.id
+            idleBubbleVisible = true
+            expanded = true
+            experimentPhase = "INSTAGRAM_ENGLISH_PREVIEW"
+            renderBubble()
+            val previewHost = bubble
+            if (previewHost?.findViewById<Button>(R.id.instagram_preview_confirm)?.isAttachedToWindow == true) {
+                main.postDelayed({
+                    if (instagramPreviewOwner === owner && draftReviewOwner === owner &&
+                        unboundDraft.current()?.let {
+                            it.id == draft.id && it.phase == UnboundDraftState.Phase.REVIEW
+                        } == true && (bubble?.let {
+                            it.isShown && it.isEnabled &&
+                                it.findViewById<Button>(R.id.instagram_preview_confirm)?.isShown == true
+                        } != true || bubbleFrame().area.let {
+                                it.bottom - it.top < dp(190) || it.right - it.left < dp(180)
+                            }))
+                        handoffInstagramPreviewToActivity(draft.id, owner)
+                }, 1_000L)
+                return
+            }
+            // A missing overlay is an ordinary editable review, not a lost draft.
+            instagramPreviewOwner = null
+            instagramPreviewDraftId = null
+            draftReviewOwner = null
+            idleBubbleVisible = false
+            expanded = false
+            renderBubble()
+            if (bubble != null) {
+                endDraft(draft.id, "INSTAGRAM_PREVIEW_REMOVE_FAILED")
+                return
+            }
+        }
         renderBubble()
         launchReview()
+    }
+
+    private fun currentInstagramPreview(id: String, owner: Any, host: LinearLayout): Boolean =
+        BuildConfig.DEBUG && BuildConfig.INSTAGRAM_ENGLISH_PREVIEW &&
+            instagramPreviewOwner === owner && draftReviewOwner === owner &&
+            bubble === host && host.isAttachedToWindow && host.isShown && host.isEnabled &&
+            serviceConnected && unboundDraft.current()?.let {
+                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW &&
+                    it.mode == OutputMode.ENGLISH && it.source == UnboundDraftState.Source.SPEECH
+            } == true && !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
+    private fun handoffInstagramPreviewToActivity(id: String, owner: Any) {
+        if (instagramPreviewOwner !== owner || draftReviewOwner !== owner ||
+            unboundDraft.current()?.let {
+                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
+            } != true) return
+        instagramPreviewOwner = null
+        instagramPreviewDraftId = null
+        draftReviewOwner = null
+        idleBubbleVisible = false
+        expanded = false
+        renderBubble() // Drop the nonfocusable preview before ReviewActivity binds.
+        if (bubble != null) {
+            endDraft(id, "INSTAGRAM_PREVIEW_EDIT_REMOVE_FAILED")
+            return
+        }
+        if (!serviceConnected ||
+            (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
+            endDraft(id, "INSTAGRAM_PREVIEW_EDIT_UNAVAILABLE")
+            return
+        }
+        try {
+            startActivity(Intent(this, ReviewActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(ReviewActivity.EXTRA_DRAFT_ID, id)
+            })
+            main.postDelayed({
+                if (unboundDraft.current()?.let {
+                        it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
+                    } == true && draftReviewOwner == null)
+                    endDraft(id, "INSTAGRAM_PREVIEW_EDIT_NOT_BOUND")
+            }, 1_000L)
+        } catch (_: Exception) { endDraft(id, "INSTAGRAM_PREVIEW_EDIT_LAUNCH_FAILED") }
+    }
+
+    private fun openInstagramPreviewEditor(id: String, owner: Any, host: LinearLayout) {
+        if (currentInstagramPreview(id, owner, host))
+            handoffInstagramPreviewToActivity(id, owner)
+    }
+
+    private fun confirmInstagramPreview(id: String, owner: Any, host: LinearLayout) {
+        if (!currentInstagramPreview(id, owner, host)) return
+        if (!instagramPreviewEligible(unboundDraft.current())) {
+            openInstagramPreviewEditor(id, owner, host)
+            return
+        }
+        if (confirmDraftReview(id, owner) != UnboundDraftState.Confirm.READY) {
+            handoffInstagramPreviewToActivity(id, owner)
+            return
+        }
+        instagramPreviewOwner = null
+        reviewActivityFinished(id, owner)
     }
 
     internal fun bindDraftReview(id: String, owner: Any): UnboundDraftState.Draft? {
@@ -6524,6 +6643,8 @@ class KoScribeService : AccessibilityService() {
 
     private fun clearDraftOwnership() {
         resultEdit = null
+        instagramPreviewOwner = null
+        instagramPreviewDraftId = null
         draftReviewOwner = null
         draftScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
         draftScreenReceiver = null
@@ -8425,7 +8546,8 @@ class KoScribeService : AccessibilityService() {
         bubble = null
         bubbleParams = null
         if (unboundArm() && (!idleBubbleVisible ||
-                unboundDraft.current()?.phase == UnboundDraftState.Phase.REVIEW ||
+                (unboundDraft.current()?.phase == UnboundDraftState.Phase.REVIEW &&
+                    instagramPreviewOwner == null) ||
                 unboundDraft.current()?.phase == UnboundDraftState.Phase.TRANSLATING)) {
             idleRenderOutcome = IdleRenderOutcome.HIDDEN_BY_POLICY_OR_REVIEW
             return
@@ -8450,6 +8572,13 @@ class KoScribeService : AccessibilityService() {
                 elevation = dp(8).toFloat()
             }
         }
+        val previewOwner = instagramPreviewOwner
+        val previewDraft = if (previewOwner != null)
+            unboundDraft.current()?.takeIf {
+                it.id == instagramPreviewDraftId && it.phase == UnboundDraftState.Phase.REVIEW &&
+                    it.mode == OutputMode.ENGLISH && it.source == UnboundDraftState.Source.SPEECH &&
+                    draftReviewOwner === previewOwner
+            } else null
         val resultDraft = if (expanded && startupExperiment == StartupExperiment.REVIEW)
             unboundDraft.current()?.takeIf {
                 it.phase == UnboundDraftState.Phase.READY ||
@@ -8472,10 +8601,44 @@ class KoScribeService : AccessibilityService() {
         val manualResult = resultDraft?.let(::manualKoreanResult) == true
         val englishTrialResult = ReviewedKarrotInsertMode.englishOnly &&
             resultDraft?.mode == OutputMode.ENGLISH
+        val instagramPreviewResult = resultDraft?.id == instagramPreviewDraftId &&
+            resultDraft?.mode == OutputMode.ENGLISH
         val pinManualControls = manualResult && available != null &&
             available.bottom - available.top >= dp(235)
         var resultDragHandle: Button? = null
-        if (resultDraft != null) {
+        if (previewDraft != null && previewOwner != null) {
+            holder.addView(TextView(this).apply {
+                text = "ENGLISH PREVIEW"
+                textSize = 11f
+                setTextColor(0xFF2E7569.toInt())
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }, LinearLayout.LayoutParams(-1, dp(24)))
+            holder.addView(android.widget.ScrollView(this).apply {
+                isSaveEnabled = false
+                addView(TextView(this@KoScribeService).apply {
+                    id = R.id.instagram_preview_text
+                    text = previewDraft.english
+                    textSize = 16f
+                    setTextColor(0xFF183F31.toInt())
+                    isSaveEnabled = false
+                })
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(bubbleButton("Confirm English", 0xFF2E7569.toInt(), Color.WHITE, size = 12f) {
+                confirmInstagramPreview(previewDraft.id, previewOwner, holder)
+            }.apply { id = R.id.instagram_preview_confirm },
+                LinearLayout.LayoutParams(0, dp(48), 1.5f).apply { rightMargin = dp(4) })
+            actions.addView(bubbleButton("Edit English", 0xFFE9F4ED.toInt(), 0xFF245D55.toInt(), size = 12f) {
+                openInstagramPreviewEditor(previewDraft.id, previewOwner, holder)
+            }.apply { id = R.id.instagram_preview_edit },
+                LinearLayout.LayoutParams(0, dp(48), 1f))
+            holder.addView(actions, LinearLayout.LayoutParams(-1, dp(48)))
+            holder.addView(bubbleButton("Cancel", Color.WHITE, 0xFF5C6C66.toInt(),
+                0xFFDCE6DF.toInt(), 12f) {
+                if (currentInstagramPreview(previewDraft.id, previewOwner, holder))
+                    endDraft(previewDraft.id, "USER_CANCELLED")
+            }.apply { id = R.id.instagram_preview_cancel }, LinearLayout.LayoutParams(-1, dp(48)))
+        } else if (resultDraft != null) {
             val resultControls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             fun currentHost() = bubble === holder && holder.isShown && holder.isEnabled && resultEdit == null
             fun currentPanel() = currentHost() && unboundDraft.current() === resultDraft && freshDestination == null
@@ -8498,7 +8661,7 @@ class KoScribeService : AccessibilityService() {
             resultControls.addView(dragRow, LinearLayout.LayoutParams(-1, dp(48)))
             val body = if (manualResult) LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 else resultControls
-            if (manualResult || englishTrialResult) body.addView(TextView(this).apply {
+            if (manualResult || englishTrialResult || instagramPreviewResult) body.addView(TextView(this).apply {
                 id = R.id.ready_result_text
                 text = resultDraft.result
                 textSize = 16f
@@ -8709,14 +8872,18 @@ class KoScribeService : AccessibilityService() {
             holder.addView(pill, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         val params = WindowManager.LayoutParams(
-            if (resultDraft != null)
+            if (previewDraft != null)
+                minOf(dp(300), available!!.right - available.left)
+            else if (resultDraft != null)
                 minOf(dp(280), available!!.right - available.left)
             else if (autoReturnDraft != null)
                 minOf(dp(250), available!!.right - available.left)
             else if (unboundArm() && expanded)
                 minOf(dp(260), available!!.right - available.left)
             else if (expanded) dp(260) else WindowManager.LayoutParams.WRAP_CONTENT,
-            if (resultDraft != null)
+            if (previewDraft != null)
+                minOf(dp(330), available!!.bottom - available.top)
+            else if (resultDraft != null)
                 minOf(dp(if (manualResult) 282 else if (compactResultNotice.isNullOrBlank()) 233 else 281),
                     available!!.bottom - available.top)
             else if (autoReturnDraft != null)

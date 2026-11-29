@@ -91,6 +91,10 @@ val instagramReviewNoWrite = providers.gradleProperty("koscribeInstagramReviewNo
 require(instagramReviewNoWrite in setOf("true", "false")) {
     "koscribeInstagramReviewNoWrite must be true or false"
 }
+val instagramEnglishPreview = providers.gradleProperty("koscribeInstagramEnglishPreview").orElse("false").get()
+require(instagramEnglishPreview in setOf("true", "false")) {
+    "koscribeInstagramEnglishPreview must be true or false"
+}
 val quietDailyReview = startupExperimentArm == "REVIEW" && speechInput == "true" &&
     translationInput == "true" && reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
     relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
@@ -118,6 +122,10 @@ require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
     (karrotReviewedInsert !in setOf("KARROT", "DAILY", "DAILY_BOTH") ||
         (speechInput == "true" && translationInput == "true")))) {
     "Reviewed Insert requires isolated secure REVIEW; fixture/ChatGPT EN modes are API-free, ChatGPT speech uses speech only, and KARROT/DAILY use speech/translation"
+}
+require(instagramEnglishPreview != "true" ||
+    (quietDailyReview && karrotReviewedInsert == "DAILY_BOTH")) {
+    "Instagram English preview requires the secure daily REVIEW speech, translation, and DAILY_BOTH writer configuration"
 }
 require(instagramReviewNoWrite != "true" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
@@ -205,6 +213,7 @@ android {
             buildConfigField("String", "READ_ONLY_DECISION_TARGET", "\"$readOnlyDecisionTarget\"")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", instagramReviewNoWrite)
+            buildConfigField("boolean", "INSTAGRAM_ENGLISH_PREVIEW", instagramEnglishPreview)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -225,6 +234,7 @@ android {
             buildConfigField("String", "READ_ONLY_DECISION_TARGET", "\"OFF\"")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", "false")
+            buildConfigField("boolean", "INSTAGRAM_ENGLISH_PREVIEW", "false")
         }
     }
 

@@ -294,7 +294,7 @@ class KoScribeService : AccessibilityService() {
             " COPY_REQUESTS=$reviewedCopyRequests" +
             " ${relativeEmptyInsert.readCounts()}" +
             " FIRST_SITE=$reviewedFirstSite FIRST_REASON=$reviewedFirstReason" +
-            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; ReviewedKarrotInsertMode.oneShot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
+            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; ReviewedKarrotInsertMode.oneShot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
 
     private fun reviewedReady(): Boolean {
         if (!ReviewedKarrotInsertMode.enabled || !serviceConnected || Build.VERSION.SDK_INT != 37 ||
@@ -311,7 +311,10 @@ class KoScribeService : AccessibilityService() {
         ReviewedKarrotInsertMode.routes(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
             BuildConfig.DEBUG,
             (inputMethod as? TrackingInputMethod)?.currentInputEditorInfo?.packageName,
-            draft.mode)
+            draft.mode) && (!ReviewedKarrotInsertMode.englishOnly ||
+            (draft.source == UnboundDraftState.Source.SAMPLE &&
+                draft.english == OutputMode.SAMPLE_ENGLISH &&
+                draft.result == OutputMode.SAMPLE_ENGLISH))
     private fun reviewedRefuse(reason: String, stage: String,
         receipt: ManualInsertTrace.Attempt? = null) {
         receipt?.finish(ManualInsertTrace.Outcome.REFUSED, reason)
@@ -6230,7 +6233,8 @@ class KoScribeService : AccessibilityService() {
             if (!verifyEntryInventoryComplete(binding, windows))
                 clearAutoIntent("ENTRY_INVENTORY_NOT_COMPLETE_AT_CONFIRM")
         }
-        val result = unboundDraft.confirm(id)
+        val result = if (ReviewedKarrotInsertMode.englishOnly)
+            unboundDraft.confirmFixedEnglishSample(id) else unboundDraft.confirm(id)
         if (result == UnboundDraftState.Confirm.READY) experimentPhase = "REVIEW_HANDOFF"
         if (result == UnboundDraftState.Confirm.TRANSLATING) {
             val draft = unboundDraft.current() ?: return UnboundDraftState.Confirm.STALE
@@ -6717,6 +6721,10 @@ class KoScribeService : AccessibilityService() {
             return
         }
         val reviewedTap = automatic == null && reviewedTarget(draft)
+        if (ReviewedKarrotInsertMode.englishOnly && !reviewedTap) {
+            receipt?.route(ManualInsertTrace.Route.REVIEWED)
+            return reviewedRefuse("EN_TRIAL_TARGET_OR_MODE_MISMATCH", "TAP", receipt)
+        }
         receipt?.route(when {
             reviewedTap -> ManualInsertTrace.Route.REVIEWED
             RelativeEmptyInsertMode.enabled -> ManualInsertTrace.Route.RELATIVE
@@ -8409,6 +8417,8 @@ class KoScribeService : AccessibilityService() {
             (BuildConfig.STABLE_OVERLAY_AUTO || autoFallbackDraftId == resultDraft.id || autoForDraft(resultDraft.id) != null))
             autoManualReadyRenderCount++
         val manualResult = resultDraft?.let(::manualKoreanResult) == true
+        val englishTrialResult = ReviewedKarrotInsertMode.englishOnly &&
+            resultDraft?.mode == OutputMode.ENGLISH
         val pinManualControls = manualResult && available != null &&
             available.bottom - available.top >= dp(235)
         var resultDragHandle: Button? = null
@@ -8435,7 +8445,7 @@ class KoScribeService : AccessibilityService() {
             resultControls.addView(dragRow, LinearLayout.LayoutParams(-1, dp(48)))
             val body = if (manualResult) LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 else resultControls
-            if (manualResult) body.addView(TextView(this).apply {
+            if (manualResult || englishTrialResult) body.addView(TextView(this).apply {
                 id = R.id.ready_result_text
                 text = resultDraft.result
                 textSize = 16f
@@ -8486,7 +8496,8 @@ class KoScribeService : AccessibilityService() {
             }
             if (resultDraft.phase == UnboundDraftState.Phase.READY &&
                 !InstagramReviewNoWriteMode.enabled &&
-                !(reviewedAttemptedDraftId == resultDraft.id && reviewedTarget(resultDraft)))
+                !(reviewedAttemptedDraftId == resultDraft.id &&
+                    (ReviewedKarrotInsertMode.englishOnly || reviewedTarget(resultDraft))))
                 resultControls.addView(bubbleButton("Insert", 0xFF2E7569.toInt(),
                     Color.WHITE, size = 14f) {
                     if ((!manualResult && !ReviewedKarrotInsertMode.enabled) || currentPanel())
@@ -8568,7 +8579,8 @@ class KoScribeService : AccessibilityService() {
             val modeRow = if (unboundArm())
                 LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 else null
-            for (mode in if (BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT)
+            for (mode in if (ReviewedKarrotInsertMode.englishOnly ||
+                    (BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT))
                     listOf(OutputMode.ENGLISH) else OutputMode.entries) {
                 val button = bubbleButton(mode.label, 0xFFE9F4ED.toInt(),
                     0xFF245D55.toInt(), 0xFFD0E5D7.toInt(), 16f) { startMode(mode) }

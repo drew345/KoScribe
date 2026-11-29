@@ -6,21 +6,29 @@ import android.content.Context
 internal object ReviewedKarrotInsertMode {
     const val FIXTURE_PACKAGE = "com.koscribe.smoke"
     const val KARROT_PACKAGE = "com.towneers.www"
+    const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     // Prior reviewed campaigns remain consumed in their own v1 and exact-read v2 stores.
     internal const val CAMPAIGN_PREFERENCES = "karrot_reviewed_manual_insert_20261127_no_retap_v3"
+    internal const val CHATGPT_CAMPAIGN_PREFERENCES = "chatgpt_reviewed_manual_insert_20261129_en_v1"
     private const val CONSUMED = "consumed"
     private var claim: OneShotTrialClaim? = null
 
     internal fun targetFor(config: String, debug: Boolean): String? = if (!debug) null else when (config) {
-        "FIXTURE" -> FIXTURE_PACKAGE
+        "FIXTURE", "EN_FIXTURE" -> FIXTURE_PACKAGE
         "KARROT", "DAILY" -> KARROT_PACKAGE
+        "CHATGPT_EN" -> CHATGPT_PACKAGE
         else -> null
     }
     val target: String? get() = targetFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
     val enabled: Boolean get() = target != null
     val fixture: Boolean get() = BuildConfig.DEBUG &&
-        BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "FIXTURE"
-    internal fun oneShotFor(config: String, debug: Boolean): Boolean = debug && config == "KARROT"
+        BuildConfig.KARROT_REVIEWED_INSERT_TARGET in setOf("FIXTURE", "EN_FIXTURE")
+    val englishOnly: Boolean get() = BuildConfig.DEBUG &&
+        BuildConfig.KARROT_REVIEWED_INSERT_TARGET in setOf("EN_FIXTURE", "CHATGPT_EN")
+    val chatGpt: Boolean get() = BuildConfig.DEBUG &&
+        BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "CHATGPT_EN"
+    internal fun oneShotFor(config: String, debug: Boolean): Boolean = debug &&
+        config in setOf("KARROT", "CHATGPT_EN")
     val oneShot: Boolean get() = oneShotFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
     val daily: Boolean get() = BuildConfig.DEBUG && BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "DAILY"
     val real: Boolean get() = oneShot || daily
@@ -28,11 +36,16 @@ internal object ReviewedKarrotInsertMode {
     /** Metadata-only routing; all editor reads still begin at the explicit Insert tap. */
     fun select(servedPackage: String?): Boolean = target != null && servedPackage == target
     internal fun routes(config: String, debug: Boolean, servedPackage: String?, mode: OutputMode): Boolean =
-        mode != OutputMode.ENGLISH && targetFor(config, debug)?.let { it == servedPackage } == true
+        (if (config in setOf("EN_FIXTURE", "CHATGPT_EN")) mode == OutputMode.ENGLISH
+            else mode != OutputMode.ENGLISH) &&
+            targetFor(config, debug)?.let { it == servedPackage } == true
+
+    private fun campaignPreferences(): String =
+        if (chatGpt) CHATGPT_CAMPAIGN_PREFERENCES else CAMPAIGN_PREFERENCES
 
     fun liveCampaignAvailable(context: Context): Boolean = oneShot && runCatching {
         val app = context.applicationContext ?: context
-        !app.getSharedPreferences(CAMPAIGN_PREFERENCES, Context.MODE_PRIVATE)
+        !app.getSharedPreferences(campaignPreferences(), Context.MODE_PRIVATE)
             .getBoolean(CONSUMED, false)
     }.getOrDefault(false)
 
@@ -41,7 +54,7 @@ internal object ReviewedKarrotInsertMode {
         return runCatching {
             val oneShot = claim ?: run {
                 val app = context.applicationContext ?: context
-                val prefs = app.getSharedPreferences(CAMPAIGN_PREFERENCES, Context.MODE_PRIVATE)
+                val prefs = app.getSharedPreferences(campaignPreferences(), Context.MODE_PRIVATE)
                 OneShotTrialClaim(object : TrialUseStore {
                     override fun consumed() = prefs.getBoolean(CONSUMED, false)
                     override fun persistConsumed() = prefs.edit().putBoolean(CONSUMED, true).commit()

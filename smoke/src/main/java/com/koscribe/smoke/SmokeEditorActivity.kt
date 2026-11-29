@@ -65,6 +65,7 @@ class SmokeEditorActivity : Activity() {
         const val EXTRA_RELATIVE_POSTREAD_LOOKALIKE_SWITCH =
             "com.koscribe.smoke.RELATIVE_POSTREAD_LOOKALIKE_SWITCH"
         const val NODE_PAIR_FIXED_PHRASE = "수정했어요🙂 지금 출발해요."
+        const val NODE_PAIR_FIXED_ENGLISH_PHRASE = "Hello, I will arrive in ten minutes."
         const val COMPOSED_WRONG_RESULT = "Incorrect synthetic composed result."
         @Volatile
         var current = WeakReference<SmokeEditorActivity>(null)
@@ -92,6 +93,7 @@ class SmokeEditorActivity : Activity() {
     private lateinit var heading: TextView
     private lateinit var messageEditor: EditText
     private var relativeNodePairFrame: FrameLayout? = null
+    @Volatile private var relativeNodePairExpectedText = NODE_PAIR_FIXED_PHRASE
     private var probeLogicalEpoch = 0
     @Volatile private var manualRecheckArmed = false
     @Volatile private var manualRecheckSwitch = false
@@ -226,15 +228,21 @@ class SmokeEditorActivity : Activity() {
         findViewById(R.id.local_relative_node_pair_alternate_editor)
     /** One fixed setup edit before the original field is focused or Insert is attempted. */
     fun seedRelativeNodePairAlternate(expected: String): Boolean {
-        if (relativeNodePairMode() !in setOf("LOOKALIKE_SWITCH", "POSTREAD_STABLE",
-                "POSTREAD_SWITCH") ||
-            expected != NODE_PAIR_FIXED_PHRASE) return false
+        val mode = relativeNodePairMode()
+        if (mode !in setOf("LOOKALIKE_SWITCH", "POSTREAD_STABLE", "POSTREAD_SWITCH") ||
+            (expected != NODE_PAIR_FIXED_PHRASE &&
+                !(mode == "POSTREAD_SWITCH" && expected == NODE_PAIR_FIXED_ENGLISH_PHRASE)))
+            return false
         val original = relativeReadEditor() as? RelativeReadEditor ?: return false
         if (original.isFocused || original.text.isNotEmpty() ||
             original.commitCallCount != 0) return false
-        return (relativeNodePairAlternateEditor() as? RelativeReadEditor)
+        val seeded = (relativeNodePairAlternateEditor() as? RelativeReadEditor)
             ?.seedNodePairAlternate(expected) == true
+        if (seeded) relativeNodePairExpectedText = expected
+        return seeded
     }
+    /** Fixed fixture payload captured before either editor is focused for Insert. */
+    fun relativeNodePairExpectedText(): String = relativeNodePairExpectedText
     data class RelativeNodePairFieldSnapshot(val text: String, val selectionStart: Int,
         val selectionEnd: Int, val focused: Boolean, val inputActive: Boolean,
         val attached: Boolean, val viewIdentity: Int, val editableIdentity: Int,
@@ -314,9 +322,9 @@ class SmokeEditorActivity : Activity() {
             original.text.isNotEmpty() || original.selectionStart != 0 ||
             original.selectionEnd != 0 || original.commitCallCount != 0 ||
             !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
-            alternate.isFocused || alternate.text.toString() != NODE_PAIR_FIXED_PHRASE ||
-            alternate.selectionStart != NODE_PAIR_FIXED_PHRASE.length ||
-            alternate.selectionEnd != NODE_PAIR_FIXED_PHRASE.length ||
+            alternate.isFocused || alternate.text.toString() != relativeNodePairExpectedText ||
+            alternate.selectionStart != relativeNodePairExpectedText.length ||
+            alternate.selectionEnd != relativeNodePairExpectedText.length ||
             alternate.commitCallCount != 0) return false
         if (!alternate.armPostread()) return false
         return original.armPostread()
@@ -785,6 +793,8 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean,
     val postcommitClassDrift: Boolean, val nodePairMode: String,
     private val nodePairAlternate: Boolean) : EditText(context) {
+    private val postreadExpectedText: String
+        get() = (context as SmokeEditorActivity).relativeNodePairExpectedText()
     @Volatile private var nodePairVirtualId = 1
     @Volatile private var nodePairTransition = "WAITING"
     private val nodePairTransitionLock = Any()
@@ -853,7 +863,7 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
             postreadState != "EXACT_RETURNED" || !postreadSampleReturnedToWriter ||
             nodePairTransition != "WAITING" || nodePairVirtualId != 1 ||
             commitCallCount != 1 || appliedCommitCount != 1 ||
-            text.toString() != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE ||
+            text.toString() != postreadExpectedText ||
             selectionStart != text.length || selectionEnd != text.length ||
             !isFocused || !isAttachedToWindow) return false
         nodePairVirtualId = 2
@@ -873,7 +883,8 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     /** Return A's real exact saved sample, optionally changing the real focused editor first. */
     private fun observePostread(sample: SurroundingText?, beforeLength: Int,
         afterLength: Int, flags: Int, connectionId: Int): Boolean {
-        if (!postreadArmed || beforeLength != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length + 1 ||
+        val expected = postreadExpectedText
+        if (!postreadArmed || beforeLength != expected.length + 1 ||
             afterLength != 1 || flags and InputConnection.GET_TEXT_WITH_STYLES == 0) return true
         val ordinal = ++postreadStyledReads
         if (nodePairAlternate || ordinal != 1) return true
@@ -889,11 +900,11 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 postreadSampleMatchedOriginal = owner != null &&
                     SmokeEditorActivity.current.get() === owner &&
                     owner.relativeReadEditor() === this && sample != null &&
-                    sample.text.toString() == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE &&
+                    sample.text.toString() == expected &&
                     sample.offset == -1 &&
-                    sample.selectionStart == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length &&
+                    sample.selectionStart == expected.length &&
                     sample.selectionEnd == sample.selectionStart &&
-                    text.toString() == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE &&
+                    text.toString() == expected &&
                     selectionStart == text.length && selectionEnd == text.length &&
                     commitCallCount == 1 && appliedCommitCount == 1 &&
                     lastCommitConnectionId == connectionId && isFocused &&
@@ -907,7 +918,7 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                     val alternate = owner?.relativeNodePairAlternateEditor() as? RelativeReadEditor
                     if (alternate == null || alternate.nodePairMode != "POSTREAD_SWITCH" ||
                         !alternate.isAttachedToWindow || alternate.visibility != View.INVISIBLE ||
-                        alternate.text.toString() != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE ||
+                        alternate.text.toString() != expected ||
                         alternate.selectionStart != alternate.text.length ||
                         alternate.selectionEnd != alternate.text.length ||
                         alternate.commitCallCount != 0 || alternate.appliedCommitCount != 0) {
@@ -1052,6 +1063,9 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     fun seedNodePairAlternate(expected: String): Boolean {
         if (!nodePairAlternate || nodePairMode !in setOf("LOOKALIKE_SWITCH",
                 "POSTREAD_STABLE", "POSTREAD_SWITCH") ||
+            (expected != SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE &&
+                !(nodePairMode == "POSTREAD_SWITCH" &&
+                    expected == SmokeEditorActivity.NODE_PAIR_FIXED_ENGLISH_PHRASE)) ||
             visibility != View.INVISIBLE || isFocused || text.isNotEmpty() ||
             fixtureSeedCount != 0 || commitCallCount != 0) return false
         text.replace(0, 0, expected)
@@ -1423,7 +1437,7 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 if (!observePostread(sample, beforeLength, afterLength, flags, connectionId))
                     return null
                 if (postreadArmed && !nodePairAlternate && postreadStyledReads == 1 &&
-                    beforeLength == SmokeEditorActivity.NODE_PAIR_FIXED_PHRASE.length + 1 &&
+                    beforeLength == postreadExpectedText.length + 1 &&
                     afterLength == 1 && flags and InputConnection.GET_TEXT_WITH_STYLES != 0) {
                     postreadSampleReturnedToWriter = true
                     postreadReturnedAtMs = SystemClock.elapsedRealtime()

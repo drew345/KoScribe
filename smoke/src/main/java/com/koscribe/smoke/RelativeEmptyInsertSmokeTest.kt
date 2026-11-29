@@ -39,9 +39,12 @@ class RelativeEmptyInsertSmokeTest {
     private val fixturePackage = "com.koscribe.smoke"
     private val swiftKey = "com.touchtype.swiftkey/com.touchtype.KeyboardService"
     private val service = "dumpsys activity service $product/.KoScribeService"
-    private val english = "Hello, I will arrive in ten minutes."
+    private val english = SmokeEditorActivity.NODE_PAIR_FIXED_ENGLISH_PHRASE
     private val prepared = "안녕하세요. 10분 후에 도착할게요."
     private val saved = "수정했어요🙂 지금 출발해요."
+    private var enReviewedCase = false
+    private val resultText: String get() = if (enReviewedCase) english else saved
+    private val expectedReviewedMode: String get() = if (enReviewedCase) "EN_FIXTURE" else "FIXTURE"
     private val sourceText = "Synthetic source stays unchanged."
     private val flags = setOf("relativeInsertFreshReady", "relativeInsertClearedReady",
         "relativeInsertSelectedReady", "relativeInsertChangedReadReady",
@@ -51,6 +54,8 @@ class RelativeEmptyInsertSmokeTest {
         "relativeInsertPrecommitStableReady", "relativeInsertPrecommitSwitchReady",
         "reviewedStableReady", "reviewedNodeDriftReady", "reviewedPrecommitSwitchReady",
         "reviewedPostreadStableReady", "reviewedPostreadSwitchReady",
+        "enReviewedStableReady", "enReviewedPrecommitSwitchReady",
+        "enReviewedPostreadSwitchReady",
         "relativeEmptyReplayReady", "relativeEmptyCompareReady", "relativeEmptyTapReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
@@ -172,6 +177,8 @@ class RelativeEmptyInsertSmokeTest {
         } == 1 && args.keySet().none {
             it.endsWith("Ready") && it !in flags && args.getString(it) == "true"
         })
+        enReviewedCase = listOf("enReviewedStableReady", "enReviewedPrecommitSwitchReady",
+            "enReviewedPostreadSwitchReady").any { args.getString(it) == "true" }
         if (args.getString("relativeInsertPostcommitMetadataReady") == "true")
             assertTrue("POSTCOMMIT_METADATA_REQUIRES_SOLE_METHOD",
                 args.getString("class") ==
@@ -191,7 +198,12 @@ class RelativeEmptyInsertSmokeTest {
             "reviewedPostreadStableReady" to
                 "reviewedExactPostreadConfirmsBeforeNodeRotation",
             "reviewedPostreadSwitchReady" to
-                "reviewedLookalikeSwitchDuringExactPostreadStaysUncertain")) {
+                "reviewedLookalikeSwitchDuringExactPostreadStaysUncertain",
+            "enReviewedStableReady" to "enReviewedStableEnglishInsertsOnce",
+            "enReviewedPrecommitSwitchReady" to
+                "enReviewedLookalikeSwitchBeforeCommitWritesNothing",
+            "enReviewedPostreadSwitchReady" to
+                "enReviewedLookalikeSwitchDuringExactPostreadStaysUncertain")) {
             if (args.getString(flag) == "true")
                 assertTrue("NODE_PAIR_REQUIRES_SOLE_METHOD_$flag",
                     args.getString("class") ==
@@ -218,14 +230,16 @@ class RelativeEmptyInsertSmokeTest {
         val lines = diagnostics()
         val reviewedCase = listOf("reviewedStableReady", "reviewedNodeDriftReady",
             "reviewedPrecommitSwitchReady", "reviewedPostreadStableReady",
-            "reviewedPostreadSwitchReady").any { args.getString(it) == "true" }
+            "reviewedPostreadSwitchReady", "enReviewedStableReady",
+            "enReviewedPrecommitSwitchReady", "enReviewedPostreadSwitchReady")
+            .any { args.getString(it) == "true" }
         assertTrue("WRONG_RELATIVE_INSERT_ARM", field(lines, "Experiment arm") == "REVIEW" &&
             field(lines, "Relative empty insertion") ==
                 (if (reviewedCase) "false" else "true"))
         if (reviewedCase) {
             val reviewedStatus = reviewed()
             assertTrue("WRONG_REVIEWED_INSERT_SCOPE",
-                reviewedStatus.word("MODE") == "FIXTURE" &&
+                reviewedStatus.word("MODE") == expectedReviewedMode &&
                     reviewedStatus.word("SCOPE") == "SIGNED_FIXTURE")
         }
         assertTrue("OTHER_EXPERIMENT_ENABLED", listOf("Visual test enabled",
@@ -1031,7 +1045,7 @@ class RelativeEmptyInsertSmokeTest {
         awaitRefusedNoCommit(before, fixture, "ABCD", 0, 4,
             setOf("SELECTION_EVIDENCE"), reads = prior.number("READS"))
         assertTrue("REFUSED_RESULT_NOT_RETAINED", ownId("ready_result_text")?.text?.toString() ==
-            saved && ownId("ready_cancel")?.let(::usable) == true)
+            resultText && ownId("ready_cancel")?.let(::usable) == true)
         report("SELECTED_REFUSED")
     }
 
@@ -1174,7 +1188,7 @@ class RelativeEmptyInsertSmokeTest {
             status.number("READS") < prior.number("READS") + 2 ||
             !controls.retained || !selectedSwiftKey())
             fail("CLASS_DRIFT_REARMED_OR_RETRIED_${controls.flags()}")
-        assertTarget(fixture, saved, saved.length, saved.length)
+        assertTarget(fixture, resultText, resultText.length, resultText.length)
         classDriftStage("TERMINAL_ONE_ATTEMPT", fixture, terminal, status)
         // A separate diagnostic assertion below distinguishes this identity failure from
         // a focus/window interruption or an unrelated postread timeout.
@@ -1229,6 +1243,21 @@ class RelativeEmptyInsertSmokeTest {
         compareReviewedPostread("POSTREAD_SWITCH")
     }
 
+    @Test fun enReviewedStableEnglishInsertsOnce() {
+        only("enReviewedStableReady")
+        comparePrecommitRead("PRECOMMIT_STABLE", reviewedMode = true)
+    }
+
+    @Test fun enReviewedLookalikeSwitchBeforeCommitWritesNothing() {
+        only("enReviewedPrecommitSwitchReady")
+        comparePrecommitRead("PRECOMMIT_SWITCH", reviewedMode = true)
+    }
+
+    @Test fun enReviewedLookalikeSwitchDuringExactPostreadStaysUncertain() {
+        only("enReviewedPostreadSwitchReady")
+        compareReviewedPostread("POSTREAD_SWITCH")
+    }
+
     /** The two cases differ only in what the real A connection does after its exact read. */
     private fun compareReviewedPostread(mode: String) {
         val switching = mode == "POSTREAD_SWITCH"
@@ -1236,11 +1265,11 @@ class RelativeEmptyInsertSmokeTest {
         val fixture = launchFixture(false, freshlyConstructed = true,
             postreadStable = !switching, postreadSwitch = switching)
         val before = productState()
-        assertTrue("POSTREAD_SAVED_RESULT_NOT_EDITED", saved != prepared)
-        prepareEditedResult(before)
+        if (!enReviewedCase) assertTrue("POSTREAD_SAVED_RESULT_NOT_EDITED", resultText != prepared)
+        prepareReviewedResult(before)
         instrumentation.runOnMainSync {
             assertTrue("POSTREAD_ALTERNATE_SEED_FAILED",
-                fixture.activity.seedRelativeNodePairAlternate(saved))
+                fixture.activity.seedRelativeNodePairAlternate(resultText))
         }
         chooseMaskedTarget(fixture)
         val prior = relative()
@@ -1264,8 +1293,8 @@ class RelativeEmptyInsertSmokeTest {
             a.selectionStart == 0 && a.selectionEnd == 0 && a.focused && a.inputActive &&
             a.attached && a.commitCalls == 0 && a.appliedCommits == 0 &&
             a.currentConnectionId > 0 && a.connectionCreates > a.connectionCloses &&
-            b != null && b.text == saved && b.selectionStart == saved.length &&
-            b.selectionEnd == saved.length && !b.focused && !b.inputActive &&
+            b != null && b.text == resultText && b.selectionStart == resultText.length &&
+            b.selectionEnd == resultText.length && !b.focused && !b.inputActive &&
             b.attached && b.fixtureSeedCount == 1 && b.commitCalls == 0 &&
             b.appliedCommits == 0 && sameNodePairBounds(a, b) &&
             nodeBefore != null && nodeBefore.nodeClass == "android.widget.EditText" &&
@@ -1326,7 +1355,8 @@ class RelativeEmptyInsertSmokeTest {
         postreadReceipt(mode, "TERMINAL", finalTruth, finalRead, product, end, relativeStatus,
             nodeBefore, nodeAfter)
         assertTrue("POSTREAD_ONE_ORIGINAL_WRITE_REQUIRED", clicked == true &&
-            start.word("MODE") == "FIXTURE" && end.word("MODE") == "FIXTURE" &&
+            start.word("MODE") == expectedReviewedMode &&
+            end.word("MODE") == expectedReviewedMode &&
             end.word("SCOPE") == "SIGNED_FIXTURE" &&
             end.word("DISPATCH") == "REQUESTED" &&
             end.number("CAPTURES") == start.number("CAPTURES") + 1 &&
@@ -1335,16 +1365,16 @@ class RelativeEmptyInsertSmokeTest {
             product.captures == before.captures + 1 &&
             product.commits == before.commits + 1 &&
             original.commitCalls == 1 && original.appliedCommits == 1 &&
-            original.text == saved && original.selectionStart == saved.length &&
-            original.selectionEnd == saved.length && sourceUnchanged &&
-            alternate != null && alternate.text == saved &&
-            alternate.selectionStart == saved.length &&
-            alternate.selectionEnd == saved.length && alternate.commitCalls == 0 &&
+            original.text == resultText && original.selectionStart == resultText.length &&
+            original.selectionEnd == resultText.length && sourceUnchanged &&
+            alternate != null && alternate.text == resultText &&
+            alternate.selectionStart == resultText.length &&
+            alternate.selectionEnd == resultText.length && alternate.commitCalls == 0 &&
             alternate.appliedCommits == 0 && sameNodePairBounds(original, alternate))
         val exactARead = finalRead.armed && finalRead.originalStyledReads == 1 &&
-            finalRead.alternateStyledReads == 0 && finalRead.sampleText == saved &&
-            finalRead.sampleOffset == -1 && finalRead.sampleStart == saved.length &&
-            finalRead.sampleEnd == saved.length && finalRead.sampleMatchedOriginal &&
+            finalRead.alternateStyledReads == 0 && finalRead.sampleText == resultText &&
+            finalRead.sampleOffset == -1 && finalRead.sampleStart == resultText.length &&
+            finalRead.sampleEnd == resultText.length && finalRead.sampleMatchedOriginal &&
             finalRead.sampleReturnedToWriter && finalRead.readConnectionId > 0 &&
             finalRead.readConnectionId == original.lastCommitConnectionId &&
             finalRead.sampleAtMs > 0 && finalRead.returnedAtMs >= finalRead.sampleAtMs
@@ -1354,6 +1384,7 @@ class RelativeEmptyInsertSmokeTest {
                     finalRead, before, product, start, end, relativeStatus,
                     originalEditable, alternateEditable)
                 postreadOutcome(mode, "INCONCLUSIVE_EXACT_A_READ_NOT_PROVED")
+                if (enReviewedCase) fail("EN_POSTREAD_EXACT_A_READ_NOT_PROVED")
                 return
             }
             fail("POSTREAD_EXACT_A_READ_NOT_PROVED")
@@ -1370,6 +1401,7 @@ class RelativeEmptyInsertSmokeTest {
                     finalRead, before, product, start, end, relativeStatus,
                     originalEditable, alternateEditable)
                 postreadOutcome(mode, "INCONCLUSIVE_EARLIER_GUARD_OR_SWITCH")
+                if (enReviewedCase) fail("EN_POSTREAD_SWITCH_NOT_PROVED")
                 return
             }
             assertTrue("POSTREAD_SWITCH_NOT_ACTUAL_LOOKALIKE",
@@ -1382,7 +1414,7 @@ class RelativeEmptyInsertSmokeTest {
                     nodeAfter.nodeClass == nodeBefore.nodeClass &&
                     nodeAfter.viewId == nodeBefore.viewId &&
                     nodeAfter.uniqueId == nodeBefore.uniqueId &&
-                    nodeAfter.node.text?.toString() == saved)
+                    nodeAfter.node.text?.toString() == resultText)
             val ui = await("POSTREAD_SWITCH_WARNING_NOT_READY", 2_000) {
                 sampleTerminalResultUi().takeIf { it.retained && it.warningExact }
             }
@@ -1490,10 +1522,10 @@ class RelativeEmptyInsertSmokeTest {
             a.editableIdentity == baseline.original.editableIdentity &&
             b.viewIdentity == baseline.alternate?.viewIdentity &&
             b.editableIdentity == baseline.alternate?.editableIdentity &&
-            a.text == saved && a.selectionStart == saved.length &&
-            a.selectionEnd == saved.length && a.commitCalls == 1 &&
-            a.appliedCommits == 1 && b.text == saved &&
-            b.selectionStart == saved.length && b.selectionEnd == saved.length &&
+            a.text == resultText && a.selectionStart == resultText.length &&
+            a.selectionEnd == resultText.length && a.commitCalls == 1 &&
+            a.appliedCommits == 1 && b.text == resultText &&
+            b.selectionStart == resultText.length && b.selectionEnd == resultText.length &&
             b.commitCalls == 0 && b.appliedCommits == 0 &&
             a.lastCommitConnectionId == terminalTruth.original.lastCommitConnectionId &&
             product.captures == before.captures + 1 &&
@@ -1594,12 +1626,12 @@ class RelativeEmptyInsertSmokeTest {
             a.editableIdentity == baseline.original.editableIdentity &&
             b.viewIdentity == baseline.alternate?.viewIdentity &&
             b.editableIdentity == baseline.alternate?.editableIdentity &&
-            a.text == saved && a.selectionStart == saved.length &&
-            a.selectionEnd == saved.length && a.commitCalls == 1 &&
+            a.text == resultText && a.selectionStart == resultText.length &&
+            a.selectionEnd == resultText.length && a.commitCalls == 1 &&
             a.appliedCommits == 1 &&
             a.lastCommitConnectionId == terminalTruth.original.lastCommitConnectionId &&
-            b.text == saved && b.selectionStart == saved.length &&
-            b.selectionEnd == saved.length && b.commitCalls == 0 &&
+            b.text == resultText && b.selectionStart == resultText.length &&
+            b.selectionEnd == resultText.length && b.commitCalls == 0 &&
             b.appliedCommits == 0 &&
             lateRead != null && samePostreadSampleProof(lateRead, terminalRead) &&
             product.captures == before.captures + 1 &&
@@ -1620,12 +1652,13 @@ class RelativeEmptyInsertSmokeTest {
     /** Fresh signed editors, one explicit Insert, and no fixture-simulated service callback. */
     private fun comparePrecommitRead(mode: String, reviewedMode: Boolean = false) {
         val switching = mode == "PRECOMMIT_SWITCH"
-        if (reviewedMode) assertTrue("REVIEWED_RESULT_NOT_EDITED", saved != prepared)
+        if (reviewedMode && !enReviewedCase)
+            assertTrue("REVIEWED_RESULT_NOT_EDITED", resultText != prepared)
         val reviewedBefore = if (reviewedMode) reviewed() else null
         val fixture = launchFixture(false, freshlyConstructed = true,
             precommitStable = !switching, precommitSwitch = switching)
         val before = productState()
-        prepareEditedResult(before)
+        prepareReviewedResult(before)
         chooseMaskedTarget(fixture)
         val statusBefore = relative()
         val nodeBefore = sampleNodePairAccessibility()
@@ -1781,8 +1814,8 @@ class RelativeEmptyInsertSmokeTest {
                 read.sampleMatchedOriginal && read.sampleReturnedToWriter &&
                 read.focusedAtReturn == "A" &&
                 read.switchState == "STABLE" && original.focused &&
-                original.text == saved && original.selectionStart == saved.length &&
-                original.selectionEnd == saved.length && original.commitCalls == 1 &&
+                original.text == resultText && original.selectionStart == resultText.length &&
+                original.selectionEnd == resultText.length && original.commitCalls == 1 &&
                 original.appliedCommits == 1 && alternate != null &&
                 alternate.text.isEmpty() && alternate.selectionStart == 0 &&
                 alternate.selectionEnd == 0 && !alternate.focused &&
@@ -1848,7 +1881,8 @@ class RelativeEmptyInsertSmokeTest {
             val start = reviewedBefore ?: throw AssertionError("REVIEWED_START_MISSING")
             val end = reviewed()
             reviewedReceipt(mode, "LATE", end)
-            assertTrue("REVIEWED_PRECOMMIT_STATUS_WRONG", end.word("MODE") == "FIXTURE" &&
+            assertTrue("REVIEWED_PRECOMMIT_STATUS_WRONG",
+                end.word("MODE") == expectedReviewedMode &&
                 end.word("SCOPE") ==
                 "SIGNED_FIXTURE" && end.word("STATE") ==
                 (if (switching) "REFUSED" else "CONFIRMED"))
@@ -1921,6 +1955,7 @@ class RelativeEmptyInsertSmokeTest {
                     end.number("COPY_REQUESTS") == reviewedBefore.number("COPY_REQUESTS"))
         }
         precommitOutcome(mode, "INCONCLUSIVE_$reason")
+        if (enReviewedCase) fail("EN_PRECOMMIT_SWITCH_NOT_PROVED_$reason")
     }
 
     private fun comparePostcommitNodePair(mode: String, reviewedMode: Boolean = false) {
@@ -1931,7 +1966,7 @@ class RelativeEmptyInsertSmokeTest {
         prepareEditedResult(before)
         if (mode == "LOOKALIKE_SWITCH") instrumentation.runOnMainSync {
             assertTrue("NODE_PAIR_ALTERNATE_SEED_FAILED",
-                fixture.activity.seedRelativeNodePairAlternate(saved))
+                fixture.activity.seedRelativeNodePairAlternate(resultText))
         }
         chooseMaskedTarget(fixture)
         assertNoWrites(before, fixture)
@@ -1956,8 +1991,8 @@ class RelativeEmptyInsertSmokeTest {
             initial.original.currentConnectionId > 0 &&
             initial.original.connectionCreates > initial.original.connectionCloses &&
             (mode != "LOOKALIKE_SWITCH" || initial.alternate?.let {
-                it.text == saved && it.selectionStart == saved.length &&
-                    it.selectionEnd == saved.length && !it.focused && !it.inputActive &&
+                it.text == resultText && it.selectionStart == resultText.length &&
+                    it.selectionEnd == resultText.length && !it.focused && !it.inputActive &&
                     it.fixtureSeedCount == 1 && it.commitCalls == 0 && it.appliedCommits == 0
             } == true))
         val nodeBefore = sampleNodePairAccessibility()
@@ -2131,8 +2166,8 @@ class RelativeEmptyInsertSmokeTest {
             sourceUnchanged = fixture.source.text.toString() == sourceText
         }
         assertTrue("NODE_PAIR_ORIGINAL_RESULT_OR_CARET_WRONG",
-            truth.original.text == saved && truth.original.selectionStart == saved.length &&
-                truth.original.selectionEnd == saved.length &&
+            truth.original.text == resultText && truth.original.selectionStart == resultText.length &&
+                truth.original.selectionEnd == resultText.length &&
                 sourceUnchanged)
         var sameObjects = false
         instrumentation.runOnMainSync {
@@ -2157,9 +2192,9 @@ class RelativeEmptyInsertSmokeTest {
             "LOOKALIKE_SWITCH" -> truth.transition == "APPLIED" && alternate != null &&
                 alternateView !== fixture.target && !truth.original.focused &&
                 !truth.original.inputActive && alternate.focused && alternate.inputActive &&
-                alternate.attached && alternate.text == saved &&
-                alternate.selectionStart == saved.length &&
-                alternate.selectionEnd == saved.length &&
+                alternate.attached && alternate.text == resultText &&
+                alternate.selectionStart == resultText.length &&
+                alternate.selectionEnd == resultText.length &&
                 alternate.fixtureSeedCount == 1 &&
                 sameNodePairBounds(truth.original, alternate) &&
                 alternate.currentConnectionId > 0 &&
@@ -2211,7 +2246,7 @@ class RelativeEmptyInsertSmokeTest {
             val lateProduct = productState()
             reviewedReceipt(mode, "FULL_WINDOW", end)
             assertTrue("REVIEWED_NODE_DRIFT_TERMINAL_WRONG",
-                saved != prepared && end.word("MODE") == "FIXTURE" &&
+                resultText != prepared && end.word("MODE") == "FIXTURE" &&
                     end.word("SCOPE") == "SIGNED_FIXTURE" &&
                     end.word("STATE") == "UNCERTAIN" &&
                     end.word("REASON") in setOf("RELATIVE_POST_EVENT_TARGET",
@@ -2230,9 +2265,9 @@ class RelativeEmptyInsertSmokeTest {
                     lateProduct.commits == finalProduct.commits &&
                     lateTruth?.mode == "NODE_DRIFT" &&
                     lateTruth?.transition == "APPLIED" &&
-                    lateTruth?.original?.text == saved &&
-                    lateTruth?.original?.selectionStart == saved.length &&
-                    lateTruth?.original?.selectionEnd == saved.length &&
+                    lateTruth?.original?.text == resultText &&
+                    lateTruth?.original?.selectionStart == resultText.length &&
+                    lateTruth?.original?.selectionEnd == resultText.length &&
                     lateTruth?.original?.commitCalls == 1 &&
                     lateTruth?.original?.appliedCommits == 1 &&
                     lateTruth?.original?.viewIdentity == initial.original.viewIdentity &&
@@ -2272,7 +2307,7 @@ class RelativeEmptyInsertSmokeTest {
             fixture.activity.relativeInsertHiddenSuffixState() == "APPLIED" &&
                 fixture.activity.relativeInsertCommitCounts() == (1 to 1)
         } }
-        assertTarget(fixture, saved + "X", saved.length, saved.length + 1)
+        assertTarget(fixture, resultText + "X", resultText.length, resultText.length + 1)
         await("HIDDEN_SUFFIX_NOT_TERMINAL_UNCERTAIN", 6_000) { productState().takeIf {
             it.phase == "UNCERTAIN" && it.confirmation == "UNCERTAIN" &&
                 it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
@@ -2429,6 +2464,38 @@ class RelativeEmptyInsertSmokeTest {
         throw AssertionError(evidence)
     }
 
+    private fun prepareReviewedResult(before: Product) {
+        if (!enReviewedCase) {
+            prepareEditedResult(before)
+            return
+        }
+        await("BUBBLE_NOT_AVAILABLE") { ownButton("Ko") ?: ownButton("Close") }
+        if (ownButton("Ko") != null) clickOwnButton("Ko")
+        sessionStarted = true
+        clickOwnButton("EN")
+        await("STOP_NOT_AVAILABLE") { ownButton("Stop") }
+        await("SAMPLE_RECORDING_PROOF_NOT_OBSERVED") { productState().takeIf {
+            it.proofs == before.proofs + 1
+        } }
+        clickOwnButton("Stop")
+        await("ENGLISH_REVIEW_NOT_FOCUSED") { ownId("review_english")?.takeIf {
+            it.isEditable && it.isFocused && it.isVisibleToUser && defaultImeVisible() &&
+                selectedSwiftKey()
+        } }
+        assertTrue("FIXED_ENGLISH_NOT_PRESENT",
+            ownId("review_english")?.text?.toString() == english)
+        clickOwnId("review_confirm")
+        await("EN_RESULT_NOT_READY") { productState().takeIf { it.phase == "READY" &&
+            !it.cleanup } }
+        await("EN_RESULT_NOT_VISIBLE") { ownId("ready_result_text")?.takeIf {
+            it.isVisibleToUser && it.text?.toString() == english
+        } }
+        assertTrue("EN_RESULT_UNEXPECTED_EDIT_CONTROL", ownId("ready_edit") == null)
+        awaitSavedCopyControlAfterPreview()
+        assertTrue("WRITER_RAN_BEFORE_INSERT", productState().captures == before.captures &&
+            productState().commits == before.commits)
+    }
+
     private fun prepareEditedResult(before: Product) {
         await("BUBBLE_NOT_AVAILABLE") { ownButton("Ko") ?: ownButton("Close") }
         if (ownButton("Ko") != null) clickOwnButton("Ko")
@@ -2473,7 +2540,7 @@ class RelativeEmptyInsertSmokeTest {
             productState().commits == before.commits)
     }
 
-    /** Let the saved-result controls settle without scrolling or changing destination focus. */
+    /** Let the saved result controls settle without scrolling or changing destination focus. */
     private fun awaitSavedCopyControlAfterPreview() {
         val end = SystemClock.elapsedRealtime() + 2_000L
         while (SystemClock.elapsedRealtime() < end) {
@@ -2510,7 +2577,7 @@ class RelativeEmptyInsertSmokeTest {
         assertTrue("MASKED_TARGET_CHANGED_AFTER_IDLE", maskedTargetReady(fixture) &&
             defaultImeVisible() && selectedSwiftKey())
         assertTrue("SAVED_PREVIEW_OR_CONTROLS_LOST", ownId("ready_result_text")?.text?.toString() ==
-            saved && ownId("ready_insert")?.let(::usable) == true)
+            resultText && ownId("ready_insert")?.let(::usable) == true)
     }
 
     private fun chooseMaskedTargetReplay(fixture: Fixture, sourceGeneration: Int) {
@@ -2758,7 +2825,7 @@ class RelativeEmptyInsertSmokeTest {
                     status.number("READS") >= prior.number("READS") + 3 }
         } }
         sessionStarted = false
-        assertTarget(fixture, saved, saved.length, saved.length)
+        assertTarget(fixture, resultText, resultText.length, resultText.length)
         assertTrue("RELATIVE_FIXTURE_NOT_ONE_APPLIED_COMMIT",
             fixture.activity.relativeInsertCommitCounts() == (1 to 1))
         assertTrue("RESULT_CONTROLS_REMAINED", ownId("ready_insert") == null &&
@@ -2804,10 +2871,10 @@ class RelativeEmptyInsertSmokeTest {
             local = "OWNER_${bit(SmokeEditorActivity.current.get() === fixture.activity)}" +
                 "_FOCUS_${bit(target.isFocused)}" +
                 "_EMPTY_${bit(target.text.isEmpty())}" +
-                "_EXACT_${bit(target.text.toString() == saved)}" +
+                "_EXACT_${bit(target.text.toString() == resultText)}" +
                 "_ZERO_CARET_${bit(target.selectionStart == 0 && target.selectionEnd == 0)}" +
-                "_END_CARET_${bit(target.selectionStart == saved.length &&
-                    target.selectionEnd == saved.length)}" +
+                "_END_CARET_${bit(target.selectionStart == resultText.length &&
+                    target.selectionEnd == resultText.length)}" +
                 "_SOURCE_SAME_${bit(fixture.source.text.toString() == sourceText)}" +
                 "_TEXT_CHANGES_${changes ?: -1}" +
                 "_COMMIT_CALLS_${counts?.first ?: -1}" +
@@ -2827,9 +2894,9 @@ class RelativeEmptyInsertSmokeTest {
         while (SystemClock.elapsedRealtime() < deadline) {
             var exact = false
             instrumentation.runOnMainSync {
-                exact = fixture.target.text.toString() == saved &&
-                    fixture.target.selectionStart == saved.length &&
-                    fixture.target.selectionEnd == saved.length &&
+                exact = fixture.target.text.toString() == resultText &&
+                    fixture.target.selectionStart == resultText.length &&
+                    fixture.target.selectionEnd == resultText.length &&
                     fixture.source.text.toString() == sourceText &&
                     fixture.activity.relativeInsertCommitCounts() == (1 to 1) &&
                     fixture.activity.relativeInsertTargetTextChanges() == 1
@@ -2848,9 +2915,9 @@ class RelativeEmptyInsertSmokeTest {
             val counts = fixture.activity.relativeInsertCommitCounts()
             local = "OWNER_${bit(SmokeEditorActivity.current.get() === fixture.activity)}" +
                 "_FOCUS_${bit(target.isFocused)}" +
-                "_EXACT_${bit(target.text.toString() == saved)}" +
-                "_CARET_${bit(target.selectionStart == saved.length &&
-                    target.selectionEnd == saved.length)}" +
+                "_EXACT_${bit(target.text.toString() == resultText)}" +
+                "_CARET_${bit(target.selectionStart == resultText.length &&
+                    target.selectionEnd == resultText.length)}" +
                 "_SOURCE_${bit(fixture.source.text.toString() == sourceText)}" +
                 "_CHANGES_${fixture.activity.relativeInsertTargetTextChanges() ?: -1}" +
                 "_CALLS_${counts?.first ?: -1}_APPLIED_${counts?.second ?: -1}" +
@@ -3027,9 +3094,9 @@ class RelativeEmptyInsertSmokeTest {
             "_TRANSITION_${truth?.transition ?: "MISSING"}" +
             "_ORIGINAL_CALLS_${original?.commitCalls ?: -1}" +
             "_APPLIED_${original?.appliedCommits ?: -1}" +
-            "_EXACT_${bit(original?.text == saved)}" +
-            "_CARET_${bit(original?.let { it.selectionStart == saved.length &&
-                it.selectionEnd == saved.length } == true)}" +
+            "_EXACT_${bit(original?.text == resultText)}" +
+            "_CARET_${bit(original?.let { it.selectionStart == resultText.length &&
+                it.selectionEnd == resultText.length } == true)}" +
             "_FOCUS_${bit(original?.focused == true)}" +
             "_ACTIVE_${bit(original?.inputActive == true)}" +
             "_CONNECTIONS_${original?.connectionCreates ?: -1}" +
@@ -3040,9 +3107,9 @@ class RelativeEmptyInsertSmokeTest {
             "_VIRTUAL_SECOND_${bit(original?.virtualNodeId == 2)}" +
             "_ALTERNATE_CALLS_${alternate?.commitCalls ?: -1}" +
             "_APPLIED_${alternate?.appliedCommits ?: -1}" +
-            "_EXACT_${bit(alternate?.text == saved)}" +
-            "_CARET_${bit(alternate?.let { it.selectionStart == saved.length &&
-                it.selectionEnd == saved.length } == true)}" +
+            "_EXACT_${bit(alternate?.text == resultText)}" +
+            "_CARET_${bit(alternate?.let { it.selectionStart == resultText.length &&
+                it.selectionEnd == resultText.length } == true)}" +
             "_FOCUS_${bit(alternate?.focused == true)}" +
             "_ACTIVE_${bit(alternate?.inputActive == true)}" +
             "_SEED_${alternate?.fixtureSeedCount ?: -1}" +
@@ -3137,7 +3204,7 @@ class RelativeEmptyInsertSmokeTest {
         fun textKind(value: String?): String = when (value) {
             null -> "NULL"
             "" -> "EMPTY"
-            saved -> "SAVED"
+            resultText -> "SAVED"
             else -> "OTHER"
         }
         val metadataSame = before != null && after != null &&
@@ -3214,17 +3281,17 @@ class RelativeEmptyInsertSmokeTest {
             before.viewId == after.viewId && before.uniqueId == after.uniqueId
         val stream = "POSTREAD_PAIR_${mode}_${stage}" +
             "_TRANSITION_${truth?.transition ?: "MISSING"}" +
-            "_A_EXACT_${bit(a?.text == saved)}_CARET_END_${bit(a?.let {
-                it.selectionStart == saved.length && it.selectionEnd == saved.length } == true)}" +
+            "_A_EXACT_${bit(a?.text == resultText)}_CARET_END_${bit(a?.let {
+                it.selectionStart == resultText.length && it.selectionEnd == resultText.length } == true)}" +
             "_FOCUS_${bit(a?.focused == true)}_ACTIVE_${bit(a?.inputActive == true)}" +
             "_CALLS_${a?.commitCalls ?: -1}_APPLIED_${a?.appliedCommits ?: -1}" +
-            "_B_EXACT_${bit(b?.text == saved)}_CARET_END_${bit(b?.let {
-                it.selectionStart == saved.length && it.selectionEnd == saved.length } == true)}" +
+            "_B_EXACT_${bit(b?.text == resultText)}_CARET_END_${bit(b?.let {
+                it.selectionStart == resultText.length && it.selectionEnd == resultText.length } == true)}" +
             "_FOCUS_${bit(b?.focused == true)}_ACTIVE_${bit(b?.inputActive == true)}" +
             "_CALLS_${b?.commitCalls ?: -1}_APPLIED_${b?.appliedCommits ?: -1}" +
             "_BOUNDS_SAME_${bit(a != null && b != null && sameNodePairBounds(a, b))}" +
             "_READS_A_${read?.originalStyledReads ?: -1}_B_${read?.alternateStyledReads ?: -1}" +
-            "_SAMPLE_EXACT_${bit(read?.sampleText == saved)}" +
+            "_SAMPLE_EXACT_${bit(read?.sampleText == resultText)}" +
             "_OFFSET_${read?.sampleOffset ?: -2}" +
             "_CARET_${read?.sampleStart ?: -1}_${read?.sampleEnd ?: -1}" +
             "_MATCHED_${bit(read?.sampleMatchedOriginal == true)}" +
@@ -3314,11 +3381,11 @@ class RelativeEmptyInsertSmokeTest {
             preview == null -> "ABSENT"
             previewText == null -> "NULL"
             previewText.isEmpty() -> "EMPTY"
-            previewText == saved -> "EXACT"
+            previewText == resultText -> "EXACT"
             else -> "OTHER"
         }
         return TerminalResultUi(preview != null, preview?.isVisibleToUser == true,
-            previewTextKind, previewText == saved,
+            previewTextKind, previewText == resultText,
             cancel != null, cancel?.let(::usable) == true,
             insert != null, insert?.isEnabled == true, insert?.let(::usable) == true,
             edit != null, edit?.isEnabled == true, edit?.let(::usable) == true,
@@ -3395,7 +3462,7 @@ class RelativeEmptyInsertSmokeTest {
         return matches.singleOrNull()
     }
     private fun ownButton(label: String): AccessibilityNodeInfo? {
-        require(label in setOf("Ko", "Close", "요", "Stop", "Cancel"))
+        require(label in setOf("Ko", "Close", "요", "EN", "Stop", "Cancel"))
         val matches = ownNodes().filter { it.className?.toString() == "android.widget.Button" &&
             (matchesOwnButtonLabel(it.text, label) ||
                 (label == "Ko" && it.viewIdResourceName == "$product:id/collapsed_bubble")) &&
@@ -3532,9 +3599,9 @@ class RelativeEmptyInsertSmokeTest {
         instrumentation.runOnMainSync {
             val target = fixture.target
             val current = fixture.activity.relativeInsertDiagnostic()
-            val exact = target.text.toString() == saved
-            val caret = target.selectionStart == saved.length &&
-                target.selectionEnd == saved.length
+            val exact = target.text.toString() == resultText
+            val caret = target.selectionStart == resultText.length &&
+                target.selectionEnd == resultText.length
             val sourceUnchanged = fixture.source.text.toString() == sourceText
             val targetFocused = target.isFocused
             val counters = if (current == null) "_DIAGNOSTIC_UNAVAILABLE" else

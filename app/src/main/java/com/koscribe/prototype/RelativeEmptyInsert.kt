@@ -157,7 +157,7 @@ internal class RelativeEmptyInsert(
             " UNRESOLVED=${if (latest?.unresolvedMutation == true) "YES" else "NO"}" +
             " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace) +
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
-            " SCOPE=${when { reviewedEnabled() && ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE_REVIEWED"; reviewedEnabled() && ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; reviewedEnabled() -> "KARROT_REVIEWED_ONLY"; requireSignature -> "SIGNED_FIXTURE_ONLY"; else -> "KARROT_MANUAL_TRIAL_ONLY" }}" +
+            " SCOPE=${when { reviewedEnabled() && ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE_REVIEWED"; reviewedEnabled() && ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; reviewedEnabled() -> "KARROT_REVIEWED_ONLY"; requireSignature -> "SIGNED_FIXTURE_ONLY"; else -> "KARROT_MANUAL_TRIAL_ONLY" }}" +
             (if (signedFixtureTrace())
                 " " + (precommitTrace?.summary() ?: PRECOMMIT_NOT_CAPTURED)
             else "")

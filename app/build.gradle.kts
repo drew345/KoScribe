@@ -100,9 +100,9 @@ val quietDailyReview = startupExperimentArm == "REVIEW" && speechInput == "true"
         karrotNoReadProbe).all { it == "false" }
 // The established quiet daily REVIEW flags select this writer; explicit OFF still wins.
 val karrotReviewedInsert = providers.gradleProperty("koscribeKarrotReviewedInsert")
-    .orElse(if (quietDailyReview) "DAILY" else "OFF").get()
-require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT", "DAILY", "EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH")) {
-    "koscribeKarrotReviewedInsert must be OFF, FIXTURE, KARROT, DAILY, EN_FIXTURE, CHATGPT_EN, or CHATGPT_SPEECH"
+    .orElse(if (quietDailyReview) "DAILY_BOTH" else "OFF").get()
+require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT", "DAILY", "DAILY_BOTH", "EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH")) {
+    "koscribeKarrotReviewedInsert must be OFF, FIXTURE, KARROT, DAILY, DAILY_BOTH, EN_FIXTURE, CHATGPT_EN, or CHATGPT_SPEECH"
 }
 require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
@@ -115,7 +115,7 @@ require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
         (speechInput == "false" && translationInput == "false")) &&
     (karrotReviewedInsert != "CHATGPT_SPEECH" ||
         (speechInput == "true" && translationInput == "false")) &&
-    (karrotReviewedInsert !in setOf("KARROT", "DAILY") ||
+    (karrotReviewedInsert !in setOf("KARROT", "DAILY", "DAILY_BOTH") ||
         (speechInput == "true" && translationInput == "true")))) {
     "Reviewed Insert requires isolated secure REVIEW; fixture/ChatGPT EN modes are API-free, ChatGPT speech uses speech only, and KARROT/DAILY use speech/translation"
 }

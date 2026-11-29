@@ -22,7 +22,9 @@ internal object ReviewedKarrotInsertMode {
         else -> null
     }
     val target: String? get() = targetFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
-    val enabled: Boolean get() = target != null
+    val enabled: Boolean get() = BuildConfig.DEBUG &&
+        BuildConfig.KARROT_REVIEWED_INSERT_TARGET in setOf("FIXTURE", "EN_FIXTURE", "KARROT",
+            "DAILY", "DAILY_BOTH", "CHATGPT_EN", "CHATGPT_SPEECH")
     val fixture: Boolean get() = BuildConfig.DEBUG &&
         BuildConfig.KARROT_REVIEWED_INSERT_TARGET in setOf("FIXTURE", "EN_FIXTURE")
     val englishOnly: Boolean get() = BuildConfig.DEBUG &&
@@ -36,15 +38,25 @@ internal object ReviewedKarrotInsertMode {
     internal fun oneShotFor(config: String, debug: Boolean): Boolean = debug &&
         config in setOf("KARROT", "CHATGPT_EN", "CHATGPT_SPEECH")
     val oneShot: Boolean get() = oneShotFor(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG)
-    val daily: Boolean get() = BuildConfig.DEBUG && BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "DAILY"
+    val daily: Boolean get() = BuildConfig.DEBUG &&
+        BuildConfig.KARROT_REVIEWED_INSERT_TARGET in setOf("DAILY", "DAILY_BOTH")
     val real: Boolean get() = oneShot || daily
 
     /** Metadata-only routing; all editor reads still begin at the explicit Insert tap. */
-    fun select(servedPackage: String?): Boolean = target != null && servedPackage == target
+    fun select(servedPackage: String?): Boolean =
+        supportsPackage(BuildConfig.KARROT_REVIEWED_INSERT_TARGET, BuildConfig.DEBUG, servedPackage)
+    internal fun supportsPackage(config: String, debug: Boolean, servedPackage: String?): Boolean =
+        debug && when (config) {
+            "DAILY_BOTH" -> servedPackage == KARROT_PACKAGE || servedPackage == CHATGPT_PACKAGE
+            else -> targetFor(config, debug) == servedPackage && servedPackage != null
+        }
     internal fun routes(config: String, debug: Boolean, servedPackage: String?, mode: OutputMode): Boolean =
-        (if (config in setOf("EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH")) mode == OutputMode.ENGLISH
-            else mode != OutputMode.ENGLISH) &&
-            targetFor(config, debug)?.let { it == servedPackage } == true
+        supportsPackage(config, debug, servedPackage) && when {
+            config == "DAILY_BOTH" && servedPackage == KARROT_PACKAGE -> mode != OutputMode.ENGLISH
+            config == "DAILY_BOTH" && servedPackage == CHATGPT_PACKAGE -> mode == OutputMode.ENGLISH
+            config in setOf("EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH") -> mode == OutputMode.ENGLISH
+            else -> mode != OutputMode.ENGLISH
+        }
 
     internal fun admitsDraft(config: String, debug: Boolean, servedPackage: String?,
         draft: UnboundDraftState.Draft): Boolean = routes(config, debug, servedPackage, draft.mode) &&
@@ -54,10 +66,12 @@ internal object ReviewedKarrotInsertMode {
                     draft.source == UnboundDraftState.Source.SAMPLE &&
                     draft.english == OutputMode.SAMPLE_ENGLISH &&
                     draft.result == OutputMode.SAMPLE_ENGLISH
-            "CHATGPT_SPEECH" ->
+            "CHATGPT_SPEECH", "DAILY_BOTH" ->
+                if (servedPackage == CHATGPT_PACKAGE)
                 draft.phase == UnboundDraftState.Phase.READY &&
                     draft.source == UnboundDraftState.Source.SPEECH &&
                     draft.result == draft.english
+                else true
             else -> true
         }
 

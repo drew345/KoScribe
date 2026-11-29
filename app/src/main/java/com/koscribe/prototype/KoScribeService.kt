@@ -308,13 +308,10 @@ class KoScribeService : AccessibilityService() {
             RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())
     }
     private fun reviewedTarget(draft: UnboundDraftState.Draft): Boolean =
-        ReviewedKarrotInsertMode.routes(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
+        ReviewedKarrotInsertMode.admitsDraft(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
             BuildConfig.DEBUG,
             (inputMethod as? TrackingInputMethod)?.currentInputEditorInfo?.packageName,
-            draft.mode) && (!ReviewedKarrotInsertMode.englishOnly ||
-            (draft.source == UnboundDraftState.Source.SAMPLE &&
-                draft.english == OutputMode.SAMPLE_ENGLISH &&
-                draft.result == OutputMode.SAMPLE_ENGLISH))
+            draft)
     private fun reviewedRefuse(reason: String, stage: String,
         receipt: ManualInsertTrace.Attempt? = null) {
         receipt?.finish(ManualInsertTrace.Outcome.REFUSED, reason)
@@ -6233,7 +6230,7 @@ class KoScribeService : AccessibilityService() {
             if (!verifyEntryInventoryComplete(binding, windows))
                 clearAutoIntent("ENTRY_INVENTORY_NOT_COMPLETE_AT_CONFIRM")
         }
-        val result = if (ReviewedKarrotInsertMode.englishOnly)
+        val result = if (ReviewedKarrotInsertMode.fixedEnglishSample)
             unboundDraft.confirmFixedEnglishSample(id) else unboundDraft.confirm(id)
         if (result == UnboundDraftState.Confirm.READY) experimentPhase = "REVIEW_HANDOFF"
         if (result == UnboundDraftState.Confirm.TRANSLATING) {

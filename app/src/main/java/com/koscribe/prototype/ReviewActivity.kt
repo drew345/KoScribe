@@ -283,8 +283,10 @@ class ReviewActivity : Activity() {
                 "Edit the transcript, then confirm it for translation."
             koreanSampleReview && autoRequested ->
                 "Fixed sample; no speech recognition ran. Confirm to insert only if the original field and cursor verify. Otherwise choose the field and tap Insert."
-            ReviewedKarrotInsertMode.englishOnly ->
+            ReviewedKarrotInsertMode.fixedEnglishSample ->
                 "Fixed English sample; no speech recognition ran. Confirm, then choose an empty field and tap Insert once. Copy remains available."
+            ReviewedKarrotInsertMode.speechEnglish ->
+                "Edit the transcript, then confirm the English output. Choose an empty field and tap Insert once. Copy remains available."
             BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT ->
                 "Edit the transcript, then confirm the English output."
             BuildConfig.SPEECH_INPUT ->

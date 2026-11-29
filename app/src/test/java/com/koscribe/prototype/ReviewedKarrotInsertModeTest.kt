@@ -40,7 +40,9 @@ class ReviewedKarrotInsertModeTest {
             OutputMode.ENGLISH))
         assertTrue(route("CHATGPT_EN", true, ReviewedKarrotInsertMode.CHATGPT_PACKAGE,
             OutputMode.ENGLISH))
-        for (config in listOf("EN_FIXTURE", "CHATGPT_EN")) {
+        assertTrue(route("CHATGPT_SPEECH", true, ReviewedKarrotInsertMode.CHATGPT_PACKAGE,
+            OutputMode.ENGLISH))
+        for (config in listOf("EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH")) {
             for (mode in listOf(OutputMode.POLITE, OutputMode.CASUAL)) {
                 assertFalse(route(config, true,
                     ReviewedKarrotInsertMode.targetFor(config, true), mode))
@@ -52,8 +54,50 @@ class ReviewedKarrotInsertModeTest {
             OutputMode.ENGLISH))
         assertFalse(route("CHATGPT_EN", false, ReviewedKarrotInsertMode.CHATGPT_PACKAGE,
             OutputMode.ENGLISH))
+        assertFalse(route("CHATGPT_SPEECH", false, ReviewedKarrotInsertMode.CHATGPT_PACKAGE,
+            OutputMode.ENGLISH))
+        assertFalse(route("CHATGPT_SPEECH", true, ReviewedKarrotInsertMode.FIXTURE_PACKAGE,
+            OutputMode.ENGLISH))
         assertTrue(ReviewedKarrotInsertMode.oneShotFor("CHATGPT_EN", true))
+        assertTrue(ReviewedKarrotInsertMode.oneShotFor("CHATGPT_SPEECH", true))
+        assertFalse(ReviewedKarrotInsertMode.oneShotFor("CHATGPT_SPEECH", false))
         assertFalse(ReviewedKarrotInsertMode.oneShotFor("EN_FIXTURE", true))
+    }
+
+    @Test fun spokenEnglishRequiresActualReviewedSpeechAndExactPayload() {
+        val drafts = UnboundDraftState { "speech" }
+        val spoken = drafts.beginSpeech(OutputMode.ENGLISH, "I will be there soon.")!!
+        val target = ReviewedKarrotInsertMode.CHATGPT_PACKAGE
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, target, spoken))
+        assertTrue(drafts.edit(spoken.id, "I will be there in ten minutes."))
+        assertEquals(UnboundDraftState.Confirm.READY, drafts.confirm(spoken.id))
+        val ready = drafts.current()!!
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, target, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_EN", true, target, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true,
+            ReviewedKarrotInsertMode.FIXTURE_PACKAGE, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", false, target, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, target,
+            ready.copy(result = "different payload")))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, target,
+            ready.copy(mode = OutputMode.POLITE)))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, target,
+            ready.copy(source = UnboundDraftState.Source.SAMPLE)))
+    }
+
+    @Test fun fixedEnglishCampaignStillAcceptsOnlyUneditedSample() {
+        val drafts = UnboundDraftState { "sample" }
+        val sample = drafts.begin(OutputMode.ENGLISH)!!
+        assertEquals(UnboundDraftState.Confirm.READY,
+            drafts.confirmFixedEnglishSample(sample.id))
+        val ready = drafts.current()!!
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_EN", true,
+            ReviewedKarrotInsertMode.CHATGPT_PACKAGE, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true,
+            ReviewedKarrotInsertMode.CHATGPT_PACKAGE, ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_EN", true,
+            ReviewedKarrotInsertMode.CHATGPT_PACKAGE,
+            ready.copy(english = "edited", result = "edited")))
     }
 
     @Test fun attemptedDraftStaysTerminalWhileNewDraftMayUseTheSameDailyWriter() {
@@ -90,5 +134,17 @@ class ReviewedKarrotInsertModeTest {
             ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES)
         assertFalse(ReviewedKarrotInsertMode.CHATGPT_CAMPAIGN_PREFERENCES ==
             KarrotManualTrialMode.CAMPAIGN_PREFERENCES)
+        assertEquals("chatgpt_reviewed_manual_insert_20261129_speech_v1",
+            ReviewedKarrotInsertMode.CHATGPT_SPEECH_CAMPAIGN_PREFERENCES)
+        assertEquals(ReviewedKarrotInsertMode.CHATGPT_SPEECH_CAMPAIGN_PREFERENCES,
+            ReviewedKarrotInsertMode.campaignPreferencesFor("CHATGPT_SPEECH"))
+        assertEquals(ReviewedKarrotInsertMode.CHATGPT_CAMPAIGN_PREFERENCES,
+            ReviewedKarrotInsertMode.campaignPreferencesFor("CHATGPT_EN"))
+        assertEquals(ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES,
+            ReviewedKarrotInsertMode.campaignPreferencesFor("KARROT"))
+        assertFalse(ReviewedKarrotInsertMode.CHATGPT_SPEECH_CAMPAIGN_PREFERENCES ==
+            ReviewedKarrotInsertMode.CHATGPT_CAMPAIGN_PREFERENCES)
+        assertFalse(ReviewedKarrotInsertMode.CHATGPT_SPEECH_CAMPAIGN_PREFERENCES ==
+            ReviewedKarrotInsertMode.CAMPAIGN_PREFERENCES)
     }
 }

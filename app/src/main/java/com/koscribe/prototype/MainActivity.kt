@@ -29,6 +29,8 @@ class MainActivity : Activity() {
     private lateinit var diagnosticStatus: TextView
     private lateinit var accessibilityAction: Button
     private lateinit var microphoneAction: Button
+    private lateinit var earLinkStatus: TextView
+    private lateinit var earLinkStop: Button
     private val ink = 0xFF203B36.toInt()
     private val muted = 0xFF536A5F.toInt()
     private val accent = 0xFF2E7569.toInt()
@@ -137,7 +139,7 @@ class MainActivity : Activity() {
         }
         settings.addView(text(when {
             BuildConfig.TRANSLATION_INPUT ->
-                "After Stop, dictated audio goes to OpenAI for English transcription. Only confirmed English is sent for Korean translation. KoScribe does not save recordings or transcripts."
+                "After Stop, dictated audio goes to OpenAI for English transcription. Only confirmed English is sent for Korean translation. KoScribe does not save recordings or English transcripts. Optional Ear Test sharing saves final Korean sentences after confirmed Insert or Copy."
             BuildConfig.SPEECH_INPUT ->
                 "After Stop, dictated audio goes to OpenAI for English transcription. KoScribe does not save recordings or transcripts."
             else -> "Sample mode discards audio. No recognition or translation runs."
@@ -146,6 +148,17 @@ class MainActivity : Activity() {
             startActivity(Intent(this, ApiKeyActivity::class.java))
         }.apply { id = R.id.open_api_key_settings }, LinearLayout.LayoutParams(-1, dp(46)).apply {
             topMargin = dp(14)
+        })
+        earLinkStatus = text("Korean Ear Test sharing  •  Off", 12f, false, muted)
+        settings.addView(earLinkStatus, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(14)
+        })
+        earLinkStop = styledButton("Stop saving and disconnect Ear Test", false) {
+            EarTranslationStore.get(this).setEnabled(false)
+            refreshEarLink()
+        }
+        settings.addView(earLinkStop, LinearLayout.LayoutParams(-1, dp(46)).apply {
+            topMargin = dp(6)
         })
         val advanced = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -192,6 +205,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (RelativeEmptyReplayMode.enabled) return
         refreshStatus()
+        refreshEarLink()
     }
 
     override fun onRequestPermissionsResult(
@@ -215,6 +229,12 @@ class MainActivity : Activity() {
             status.text = summary
         accessibilityAction.visibility = if (connected) View.GONE else View.VISIBLE
         microphoneAction.visibility = if (mic) View.GONE else View.VISIBLE
+    }
+
+    private fun refreshEarLink() {
+        val enabled = EarTranslationStore.get(this).isEnabled()
+        earLinkStatus.text = "Korean Ear Test sharing  •  ${if (enabled) "On" else "Off"}"
+        earLinkStop.visibility = if (enabled) View.VISIBLE else View.GONE
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {

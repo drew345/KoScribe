@@ -6472,7 +6472,9 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun endDraft(id: String, reason: String, completed: Boolean = false) {
+        val completedDraft = if (completed) unboundDraft.current()?.takeIf { it.id == id } else null
         if (!unboundDraft.end(id)) return
+        if (completedDraft != null) EarTranslationCompletion.record(this, completedDraft, reason)
         if (reviewedAttemptedDraftId == id && reviewedState in setOf("TAPPED", "CAPTURED", "ATTEMPTED")) {
             if (freshDestination?.takeIf { it.draftId == id && it.reviewed }?.phase ==
                 DestinationPhase.OBSERVING) {

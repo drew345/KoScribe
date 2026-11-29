@@ -74,17 +74,22 @@ class KoScribeService : AccessibilityService() {
     private val instagramPackage = "com.instagram.android"
     private var instagramPreviewOwner: Any? = null
     private var instagramPreviewDraftId: String? = null
+    private var instagramPreviewSelectedRecordingId: String? = null
+    @Volatile private var instagramPreviewRoute = "NONE"
 
     /** This checks input metadata only. A destination is captured later by Insert. */
-    private fun instagramPreviewEligible(draft: UnboundDraftState.Draft?): Boolean {
+    private fun instagramPreviewEligible(draft: UnboundDraftState.Draft?,
+        selectedInInstagram: Boolean): Boolean {
         if (!BuildConfig.DEBUG || !BuildConfig.INSTAGRAM_ENGLISH_PREVIEW || !serviceConnected ||
             draft?.mode != OutputMode.ENGLISH || draft.source != UnboundDraftState.Source.SPEECH ||
             draft.phase != UnboundDraftState.Phase.REVIEW) return false
+        val selectedProof = selectedInInstagram && karrotDecisionSwiftKey()
         val method = inputMethod as? TrackingInputMethod
-        if (method?.currentInputStarted != true ||
-            method.currentInputEditorInfo?.packageName != instagramPackage) return false
         return InstagramEnglishPreviewPolicy.eligible(
-            true, draft, true, instagramPackage, karrotTrialKeyboardShown())
+            true,
+            draft, method?.currentInputStarted == true,
+            method?.currentInputEditorInfo?.packageName,
+            if (selectedProof) false else karrotTrialKeyboardShown(), selectedProof)
     }
 
     /** DUMP arm declares the selected surface and an empty Instagram composer. */
@@ -3050,6 +3055,7 @@ class KoScribeService : AccessibilityService() {
             "Experiment arm: ${startupExperiment.name}\n" +
             "Experiment capture count: $experimentCaptureCount\n" +
             "Experiment phase: $experimentPhase\n" +
+            "Instagram English preview route: $instagramPreviewRoute\n" +
             "Unbound recording proof count: $unboundRecordingProofCount\n" +
             "Draft phase: ${unboundDraft.current()?.phase?.name ?: "NONE"}\n" +
             "Auto insert enabled: ${BuildConfig.AUTO_INSERT}\n" +
@@ -5639,6 +5645,13 @@ class KoScribeService : AccessibilityService() {
         if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
+        // The EN tap can precede an ASR round trip that finishes the editor input session.
+        // Keep only this mode-selection fact; no editor text or destination is captured.
+        val selectedInInstagram = mode == OutputMode.ENGLISH &&
+            BuildConfig.DEBUG && BuildConfig.INSTAGRAM_ENGLISH_PREVIEW && serviceConnected &&
+            (inputMethod as? TrackingInputMethod)?.let {
+                it.currentInputStarted && it.currentInputEditorInfo?.packageName == instagramPackage
+            } == true && karrotTrialKeyboardShown()
         if (BuildConfig.SPEECH_INPUT) {
             if (mode != OutputMode.ENGLISH && !BuildConfig.TRANSLATION_INPUT) {
                 status = "Korean translation arrives in the next phase. Choose EN for speech input."
@@ -5675,17 +5688,17 @@ class KoScribeService : AccessibilityService() {
                         status = "API key missing. Open KoScribe > API key settings."
                         if (autoDestination === clickIntent) clearAutoIntent("KEY_UNAVAILABLE")
                         renderBubble()
-                    } else startUnboundRecordingReady(mode)
+                    } else startUnboundRecordingReady(mode, selectedInInstagram)
                 }
             }, "KoScribeSpeechKeyCheck").start()
             return
         }
         if (autoDestination == null && unboundRecording.current() == null &&
             unboundDraft.current() == null) captureAutoIntent(mode)
-        startUnboundRecordingReady(mode)
+        startUnboundRecordingReady(mode, selectedInInstagram)
     }
 
-    private fun startUnboundRecordingReady(mode: OutputMode) {
+    private fun startUnboundRecordingReady(mode: OutputMode, selectedInInstagram: Boolean) {
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
         if (pendingId != null || unboundRecording.current() != null ||
@@ -5715,10 +5728,18 @@ class KoScribeService : AccessibilityService() {
         val draft = unboundRecording.begin(mode) ?: return
         recordingStartCount++
         val id = draft.id
+        instagramPreviewSelectedRecordingId = if (selectedInInstagram) id else null
+        if (BuildConfig.INSTAGRAM_ENGLISH_PREVIEW)
+            instagramPreviewRoute = when {
+                mode != OutputMode.ENGLISH -> "NONE"
+                selectedInInstagram -> "EN_SELECTED_INSTAGRAM"
+                else -> "EN_SELECTION_NO_INSTAGRAM_INPUT"
+            }
         autoDestination?.takeIf { it.recordingId == null && it.mode == mode }?.recordingId = id
         if (BuildConfig.SPEECH_INPUT && !speechGate.arm(id)) {
             if (autoForRecording(id) != null) clearAutoIntent("SPEECH_GATE_REFUSED")
             unboundRecording.end(id)
+            if (instagramPreviewSelectedRecordingId == id) instagramPreviewSelectedRecordingId = null
             status = "Speech session unavailable. Try again."
             renderBubble()
             return
@@ -5792,6 +5813,7 @@ class KoScribeService : AccessibilityService() {
 
     private fun cancelUnboundRecording(id: String, reason: String) {
         if (!unboundRecording.end(id)) return
+        if (instagramPreviewSelectedRecordingId == id) instagramPreviewSelectedRecordingId = null
         if (autoForRecording(id) != null) clearAutoIntent("RECORDING_ENDED")
         speechStopEntryUptimeMs = null
         speechGate.cancel(id)
@@ -5875,6 +5897,8 @@ class KoScribeService : AccessibilityService() {
     private fun beginDraftReview(recordingId: String, mode: OutputMode, transcript: String? = null) {
         if (ReviewSurfaceProbeMode.block()) return
         if (!unboundRecording.end(recordingId)) return
+        val selectedInInstagram = instagramPreviewSelectedRecordingId == recordingId
+        instagramPreviewSelectedRecordingId = null
         val originalIntent = autoForRecording(recordingId)
         stopOverlayOwnership()
         if (overlayCleanupPending != null) {
@@ -5974,8 +5998,12 @@ class KoScribeService : AccessibilityService() {
             if (autoForDraft(draft.id) === originalIntent)
                 clearAutoIntent("AUTO_HOST_LEASE_UNAVAILABLE")
         }
-        if (instagramPreviewEligible(draft) &&
-            bubbleFrame().area.let { it.bottom - it.top >= dp(190) && it.right - it.left >= dp(180) }) {
+        val liveInstagramInput = instagramPreviewEligible(draft, selectedInInstagram = false)
+        val showInstagramPreview = if (selectedInInstagram)
+            instagramPreviewEligible(draft, selectedInInstagram = true) else liveInstagramInput
+        if (showInstagramPreview) {
+            instagramPreviewRoute = if (liveInstagramInput) "PREVIEW_LIVE_INPUT" else "PREVIEW_SELECTED_INPUT"
+            note("IG_${instagramPreviewRoute}")
             val owner = Any().also { draftReviewOwner = it }
             instagramPreviewOwner = owner
             instagramPreviewDraftId = draft.id
@@ -5983,36 +6011,51 @@ class KoScribeService : AccessibilityService() {
             expanded = true
             experimentPhase = "INSTAGRAM_ENGLISH_PREVIEW"
             renderBubble()
-            val previewHost = bubble
-            if (previewHost?.findViewById<Button>(R.id.instagram_preview_confirm)?.isAttachedToWindow == true) {
-                main.postDelayed({
-                    if (instagramPreviewOwner === owner && draftReviewOwner === owner &&
-                        unboundDraft.current()?.let {
-                            it.id == draft.id && it.phase == UnboundDraftState.Phase.REVIEW
-                        } == true && (bubble?.let {
-                            it.isShown && it.isEnabled &&
-                                it.findViewById<Button>(R.id.instagram_preview_confirm)?.isShown == true
-                        } != true || bubbleFrame().area.let {
-                                it.bottom - it.top < dp(190) || it.right - it.left < dp(180)
-                            }))
-                        handoffInstagramPreviewToActivity(draft.id, owner)
-                }, 1_000L)
-                return
+            if (bubble == null) handoffInstagramPreviewToActivity(draft.id, owner, "ADD_FAILED")
+            else main.postDelayed({ checkInstagramPreviewRendered(draft.id, owner,
+                SystemClock.uptimeMillis()) }, 100L)
+            return
+        }
+        if (BuildConfig.INSTAGRAM_ENGLISH_PREVIEW && draft.mode == OutputMode.ENGLISH &&
+            draft.source == UnboundDraftState.Source.SPEECH) {
+            val method = inputMethod as? TrackingInputMethod
+            instagramPreviewRoute = when {
+                method?.currentInputStarted == true &&
+                    method.currentInputEditorInfo?.packageName != instagramPackage -> "ACTIVITY_OTHER_EDITOR"
+                selectedInInstagram -> "ACTIVITY_CONTEXT_CHANGED"
+                else -> "ACTIVITY_NO_INSTAGRAM_INPUT"
             }
-            // A missing overlay is an ordinary editable review, not a lost draft.
-            instagramPreviewOwner = null
-            instagramPreviewDraftId = null
-            draftReviewOwner = null
-            idleBubbleVisible = false
-            expanded = false
-            renderBubble()
-            if (bubble != null) {
-                endDraft(draft.id, "INSTAGRAM_PREVIEW_REMOVE_FAILED")
-                return
-            }
+            note("IG_${instagramPreviewRoute}")
         }
         renderBubble()
         launchReview()
+    }
+
+    private fun checkInstagramPreviewRendered(id: String, owner: Any, startedAt: Long) {
+        if (instagramPreviewOwner !== owner || draftReviewOwner !== owner ||
+            unboundDraft.current()?.let {
+                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
+            } != true) return
+        val host = bubble
+        val confirm = host?.findViewById<Button>(R.id.instagram_preview_confirm)
+        val placed = idleRenderOutcome == IdleRenderOutcome.PLACEMENT_FAILED
+        val timedOut = SystemClock.uptimeMillis() - startedAt >= 3_000L
+        when (InstagramEnglishPreviewPolicy.renderDecision(host != null, host?.isLaidOut == true,
+                host?.isShown == true && host.isEnabled,
+                confirm?.isShown == true && confirm.isEnabled, placed, timedOut)) {
+            InstagramEnglishPreviewPolicy.RenderDecision.SHOWN -> {
+                instagramPreviewRoute = "PREVIEW_SHOWN"
+                note("IG_PREVIEW_SHOWN")
+            }
+            InstagramEnglishPreviewPolicy.RenderDecision.ACTIVITY ->
+                handoffInstagramPreviewToActivity(id, owner, when {
+                    host == null -> "ADD_FAILED"
+                    placed -> "PLACEMENT_FAILED"
+                    else -> "LAYOUT_TIMEOUT"
+                })
+            InstagramEnglishPreviewPolicy.RenderDecision.WAIT ->
+                main.postDelayed({ checkInstagramPreviewRendered(id, owner, startedAt) }, 100L)
+        }
     }
 
     private fun currentInstagramPreview(id: String, owner: Any, host: LinearLayout): Boolean =
@@ -6024,11 +6067,13 @@ class KoScribeService : AccessibilityService() {
                     it.mode == OutputMode.ENGLISH && it.source == UnboundDraftState.Source.SPEECH
             } == true && !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
 
-    private fun handoffInstagramPreviewToActivity(id: String, owner: Any) {
+    private fun handoffInstagramPreviewToActivity(id: String, owner: Any, reason: String) {
         if (instagramPreviewOwner !== owner || draftReviewOwner !== owner ||
             unboundDraft.current()?.let {
                 it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
             } != true) return
+        instagramPreviewRoute = "ACTIVITY_$reason"
+        note("IG_${instagramPreviewRoute}")
         instagramPreviewOwner = null
         instagramPreviewDraftId = null
         draftReviewOwner = null
@@ -6060,19 +6105,17 @@ class KoScribeService : AccessibilityService() {
 
     private fun openInstagramPreviewEditor(id: String, owner: Any, host: LinearLayout) {
         if (currentInstagramPreview(id, owner, host))
-            handoffInstagramPreviewToActivity(id, owner)
+            handoffInstagramPreviewToActivity(id, owner, "EDIT_REQUESTED")
     }
 
     private fun confirmInstagramPreview(id: String, owner: Any, host: LinearLayout) {
         if (!currentInstagramPreview(id, owner, host)) return
-        if (!instagramPreviewEligible(unboundDraft.current())) {
-            openInstagramPreviewEditor(id, owner, host)
-            return
-        }
         if (confirmDraftReview(id, owner) != UnboundDraftState.Confirm.READY) {
-            handoffInstagramPreviewToActivity(id, owner)
+            handoffInstagramPreviewToActivity(id, owner, "CONFIRM_UNAVAILABLE")
             return
         }
+        instagramPreviewRoute = "PREVIEW_CONFIRMED"
+        note("IG_PREVIEW_CONFIRMED")
         instagramPreviewOwner = null
         reviewActivityFinished(id, owner)
     }
@@ -6645,6 +6688,7 @@ class KoScribeService : AccessibilityService() {
         resultEdit = null
         instagramPreviewOwner = null
         instagramPreviewDraftId = null
+        instagramPreviewSelectedRecordingId = null
         draftReviewOwner = null
         draftScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
         draftScreenReceiver = null

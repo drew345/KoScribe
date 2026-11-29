@@ -142,6 +142,13 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    switched input session was reported 37 ms after the identity check stopped;
    see `2d52d00` on `codex/karrot-android17`.
 
+   On November 29 the ChatGPT Android app showed the same initial
+   focus/editable refusal as Karrot. Two stable relative empty reads with
+   corroborating initial zero caret passed, and the shared guarded writer
+   confirmed one manually inserted fixed EN sample and one separately scoped
+   spoken EN result. Repeated use and a shared eligibility rule for editors
+   that expose this evidence are still open. [ChatGPT device record](docs/DEVICE_TESTS.md#november-29--spoken-en-insert-in-chatgpt).
+
    November5 source research verified ThumbFree's same-input-session virtual-field
    tests, a useful future adapter test reference. Its noneditable-host fallback
    and contextual postcheck are weaker than KoScribe's current destination/caret

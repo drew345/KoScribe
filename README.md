@@ -1,14 +1,26 @@
 # KoScribe
 
-Personal Android dictation app: speak English and insert natural Korean into
-the focused text field, while continuing to use Microsoft SwiftKey.
+Personal Android dictation app: speak English and insert natural Korean or
+spoken English into the intended text field, while continuing to use
+Microsoft SwiftKey.
+
+**Current tested daily build.** The signed A35 APK from combined app source
+`5a66e51` plus the Korean Ear Test overlay matched SHA-256
+`1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
+It keeps 요, 반말 and EN, explicit manual Insert, Copy & close, and automatic
+Insert off. On this installed APK, spoken EN appeared once after one confirmed
+write in an unsent Instagram comment and once in a fresh unsent ChatGPT chat.
+The local handoff state, exact daily build flags and limits are in
+[PROGRESS.md](PROGRESS.md). Andrew plans to try it tomorrow before the full
+computer handoff tomorrow night.
 
 **Daily workflow.** With SwiftKey showing in the intended field, open Ko,
-choose 요 or 반말, dictate, then tap Stop and Confirm & translate. You can
-edit the Korean or tap Insert directly. In a freshly opened empty Karrot DM,
-Andrew verified direct Insert without tapping the message box a second time.
-If KoScribe cannot confirm a write, check the message box before pasting.
-The daily build configuration and supported cases are in [PROGRESS.md](PROGRESS.md).
+choose 요, 반말 or EN, dictate, then tap Stop and confirm the English. Translate
+for Korean or use the English result for EN. You can edit the Korean result
+or tap Insert. In a freshly opened, verified empty Karrot DM, Andrew verified direct
+Korean Insert without tapping the message box a second time. If KoScribe
+cannot confirm a write, check the message box before using Copy & close and
+manual Paste.
 
 **Earlier acceptance.**
 Fixed Korean insertion passed in empty KakaoTalk, Google Messages and Instagram
@@ -97,11 +109,14 @@ the intended message field and pastes. A separate Close control is also useful.
 The bubble/direct-insertion design must demonstrate a benefit over that simpler
 workflow; the fallback is an accepted product direction, not yet implemented.
 
-The current bubble already supports Copy & close. A focused-editor metadata check
-found Karrot's input lacks the accessibility properties required by guarded Insert,
-so use Copy & close and normal Paste there. Real speech→review→Copy and continued
-bubble availability passed in Karrot on October26. Launcher-only operation remains
-an alternative architecture for later.
+The current bubble already supports Copy & close. An October 26 metadata check
+found that Karrot's input lacked the accessibility properties used by the
+ordinary guarded path. The later reviewed daily route passed for a freshly
+opened, verified empty Karrot composer with one explicit Insert; use Copy &
+close and normal Paste if that route refuses or cannot confirm. Real
+speech→review→Copy and continued bubble availability passed in Karrot on
+October 26. Launcher-only operation remains an alternative architecture for
+later.
 
 ## Initial device and apps
 

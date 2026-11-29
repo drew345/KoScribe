@@ -1,5 +1,44 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Triage manual Insert across editors
+
+Start with the installed daily build and SwiftKey. Read the latest manual Insert receipt and commit counter before the test. Ask the user to choose an empty composer and run one normal Insert with a short fixed sample in their usual output mode. For EN, use one line. Have the user leave the draft unsent and report whether the words appeared and whether the panel closed. Record only the fresh `MANUAL_INSERT_V1` receipt and the change in the commit counter. Both are available in **Advanced & diagnostics** or from the exact KoScribe service dump. Keep chat content out of the test record.
+
+| What the receipt shows | What to compare next |
+| --- | --- |
+| No fresh receipt | Check whether the workflow reached the result panel and its Insert control. |
+| `RESULT_NOT_SINGLE_LINE` or `RESULT_TOO_LONG_OR_UNSAFE` | Check the prepared result against the ordinary writer's one-line and 512 UTF-16 code unit limits. If a short sample passes, compare it with the format and length of the reported failure. |
+| `COMMIT=NO` and initial focus or session unavailable | Compare the untouched return from review with one deliberate tap in the same composer. The Instagram comment check below illustrates the comparison. |
+| `COMMIT=NO` and a metadata, caret or final-read failure | Reproduce that specific difference in the signed editor. Compare a stable destination with a genuine field switch, caret move or selection at the check in question. |
+| `COMMIT=REQUESTED` and `OUTCOME=UNCERTAIN` | End the write trial. Use the user's observation and the first postcommit failure to design the matching read-only or signed-editor comparison. |
+| `OUTCOME=CONFIRMED` | Verify the phrase appeared once at the intended cursor. Record the composer and setup that passed. |
+
+For a change that applies across apps, name the editor behavior and the evidence that still ties the active input session and caret to the intended field. Verify one preserving write in the stable fixture and zero writes when the field or caret changes before commit. For a confirmation change, also verify that a stale read from a displaced field stays uncertain after the single write request. Use another editor that exposes the same behavior to measure how broadly the change applies.
+
+## ChatGPT empty composer, writes disabled
+
+Use `-PkoscribeRelativeEmptyReplay=true -PkoscribeKarrotReadOnlyDecision=true -PkoscribeReadOnlyDecisionTarget=CHATGPT` on the isolated diagnostic branch. Verify the daily restore and use a signed in-place build with the installed Ear Test provider and authority. Check the probe's idle receipt with `--chatgpt-read-only-decision-status` on the exact KoScribe service.
+
+After the user has chosen a freshly opened, untouched empty composer with SwiftKey visible and confirmed readiness, send the DUMP-protected `com.koscribe.prototype.CHATGPT_READ_ONLY_DECISION_ONCE` broadcast to KoScribe once. Save the terminal status. Two returned samples can distinguish absolute zero from relative local zero when the input binding stays stable. Initial cursor evidence, a current-session callback and an interruption have different meanings. Keep the experimental APK installed between checks until Andrew asks for the daily build. After restoration, verify the daily hash, SwiftKey and the existing Ear Test read grant.
+
+## Fixed EN empty-composer writer checks
+
+Build with `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotReviewedInsert=EN_FIXTURE` and the matching signed smoke helper. With the phone unlocked and SwiftKey selected, run each `com.koscribe.smoke.RelativeEmptyInsertSmokeTest` method separately through `.KoScribeTestRunner` with its sole readiness argument set to `true`.
+
+| Method | Readiness argument | Required result |
+| --- | --- | --- |
+| `enReviewedStableEnglishInsertsOnce` | `enReviewedStableReady` | The original empty field receives the exact English once and the panel closes. |
+| `enReviewedLookalikeSwitchBeforeCommitWritesNothing` | `enReviewedPrecommitSwitchReady` | Switching fields during the final precommit read leaves both fields unchanged with zero writes. |
+| `enReviewedLookalikeSwitchDuringExactPostreadStaysUncertain` | `enReviewedPostreadSwitchReady` | The original field receives one write, the alternate receives zero, and the stale exact read leaves the result uncertain. |
+
+After these pass, `-PkoscribeStartupArm=REVIEW -PkoscribeKarrotReviewedInsert=CHATGPT_EN` enables one explicit Insert of the disclosed fixed sample into a fresh, verified empty ChatGPT composer. SwiftKey stays selected. Have Andrew tap Insert once and leave the draft unsent. Compare his observation with `--karrot-reviewed-insert-status` and stop after the first outcome.
+
+## Spoken EN in a fresh ChatGPT composer
+
+Build with `-PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=false -PkoscribeKarrotReviewedInsert=CHATGPT_SPEECH`. Use the signed Ear-enabled runtime on the A35. The spoken mode uses the same verified empty-field writer and its own persistent one-use allowance. Verify the APK, SwiftKey, idle service, zero write requests and the Ear Test grant before the trial.
+
+Andrew opens a fresh empty ChatGPT composer and uses KoScribe's EN mode to dictate a short single-line sentence of his choice. He reviews or edits the transcript, confirms English, taps Insert once, and leaves it unsent. Collect the code-only receipt and his observation of whether it appeared once. Keep the transcript and chat out of the test record. Leave the experimental APK installed unless Andrew requests the daily build.
+
 ## Instagram DM and post-comment review return, writes disabled
 
 Use the isolated debug configuration `-PkoscribeStartupArm=REVIEW -PkoscribeInstagramReviewNoWrite=true`. The observer uses the real English review screen and its Confirm English action with a fixed sample. Each surface is identified by the user's choice. Keep SwiftKey selected. Check the installed daily APK and prepare its verified restore before installing the observer in place.

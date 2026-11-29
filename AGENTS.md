@@ -8,11 +8,18 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 `PROGRESS.md` is the single source of current state; keep history concise.
 
 **Current baseline.** Use `main` for the daily build and routine session sync.
-On November 27 Andrew requested merging the tested Karrot manual Insert and
-ordinary-editor diagnostics into the build he carries. Karrot coverage is for
-a verified, untouched empty composer, with an explicit Insert tap and one
-write attempt per draft. Copy remains available. Automatic Insert is deferred.
-See `PROGRESS.md` for the installed build, configuration and device results.
+The tested combined daily app source is `5a66e51` from the historical
+`codex/daily-instagram-english-preview` branch, with the Korean Ear Test
+overlay changes. The installed signed APK hash is
+`1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
+On that APK, one spoken EN Insert each in an unsent Instagram comment and a
+fresh ChatGPT chat was confirmed after one write. The build also retains the
+November 27 reviewed Karrot manual Insert for a verified, untouched empty
+composer, ordinary-editor diagnostics, Korean modes and Copy & close. Use the
+exact daily flags in `PROGRESS.md`; automatic Insert remains off. Today's Git
+housekeeping is local. Andrew plans to try the build tomorrow and do the full
+computer handoff tomorrow night. These results authorize no new real-app
+write trial.
 
 ## Work authorization and model roles
 
@@ -261,6 +268,11 @@ See `PROGRESS.md` for the installed build, configuration and device results.
   Add an option to skip review only in a later phase.
 - Korean modes are conversational 해요체 and casual 반말. Do not add a
   습니다 mode. English output is secondary, but approved in the selector.
+- Andrew's November 29 design preference for manual Insert is to err on the
+  side of fewer checks and use a method that works across apps. When a window
+  reports a general screen update, prefer using the existing final check of
+  the intended field, text and cursor to decide whether Insert can proceed.
+  Keep protection against writing to a changed field or writing twice.
 - In the manual baseline, after transcript confirmation/translation Andrew checks the intended field
   and cursor, taps it if needed, then taps Insert. Capture/check that explicit
   destination afresh and insert

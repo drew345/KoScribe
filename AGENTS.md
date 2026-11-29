@@ -8,18 +8,17 @@ and `docs/RESEARCH.md` when a technical decision needs its evidence.
 `PROGRESS.md` is the single source of current state; keep history concise.
 
 **Current baseline.** Use `main` for the daily build and routine session sync.
-The tested combined daily app source is `5a66e51` from the historical
-`codex/daily-instagram-english-preview` branch, with the Korean Ear Test
-overlay changes. The installed signed APK hash is
+Local `main` integrated the tested app source (`5a66e51`) and the Korean Ear
+Test changes at `5f7e543`. Its runtime source matched the phone build, and all
+245 unit tests passed. The installed signed APK hash is
 `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
 On that APK, one spoken EN Insert each in an unsent Instagram comment and a
 fresh ChatGPT chat was confirmed after one write. The build also retains the
 November 27 reviewed Karrot manual Insert for a verified, untouched empty
 composer, ordinary-editor diagnostics, Korean modes and Copy & close. Use the
-exact daily flags in `PROGRESS.md`; automatic Insert remains off. Today's Git
-housekeeping is local. Andrew plans to try the build tomorrow and do the full
-computer handoff tomorrow night. These results authorize no new real-app
-write trial.
+exact daily flags in `PROGRESS.md`. Automatic Insert remains off. Andrew
+plans to try the build on November 30 and hand off the computer that evening.
+These results authorize no new real-app write trial.
 
 ## Work authorization and model roles
 

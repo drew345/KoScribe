@@ -1,8 +1,10 @@
 # Session log
 
-## 2026-11-29 — Prepare local daily handoff notes
+## 2026-11-29 — Consolidate the daily build and archive the experiments
 
-Recorded the tested combined baseline first in `PROGRESS.md`, with the exact REVIEW, speech, translation, manual Insert, `DAILY_BOTH` Karrot and Instagram English Preview flags. The daily app source checkpoint is `5a66e51` on a historical feature branch; its signed APK plus the Ear overlay is installed on the A35 with SHA-256 `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`. On this APK, Andrew observed one confirmed spoken EN write in an unsent Instagram comment and one in a fresh unsent ChatGPT chat. Updated the overview and operating pointer and marked earlier pending candidate statements as historical. This is local Git housekeeping, with no remote publication claim; Andrew plans to try the app tomorrow and do the full computer handoff tomorrow night. The final local Git inventory and archive verification are recorded separately after housekeeping.
+Integrated the phone-tested Instagram comment and ChatGPT changes with the Ear Test handoff on local `main` at `5f7e543`. The runtime source matched the phone build, the daily APK built, and all 245 unit tests passed. The phone still carries the APK Andrew tested. [Installed build and Gradle flags](PROGRESS.md#current-tested-combined-baseline-and-local-handoff).
+
+Archived the 11 early Karrot commits on GitHub at `archive/2026-11-29/karrot-insertion` and verified that the tag resolves to `dc7f6a0` before retiring the branch locally and on GitHub. Removed three other merged GitHub branches. Saved three Instagram experiment tags locally and backed up all 12 secondary worktrees before removing them. Verified one local checkout and one branch, `main`, both locally and on GitHub. GitHub's `main` was at `5059245` at cleanup. Publication of the integrated source is part of the planned November 30 evening handoff.
 
 ## 2026-11-29 — Start ChatGPT composer Insert diagnosis
 

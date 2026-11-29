@@ -5,20 +5,20 @@ spoken English into the intended text field, while continuing to use
 Microsoft SwiftKey.
 
 **Current tested daily build.** The signed A35 APK from combined app source
-`5a66e51` plus the Korean Ear Test overlay matched SHA-256
+checkpoint `5a66e51` plus the Korean Ear Test overlay matched SHA-256
 `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
 It keeps 요, 반말 and EN, explicit manual Insert, Copy & close, and automatic
 Insert off. On this installed APK, spoken EN appeared once after one confirmed
 write in an unsent Instagram comment and once in a fresh unsent ChatGPT chat.
-The local handoff state, exact daily build flags and limits are in
-[PROGRESS.md](PROGRESS.md). Andrew plans to try it tomorrow before the full
-computer handoff tomorrow night.
+Local `main` includes the combined daily source at `5f7e543`. It built
+successfully and all 245 unit tests passed. The November 30 handoff details
+and daily build flags are in [PROGRESS.md](PROGRESS.md).
 
 **Daily workflow.** With SwiftKey showing in the intended field, open Ko,
 choose 요, 반말 or EN, dictate, then tap Stop and confirm the English. Translate
 for Korean or use the English result for EN. You can edit the Korean result
-or tap Insert. In a freshly opened, verified empty Karrot DM, Andrew verified direct
-Korean Insert without tapping the message box a second time. If KoScribe
+or tap Insert. In a freshly opened, verified empty Karrot DM, Andrew verified
+direct Korean Insert without tapping the message box a second time. If KoScribe
 cannot confirm a write, check the message box before using Copy & close and
 manual Paste.
 

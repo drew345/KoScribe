@@ -4,17 +4,21 @@ Updated: 2026-11-29 (Asia/Seoul).
 
 ## Current tested combined baseline and local handoff
 
-The A35 carries the signed combined KoScribe APK built from daily app source `5a66e51` (the source checkpoint on the historical `codex/daily-instagram-english-preview` branch), with the Korean Ear Test overlay changes. Its installed SHA-256 matched `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`. The build retains 요, 반말 and EN; manual Insert, Copy & close, the reviewed empty-Karrot route, the ChatGPT empty-composer EN route, Instagram English Preview and the opt-in Ear Test handoff. SwiftKey and the Ear Test read grant were preserved. Automatic Insert remains off.
+The A35 carries the signed APK built from `5a66e51` with the Korean Ear Test handoff. Its verified SHA-256 is `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`. It offers 요, 반말 and EN, manual Insert and Copy & close. Automatic Insert is off. SwiftKey and the Ear Test read grant are active.
 
-The corrected combined APK passed independent source review and 241 host tests. On that same installed APK, Andrew saw his spoken EN appear once in an unsent Instagram comment without retapping the field; the preview remained visible with SwiftKey up, and the ordinary writer confirmed one write. He then saw spoken EN appear once in a fresh unsent ChatGPT chat; KoScribe confirmed one exact write. These are the two completed live combined-build checks, not a claim of general compatibility. [Device receipts](docs/DEVICE_TESTS.md#combined-candidate-with-instagram-english-preview).
+On this APK, Andrew confirmed that his spoken English appeared once in an Instagram comment with SwiftKey visible and no second field tap. It also appeared once in a fresh ChatGPT chat. Both drafts stayed unsent, and the app recorded one confirmed write in each. The corrected source passed independent review and 241 host tests before installation. [Device receipts](docs/DEVICE_TESTS.md#combined-candidate-with-instagram-english-preview).
 
-Reproduce the tested daily configuration with the original signing key and these exact Gradle flags:
+Local `main` integrated the daily source and Ear Test changes at `5f7e543`. The runtime and build files match the source used to package the phone APK. A fresh build succeeded and all 245 unit tests passed. The rebuilt APK has a different SHA-256. The A35 still runs the tested APK identified above.
+
+Use the original signing key and these Gradle flags to build the daily configuration.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true -PkoscribeAutoInsert=false -PkoscribeKarrotReviewedInsert=DAILY_BOTH -PkoscribeInstagramEnglishPreview=true
 ```
 
-Use `main` for the daily build and routine local sync after the source integration. The `5a66e51` branch reference identifies the tested source; it does not require keeping that branch name. Today's Git housekeeping and handoff preparation are local. Andrew plans to try the build tomorrow and do the full computer handoff tomorrow night. Do not describe the local preparation as a remote publication. Keep the installed APK, signing key, live credential and Ear grant intact; no additional real-app write is authorized by this note.
+Use `main` for the daily build and routine sync. After the November 29 cleanup, it is the only branch locally and on GitHub, with one local checkout. GitHub's `main` is at `5059245`. Andrew plans to try the installed build on November 30 and publish local `main` during the computer handoff that evening.
+
+The tested Korean Insert for a fresh, untouched empty Karrot DM is on `main`. The GitHub tag `archive/2026-11-29/karrot-insertion` preserves the 11 earlier experiment commits at `dc7f6a0`. Three Instagram experiments have local archive tags under `archive/2026-11-29/` named `instagram-comment-preview`, `instagram-en-preview` and `instagram-review-preview`. Recovery copies of the retired branches and 12 secondary worktrees are in `C:/AI/Codex/Backups/Archives/KoScribe/2026-11-29-git-cleanup`.
 
 ## November 29 investigation and gates (historical)
 
@@ -76,7 +80,7 @@ In a fresh empty Karrot DM, Andrew went straight from translation to Insert on t
 
 For a problem with Insert, open KoScribe → **Advanced & diagnostics** → **Refresh diagnostic codes**. The last eight taps are kept in memory with the route, first failing check, write request and outcome. These receipts contain no message text. After an uncertain write, inspect the destination before using Copy & close.
 
-That previous daily APK is archived locally at `app/build/daily-20261127/koscribe-daily.apk`. Signed rollback copies are alongside it at `previous-daily.apk` (November 25) and `previous-karrot-test.apk` (the no-retap trial). The merged feature checkpoints `e6d3af9` and `97a81cf` are in main's history. The older, unmerged `codex/karrot-insertion` branch remains saved.
+That previous daily APK is archived locally at `app/build/daily-20261127/koscribe-daily.apk`. Signed rollback copies are alongside it at `previous-daily.apk` (November 25) and `previous-karrot-test.apk` (the no-retap trial). The merged feature checkpoints `e6d3af9` and `97a81cf` are in main's history. The older unmerged Karrot experiment is preserved by GitHub tag `archive/2026-11-29/karrot-insertion`, which dereferences to `dc7f6a0`; its branch name was removed.
 
 ## Earlier daily builds
 

@@ -73,6 +73,22 @@ class UnboundDraftStateTest {
         assertEquals(UnboundDraftState.Confirm.STALE, state.confirm("draft"))
     }
 
+    @Test fun fixedEnglishTrialRejectsEditsButLeavesOrdinaryEnglishReviewAlone() {
+        val trial = UnboundDraftState { "trial" }
+        trial.begin(OutputMode.ENGLISH)
+        assertTrue(trial.edit("trial", "Different words"))
+        assertEquals(UnboundDraftState.Confirm.EDITED_ENGLISH_SAMPLE,
+            trial.confirmFixedEnglishSample("trial"))
+        assertNull(trial.current()?.result)
+        assertTrue(trial.edit("trial", OutputMode.SAMPLE_ENGLISH))
+        assertEquals(UnboundDraftState.Confirm.READY,
+            trial.confirmFixedEnglishSample("trial"))
+        assertEquals(OutputMode.SAMPLE_ENGLISH, trial.current()?.result)
+        assertTrue(trial.markAttempted("trial"))
+        assertEquals(UnboundDraftState.Confirm.STALE,
+            trial.confirmFixedEnglishSample("trial"))
+    }
+
     @Test fun fixedKoreanSampleRejectsEditsAndStaleCallbacks() {
         val state = UnboundDraftState { "draft" }
         state.begin(OutputMode.POLITE)

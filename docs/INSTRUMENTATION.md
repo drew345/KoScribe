@@ -96,6 +96,30 @@ on either side. Separate absolute cursor evidence from the selection
 offset of its own. Stop on lost continuity, refusal or timeout. Use the
 status command for passive recovery. Restore the daily app and verify it.
 
+## ChatGPT empty-composer decision with writes disabled (candidate, November 29)
+
+The same one-shot observer can target the Android ChatGPT composer only in an
+explicit isolated debug build:
+`-PkoscribeRelativeEmptyReplay=true -PkoscribeKarrotReadOnlyDecision=true -PkoscribeReadOnlyDecisionTarget=CHATGPT`.
+Keep startup OFF and all speech, translation, automatic/manual writer, visual,
+comparison and other probe flags false. The target defaults to Karrot for the
+historical invocation; release fixes the target to OFF. This is a read-only
+measurement, not a compatibility change or insertion permission.
+
+The DUMP-protected action is
+`com.koscribe.prototype.CHATGPT_READ_ONLY_DECISION_ONCE`; passive service status
+uses `--chatgpt-read-only-decision-status`. Arm only once in a newly opened,
+untouched empty composer after SwiftKey is selected and the user confirms
+readiness. The observer checks the exact `com.openai.chatgpt` input package,
+one focused app window/root/node, current input generation and zero-caret
+evidence. It makes at most two styled `getSurroundingText(1, 1, ...)` calls,
+rejects and discards nonempty results without logging text, and stops on a
+changed input, event, screen state, or three-second deadline. Record only the
+code-only terminal receipt and read/commit counts. A `WOULD_RESERVE` receipt
+describes this read-only policy comparison; it never grants the ordinary writer
+an insertion permit. A refused or interrupted observation is inconclusive.
+Preserve the installed daily APK and restore it after the scoped measurement.
+
 ## One guarded manual Insert in a fresh empty field
 
 Use the signed Android 17 REVIEW writer and the signed smoke helper. Select

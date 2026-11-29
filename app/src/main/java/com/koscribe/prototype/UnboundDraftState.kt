@@ -16,7 +16,7 @@ internal class UnboundDraftState(private val newId: () -> String = { UUID.random
         val translationAttempt: Int = 0
     )
     enum class Confirm { READY, TRANSLATING, TRANSLATION_ERROR, EMPTY, TOO_LONG,
-        EDITED_KOREAN_SAMPLE, STALE }
+        EDITED_KOREAN_SAMPLE, EDITED_ENGLISH_SAMPLE, STALE }
 
     private var draft: Draft? = null
 
@@ -62,6 +62,16 @@ internal class UnboundDraftState(private val newId: () -> String = { UUID.random
         if (current.source != Source.SAMPLE || current.mode == OutputMode.ENGLISH) return Confirm.STALE
         if (current.english.length > 512) return Confirm.TOO_LONG
         return confirm(id, fixedOverlaySample = true)
+    }
+
+    /** The API-free EN Insert trial accepts only its disclosed fixed sample. */
+    fun confirmFixedEnglishSample(id: String): Confirm {
+        val current = draft ?: return Confirm.STALE
+        if (current.id != id || current.phase != Phase.REVIEW ||
+            current.source != Source.SAMPLE || current.mode != OutputMode.ENGLISH)
+            return Confirm.STALE
+        if (current.english != OutputMode.SAMPLE_ENGLISH) return Confirm.EDITED_ENGLISH_SAMPLE
+        return confirm(id)
     }
 
     private fun confirm(id: String, fixedOverlaySample: Boolean): Confirm {

@@ -4,6 +4,10 @@
     <item name="review_english" type="id" />
     <item name="review_confirm" type="id" />
     <item name="review_cancel" type="id" />
+    <item name="instagram_preview_text" type="id" />
+    <item name="instagram_preview_confirm" type="id" />
+    <item name="instagram_preview_edit" type="id" />
+    <item name="instagram_preview_cancel" type="id" />
     <item name="ready_insert" type="id" />
     <item name="ready_copy" type="id" />
     <item name="ready_cancel" type="id" />

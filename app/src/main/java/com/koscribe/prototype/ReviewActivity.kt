@@ -261,6 +261,8 @@ class ReviewActivity : Activity() {
                     showFeedback("English exceeds 512 characters. Shorten it before translating.")
                 UnboundDraftState.Confirm.EDITED_KOREAN_SAMPLE ->
                     showFeedback("This fixed sample cannot translate edits. Restore the sample or choose EN in a new recording.")
+                UnboundDraftState.Confirm.EDITED_ENGLISH_SAMPLE ->
+                    showFeedback("This trial uses the fixed English sample. Restore it before confirming.")
                 else -> { showFeedback("Review ended. Start again from the bubble."); finish() }
             }
         }.apply {
@@ -281,6 +283,10 @@ class ReviewActivity : Activity() {
                 "Edit the transcript, then confirm it for translation."
             koreanSampleReview && autoRequested ->
                 "Fixed sample; no speech recognition ran. Confirm to insert only if the original field and cursor verify. Otherwise choose the field and tap Insert."
+            ReviewedKarrotInsertMode.fixedEnglishSample ->
+                "Fixed English sample; no speech recognition ran. Confirm, then choose an empty field and tap Insert once. Copy remains available."
+            ReviewedKarrotInsertMode.speechEnglish ->
+                "Edit the transcript, then confirm the English output. Choose an empty field and tap Insert once. Copy remains available."
             BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT ->
                 "Edit the transcript, then confirm the English output."
             BuildConfig.SPEECH_INPUT ->

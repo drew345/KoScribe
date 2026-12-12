@@ -57,23 +57,32 @@ internal object RelativeEmptyPolicy {
     fun empty(sample: Sample?): Boolean = sample != null && sample.offset == -1 &&
         sample.text.isEmpty() && sample.start == 0 && sample.end == 0 && !sample.composing
 
+    private fun emptyAt(sample: Sample?, offset: Int): Boolean = sample != null &&
+        sample.offset == offset && sample.text.isEmpty() && sample.start == 0 &&
+        sample.end == 0 && !sample.composing
+
     fun resultAllowed(result: String): Boolean = result.isNotBlank() && result.length <= 512 &&
         result.none { it == '\n' || it == '\r' }
 
     /** Diagnostic classification only. A null-selected fallback can look EXACT while hiding a range. */
-    fun classifyPostRead(result: String, sample: Sample?): PostRead = when {
+    fun classifyPostRead(result: String, sample: Sample?): PostRead =
+        classifyPostReadAt(result, sample, -1)
+
+    private fun classifyPostReadAt(result: String, sample: Sample?, offset: Int?): PostRead = when {
         sample == null -> PostRead.UNAVAILABLE
-        sample.offset != -1 || sample.start < 0 || sample.start != sample.end ||
+        offset == null || sample.offset != offset || sample.start < 0 || sample.start != sample.end ||
             sample.end > sample.text.length -> PostRead.OTHER
         sample.text == result && sample.start == result.length -> PostRead.EXACT
-        empty(sample) -> PostRead.UNCHANGED_EMPTY
+        emptyAt(sample, offset) -> PostRead.UNCHANGED_EMPTY
         else -> PostRead.OTHER
     }
 
-    class Attempt(val selection: Selection, val result: String, val started: Long) {
+    class Attempt(val selection: Selection, val result: String, val started: Long,
+        private val allowAbsoluteZero: Boolean = false) {
         val id: String = UUID.randomUUID().toString()
         private var ended = false
         private var firstVerified = false
+        private var acceptedOffset: Int? = null
         private var attemptedAt: Long? = null
         private var baselineUpdates: Long? = null
         private var dispatchedAt: Long? = null
@@ -89,12 +98,19 @@ internal object RelativeEmptyPolicy {
         fun precommitLive(now: Long): Boolean = !ended && attemptedAt == null && now >= started &&
             now - started < PRECOMMIT_MS
         fun captureFirst(first: Sample?, now: Long): Boolean {
-            if (!precommitLive(now) || firstVerified || !admits(selection) || !empty(first) || !resultAllowed(result)) {
+            val offset = first?.offset
+            if (!precommitLive(now) || firstVerified || !admits(selection) ||
+                offset == null || (offset != -1 && !(allowAbsoluteZero && offset == 0)) ||
+                !emptyAt(first, offset) || !resultAllowed(result)) {
                 ended = true; return false
             }
+            acceptedOffset = offset
             firstVerified = true
             return true
         }
+        /** Classify against this attempt's first accepted offset; never infer from the later read. */
+        fun classifyPostRead(sample: Sample?): PostRead =
+            classifyPostReadAt(result, sample, acceptedOffset)
         fun postcommitLive(now: Long): Boolean = !ended && attemptedAt?.let {
             now >= it && now - it < POSTCOMMIT_MS
         } == true
@@ -181,7 +197,8 @@ internal object RelativeEmptyPolicy {
             return valid
         }
         fun reserve(latest: Selection?, second: Sample?, now: Long): Boolean {
-            if (!precommitLive(now) || !firstVerified || latest?.generation != selection.generation || !admits(latest) || !empty(second) ||
+            if (!precommitLive(now) || !firstVerified || latest?.generation != selection.generation || !admits(latest) ||
+                acceptedOffset?.let { emptyAt(second, it) } != true ||
                 !resultAllowed(result)) { ended = true; return false }
             baselineUpdates = latest!!.updates
             admissionSource = latest.source
@@ -192,7 +209,8 @@ internal object RelativeEmptyPolicy {
             allowExactRead: Boolean = false): Verdict {
             val attempted = attemptedAt ?: return Verdict.UNCERTAIN
             if (ended || now < attempted || now - attempted >= POSTCOMMIT_MS || latest == null ||
-                latest.generation != selection.generation || sample == null || sample.offset != -1 ||
+                latest.generation != selection.generation || sample == null ||
+                sample.offset != acceptedOffset ||
                 sample.start < 0 || sample.start != sample.end || sample.end > sample.text.length)
                 return terminal(Verdict.UNCERTAIN)
             val updated = latest.source == Source.CALLBACK_CURRENT_GEN &&
@@ -217,7 +235,8 @@ internal object RelativeEmptyPolicy {
                 return terminal(Verdict.CONFIRMED)
             }
             // Old initial/callback metadata is pending, not a new contradictory caret report.
-            if (exact || (empty(sample) && !updated && !witnessed)) return Verdict.PENDING
+            if (exact || (acceptedOffset?.let { emptyAt(sample, it) } == true && !updated && !witnessed))
+                return Verdict.PENDING
             return terminal(Verdict.UNCERTAIN)
         }
         private fun terminal(verdict: Verdict): Verdict { ended = true; return verdict }

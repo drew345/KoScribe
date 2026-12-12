@@ -5,6 +5,7 @@
     <item name="review_confirm" type="id" />
     <item name="review_cancel" type="id" />
     <item name="instagram_preview_text" type="id" />
+    <item name="speech_preview_feedback" type="id" />
     <item name="instagram_preview_confirm" type="id" />
     <item name="instagram_preview_edit" type="id" />
     <item name="instagram_preview_cancel" type="id" />

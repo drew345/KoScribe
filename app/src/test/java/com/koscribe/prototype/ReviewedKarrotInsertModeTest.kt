@@ -75,6 +75,61 @@ class ReviewedKarrotInsertModeTest {
             korean.current()!!))
     }
 
+    @Test fun manualCompatibilityRoutesOnlyReadyTranslatedChatgptKoreanSpeech() {
+        val chatgpt = ReviewedKarrotInsertMode.CHATGPT_PACKAGE
+        val karrot = ReviewedKarrotInsertMode.KARROT_PACKAGE
+        val fixture = ReviewedKarrotInsertMode.FIXTURE_PACKAGE
+        val drafts = UnboundDraftState { "translated" }
+        val spoken = drafts.beginSpeech(OutputMode.POLITE, "I will arrive soon.")!!
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            spoken, true))
+        assertEquals(UnboundDraftState.Confirm.TRANSLATING, drafts.confirm(spoken.id))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            drafts.current()!!, true))
+        assertTrue(drafts.translationSucceeded(spoken.id, 1, "곧 도착할게요."))
+        val ready = drafts.current()!!
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready, true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, fixture,
+            ready, true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", false, chatgpt,
+            ready, true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("CHATGPT_SPEECH", true, chatgpt,
+            ready, true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready.copy(source = UnboundDraftState.Source.SAMPLE), true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready.copy(translationAttempt = 0), true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready.copy(result = "\n"), true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            ready.copy(phase = UnboundDraftState.Phase.UNCERTAIN), true))
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, karrot,
+            ready, true))
+    }
+
+    @Test fun manualCompatibilityAcceptsSavedKoreanEditAndRetainsEnglishRoute() {
+        val chatgpt = ReviewedKarrotInsertMode.CHATGPT_PACKAGE
+        val drafts = UnboundDraftState { "casual" }
+        val spoken = drafts.beginSpeech(OutputMode.CASUAL, "See you soon.")!!
+        assertEquals(UnboundDraftState.Confirm.TRANSLATING, drafts.confirm(spoken.id))
+        assertTrue(drafts.translationSucceeded(spoken.id, 1, "곧 봐."))
+        assertTrue(drafts.editKoreanResult(spoken.id, "곧 봐.", "조금 이따 봐!"))
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            drafts.current()!!, true))
+        assertFalse(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            drafts.current()!!))
+        val english = UnboundDraftState { "english" }
+        val enSpoken = english.beginSpeech(OutputMode.ENGLISH, "See you soon.")!!
+        assertEquals(UnboundDraftState.Confirm.READY, english.confirm(enSpoken.id))
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            english.current()!!))
+        assertTrue(ReviewedKarrotInsertMode.admitsDraft("DAILY_BOTH", true, chatgpt,
+            english.current()!!, true))
+    }
+
     @Test fun englishExperimentsRouteOnlyTheirExactPackageAndMode() {
         val route = ReviewedKarrotInsertMode::routes
         assertTrue(route("EN_FIXTURE", true, ReviewedKarrotInsertMode.FIXTURE_PACKAGE,

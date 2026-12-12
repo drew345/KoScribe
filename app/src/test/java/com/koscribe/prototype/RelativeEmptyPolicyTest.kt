@@ -5,21 +5,135 @@ import org.junit.Test
 
 class RelativeEmptyPolicyTest {
     private val empty = RelativeEmptyPolicy.Sample("", -1, 0, 0, false)
+    private val absoluteEmpty = empty.copy(offset = 0)
     private val saved = "  고친 문장🙂  "
     private fun evidence() = RelativeEmptyPolicy.Evidence().apply { start(1, 0, 0) }
     private fun attempt(e: RelativeEmptyPolicy.Evidence, first: RelativeEmptyPolicy.Sample = empty): RelativeEmptyPolicy.Attempt =
         RelativeEmptyPolicy.Attempt(e.current()!!, saved, 100).also { assertTrue(it.captureFirst(first, 101)) }
     private fun exact(composing: Boolean = false) = RelativeEmptyPolicy.Sample(saved, -1, saved.length, saved.length, composing)
+    private fun absoluteExact() = exact().copy(offset = 0)
     private fun delivered(e: RelativeEmptyPolicy.Evidence, start: Int = saved.length, end: Int = start,
         candidateStart: Int = -1, candidateEnd: Int = -1) = e.update(1, start, end, candidateStart, candidateEnd)
     private fun dispatched(e: RelativeEmptyPolicy.Evidence) = attempt(e).also {
         assertTrue(it.reserve(e.current(), empty, 102))
         assertTrue(it.commitDispatched(103))
     }
+    private fun absoluteAttempt(e: RelativeEmptyPolicy.Evidence) =
+        RelativeEmptyPolicy.Attempt(e.current()!!, saved, 100, allowAbsoluteZero = true).also {
+            assertTrue(it.captureFirst(absoluteEmpty, 101))
+        }
+    private fun absoluteDispatched(e: RelativeEmptyPolicy.Evidence) = absoluteAttempt(e).also {
+        assertTrue(it.reserve(e.current(), absoluteEmpty, 102))
+        assertTrue(it.commitDispatched(103))
+    }
     private fun expectedEvent(proof: RelativeEmptyPolicy.Attempt, eventTime: Long = 104,
         receipt: Long = 105, now: Long = 105, binding: RelativeEmptyPolicy.EventBinding = RelativeEmptyPolicy.EventBinding.MATCH,
         generation: Int = 1, start: Int = saved.length, end: Int = start, count: Int = saved.length) =
         proof.selectionEvent(binding, generation, eventTime, receipt, now, start, end, count)
+
+    @Test fun absoluteZeroOptInPinsTheFirstOffsetThroughReserveAndPostread() {
+        val e = evidence()
+        val proof = absoluteAttempt(e)
+        assertEquals(RelativeEmptyPolicy.PostRead.UNCHANGED_EMPTY,
+            proof.classifyPostRead(absoluteEmpty))
+        assertEquals(RelativeEmptyPolicy.PostRead.EXACT,
+            proof.classifyPostRead(absoluteExact()))
+        assertEquals(RelativeEmptyPolicy.PostRead.OTHER, proof.classifyPostRead(empty))
+        assertEquals(RelativeEmptyPolicy.PostRead.OTHER, proof.classifyPostRead(exact()))
+        assertTrue(proof.reserve(e.current(), absoluteEmpty, 102))
+        assertEquals(RelativeEmptyPolicy.Verdict.PENDING,
+            proof.verdict(e.current(), absoluteExact(), 103, allowExactRead = true))
+        assertTrue(proof.commitDispatched(104))
+        assertEquals(RelativeEmptyPolicy.Verdict.CONFIRMED,
+            proof.verdict(e.current(), absoluteExact(), 105, allowExactRead = true))
+        assertEquals(RelativeEmptyPolicy.ConfirmationSource.EXACT_READ, proof.confirmationSource)
+        assertFalse(proof.reserve(e.current(), absoluteEmpty, 106))
+        assertFalse(proof.commitDispatched(106))
+    }
+
+    @Test fun defaultAndOptInAttemptsNeverMixFirstAndSecondOffsets() {
+        val e = evidence()
+        val defaultProof = RelativeEmptyPolicy.Attempt(e.current()!!, saved, 100)
+        assertFalse(defaultProof.captureFirst(absoluteEmpty, 101))
+        assertFalse(defaultProof.captureFirst(empty, 102))
+        assertFalse(defaultProof.reserve(e.current(), empty, 103))
+        val absoluteFirst = absoluteAttempt(e)
+        assertFalse(absoluteFirst.reserve(e.current(), empty, 102))
+        assertFalse(absoluteFirst.reserve(e.current(), absoluteEmpty, 103))
+        val relativeFirst = RelativeEmptyPolicy.Attempt(e.current()!!, saved, 100,
+            allowAbsoluteZero = true)
+        assertTrue(relativeFirst.captureFirst(empty, 101))
+        assertFalse(relativeFirst.reserve(e.current(), absoluteEmpty, 102))
+        assertFalse(relativeFirst.reserve(e.current(), empty, 103))
+    }
+
+    @Test fun absoluteOptInStillRefusesNonemptySelectedComposingAndOtherOffsets() {
+        val e = evidence()
+        for (bad in listOf(absoluteEmpty.copy(text = "x"),
+            absoluteEmpty.copy(start = 0, end = 1), absoluteEmpty.copy(composing = true),
+            absoluteEmpty.copy(offset = 1))) {
+            val proof = RelativeEmptyPolicy.Attempt(e.current()!!, saved, 100,
+                allowAbsoluteZero = true)
+            assertFalse(proof.captureFirst(bad, 101))
+            assertFalse(proof.reserve(e.current(), absoluteEmpty, 102))
+        }
+        val proof = absoluteAttempt(e)
+        assertFalse(proof.reserve(e.current(), absoluteEmpty.copy(text = "x"), 102))
+        assertFalse(proof.reserve(e.current(), absoluteEmpty, 103))
+    }
+
+    @Test fun absolutePostreadRejectsMixedChangedAndContradictoryEvidenceTerminally() {
+        val mixedEvidence = evidence()
+        val mixed = absoluteDispatched(mixedEvidence)
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            mixed.verdict(mixedEvidence.current(), exact(), 105, allowExactRead = true))
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            mixed.verdict(mixedEvidence.current(), absoluteExact(), 106, allowExactRead = true))
+
+        val changedEvidence = evidence()
+        val changed = absoluteDispatched(changedEvidence)
+        delivered(changedEvidence, 0, 0)
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            changed.verdict(changedEvidence.current(), absoluteExact(), 105,
+                allowExactRead = true))
+
+        val contradictoryEvidence = evidence()
+        val contradictory = absoluteDispatched(contradictoryEvidence)
+        assertFalse(expectedEvent(contradictory, count = saved.length + 1))
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            contradictory.verdict(contradictoryEvidence.current(), absoluteExact(), 106,
+                allowExactRead = true))
+
+        val endedEvidence = evidence()
+        val ended = absoluteDispatched(endedEvidence)
+        ended.end()
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            ended.verdict(endedEvidence.current(), absoluteExact(), 105, allowExactRead = true))
+    }
+
+    @Test fun absoluteBoundWitnessConfirmsButStaleWitnessAndStaleTextDoNot() {
+        val boundEvidence = evidence()
+        val bound = absoluteDispatched(boundEvidence)
+        assertTrue(expectedEvent(bound))
+        val ticket = bound.postReadWitness(106)
+        assertNotNull(ticket)
+        assertEquals(RelativeEmptyPolicy.Verdict.CONFIRMED,
+            bound.verdict(boundEvidence.current(), absoluteExact(), 107, ticket))
+        assertEquals(RelativeEmptyPolicy.ConfirmationSource.SELECTION_EVENT,
+            bound.confirmationSource)
+
+        val staleEvidence = evidence()
+        val stale = absoluteDispatched(staleEvidence)
+        assertTrue(expectedEvent(stale, eventTime = 102))
+        assertNull(stale.postReadWitness(106))
+        assertEquals(RelativeEmptyPolicy.Verdict.PENDING,
+            stale.verdict(staleEvidence.current(), absoluteExact(), 107))
+        assertEquals(RelativeEmptyPolicy.PostRead.OTHER,
+            stale.classifyPostRead(absoluteExact().copy(text = saved + "stale")))
+        assertEquals(RelativeEmptyPolicy.Verdict.UNCERTAIN,
+            stale.verdict(staleEvidence.current(), absoluteExact().copy(text = saved + "stale"), 108))
+        assertEquals(RelativeEmptyPolicy.ConfirmationSource.NONE, stale.confirmationSource)
+    }
 
     @Test fun reviewedExactReadConfirmsOnlyAfterDispatchWithoutNewCallback() {
         val e = evidence()

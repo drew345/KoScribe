@@ -7,17 +7,28 @@ Read this file, `PROGRESS.md`, and the latest `SESSION_LOG.md` entry. Read
 and `docs/RESEARCH.md` when a technical decision needs its evidence.
 `PROGRESS.md` is the single source of current state; keep history concise.
 
-**Current baseline.** Use `main` for the daily build and routine session sync.
+**Current phone build (December 12).** Use `main` for the daily build and
+routine sync. The A35 has the signed manual compatibility candidate
+`0F0156CD…` with the original helper restored. See the top of
+`PROGRESS.md` for the current build flags, test status and remaining scope.
+Andrew chose a shared empty-field rule for matching focused untyped
+editors and a discarded focus query when translating in the floating
+panel. Only an explicit Insert chooses a destination. On the current build,
+Andrew confirmed one unsent spoken 요 Insert each in a fresh Gmail body,
+a new ChatGPT chat and Google Messages with no second field tap. All
+December 12 real-app trials and read-only observations are complete.
+Do not repeat them or Send.
+
+**November 29 restore.**
 Local `main` integrated the tested app source (`5a66e51`) and the Korean Ear
 Test changes at `5f7e543`. Its runtime source matched the phone build, and all
-245 unit tests passed. The installed signed APK hash is
+245 unit tests passed. The signed restore APK hash is
 `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
 On that APK, one spoken EN Insert each in an unsent Instagram comment and a
 fresh ChatGPT chat was confirmed after one write. The build also retains the
 November 27 reviewed Karrot manual Insert for a verified, untouched empty
-composer, ordinary-editor diagnostics, Korean modes and Copy & close. Use the
-exact daily flags in `PROGRESS.md`. Automatic Insert remains off. Andrew
-plans to try the build on November 30 and hand off the computer that evening.
+composer, ordinary-editor diagnostics, Korean modes and Copy & close.
+Automatic Insert remains off.
 These results authorize no new real-app write trial.
 
 ## Work authorization and model roles

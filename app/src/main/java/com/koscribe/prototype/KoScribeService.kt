@@ -72,19 +72,35 @@ class KoScribeService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val instagramObserver = InstagramReviewObserver()
     private val instagramPackage = "com.instagram.android"
-    private var instagramPreviewOwner: Any? = null
-    private var instagramPreviewDraftId: String? = null
+    private var englishPreviewResultId: String? = null
     private var instagramPreviewSelectedRecordingId: String? = null
-    @Volatile private var instagramPreviewRoute = "NONE"
+    @Volatile private var speechPreviewRoute = "NONE"
+    @Volatile private var focusQueriesIssued = 0
+    private var queriedThisDraft = false
+
+    private fun manualPreviewEligible(draft: UnboundDraftState.Draft): Boolean {
+        if (!BuildConfig.DEBUG || !BuildConfig.MANUAL_COMPATIBILITY || !serviceConnected ||
+            BuildConfig.AUTO_INSERT || !BuildConfig.INSTAGRAM_ENGLISH_PREVIEW) return false
+        val method = inputMethod as? TrackingInputMethod ?: return false
+        val info = method.currentInputEditorInfo ?: return false
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+            info.packageName != RelativeEmptyInsertMode.PACKAGE) return false
+        return SpeechPreview.eligible(BuildConfig.MANUAL_COMPATIBILITY, draft,
+            method.currentInputStarted, info.packageName, packageName, safeInputType(info.inputType),
+            karrotTrialKeyboardShown())
+    }
 
     /** This checks input metadata only. A destination is captured later by Insert. */
     private fun instagramPreviewEligible(draft: UnboundDraftState.Draft?,
         selectedInInstagram: Boolean): Boolean {
         if (!BuildConfig.DEBUG || !BuildConfig.INSTAGRAM_ENGLISH_PREVIEW || !serviceConnected ||
+            BuildConfig.MANUAL_COMPATIBILITY_FIXTURE ||
             draft?.mode != OutputMode.ENGLISH || draft.source != UnboundDraftState.Source.SPEECH ||
             draft.phase != UnboundDraftState.Phase.REVIEW) return false
         val selectedProof = selectedInInstagram && karrotDecisionSwiftKey()
         val method = inputMethod as? TrackingInputMethod
+        if (BuildConfig.MANUAL_COMPATIBILITY && method?.currentInputStarted == true &&
+            method.currentInputEditorInfo?.let { !safeInputType(it.inputType) } == true) return false
         return InstagramEnglishPreviewPolicy.eligible(
             true,
             draft, method?.currentInputStarted == true,
@@ -304,6 +320,17 @@ class KoScribeService : AccessibilityService() {
     @Volatile private var reviewedConfirmationSource = "NONE"
     private var reviewedReadAttempted = false
     private var reviewedLastWriter: RelativeEmptyInsert? = null
+    // Dynamic writers are transaction-local. Only fixed codes and counts survive completion.
+    private data class FocusedReceipt(val status: String, val reads: String)
+    @Volatile private var focusedReceipt: FocusedReceipt? = null
+    private fun releaseFocusedWriter() {
+        val writer = reviewedLastWriter?.takeIf { it.focusedEmpty && !BuildConfig.FOCUSED_EMPTY_FIXTURE }
+            ?: return
+        focusedReceipt = FocusedReceipt(writer.status(), writer.readCounts())
+        reviewedLastWriter = null
+    }
+    private fun relativeStatus(): String =
+        focusedReceipt?.status ?: (reviewedLastWriter ?: relativeEmptyInsert).status()
     private fun reviewedStatus(): String =
         "KARROT_REVIEWED_INSERT_V1 MODE=${BuildConfig.KARROT_REVIEWED_INSERT_TARGET}" +
             " STATE=$reviewedState STAGE=$reviewedStage REASON=$reviewedReason" +
@@ -312,19 +339,20 @@ class KoScribeService : AccessibilityService() {
             " CAPTURES=$reviewedCaptures COMMIT_REQUESTS=$reviewedCommitRequests" +
             " CONFIRMED=$reviewedConfirmed UNCERTAIN=$reviewedUncertain" +
             " COPY_REQUESTS=$reviewedCopyRequests" +
-            " ${(reviewedLastWriter ?: relativeEmptyInsert).readCounts()}" +
+            " ${focusedReceipt?.reads ?: (reviewedLastWriter ?: relativeEmptyInsert).readCounts()}" +
             " FIRST_SITE=$reviewedFirstSite FIRST_REASON=$reviewedFirstReason" +
-            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; ReviewedKarrotInsertMode.daily && BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "DAILY_BOTH" -> "KARROT_CHATGPT_DAILY"; ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; ReviewedKarrotInsertMode.oneShot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
+            " SCOPE=${when { ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE"; focusedReceipt != null || reviewedLastWriter?.focusedEmpty == true -> "FOCUSED_EMPTY_DAILY"; ReviewedKarrotInsertMode.daily && BuildConfig.KARROT_REVIEWED_INSERT_TARGET == "DAILY_BOTH" -> "KARROT_CHATGPT_DAILY"; ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; ReviewedKarrotInsertMode.oneShot -> "KARROT_REVIEWED_ONLY"; else -> "OFF" }}"
 
-    private fun reviewedReady(targetPackage: String): Boolean {
+    private fun reviewedReady(writer: RelativeEmptyInsert): Boolean {
         if (!ReviewedKarrotInsertMode.enabled || !serviceConnected || Build.VERSION.SDK_INT != 37 ||
             Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID) ||
             !karrotEmptyDeviceReady() || !karrotDecisionSwiftKey() || !karrotTrialKeyboardShown())
             return false
         val method = inputMethod as? TrackingInputMethod ?: return false
         val info = method.currentInputEditorInfo ?: return false
-        return method.currentInputStarted && info.packageName == targetPackage &&
-            ReviewedKarrotInsertMode.select(info.packageName) &&
+        val allowed = if (writer.focusedEmpty) FocusedEmptyPolicy.enabledFor(info.packageName, packageName)
+            else ReviewedKarrotInsertMode.select(info.packageName)
+        return method.currentInputStarted && info.packageName == writer.targetPackage && allowed &&
             method.generation != reviewedMutatedGeneration &&
             RelativeEmptyPolicy.admits(relativeEmptyEvidence.current())
     }
@@ -335,6 +363,7 @@ class KoScribeService : AccessibilityService() {
             reviewedFirstSite = (reviewedLastWriter ?: relativeEmptyInsert).firstPrecommitSite
             reviewedFirstReason = (reviewedLastWriter ?: relativeEmptyInsert).firstPrecommitReason
         }
+        releaseFocusedWriter()
         reviewedState = "REFUSED"
         reviewedReason = reason
         reviewedStage = stage
@@ -355,6 +384,7 @@ class KoScribeService : AccessibilityService() {
             ReviewedKarrotInsertMode.KARROT_PACKAGE else RelativeEmptyInsertMode.PACKAGE
     private fun relativeWriterApplies(servedPackage: String?): Boolean =
         ReviewedKarrotInsertMode.select(servedPackage) ||
+            FocusedEmptyPolicy.enabledFor(servedPackage, packageName) ||
             (RelativeEmptyInsertMode.enabled && servedPackage == RelativeEmptyInsertMode.PACKAGE)
     private fun replayFixtureSigned(): Boolean =
         Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) && runCatching {
@@ -373,7 +403,7 @@ class KoScribeService : AccessibilityService() {
                 RelativeEmptyComparison.Input(method.generation, info, connection) else null
         }, ::safeInputType, { relativeEmptyReplay.latestSequence() }, relativeEmptyEvidence::current)
     }
-    private val relativeEmptyInsert by lazy {
+    private fun newRelativeWriter(target: String, signature: Boolean, focusedEmpty: Boolean = false) =
         RelativeEmptyInsert(this, input = {
             val method = inputMethod as? TrackingInputMethod
             val info = method?.currentInputEditorInfo
@@ -381,30 +411,19 @@ class KoScribeService : AccessibilityService() {
             if (method?.currentInputStarted == true && info != null && connection != null)
                 RelativeEmptyInsert.Input(method.generation, info, connection) else null
         }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
-            targetPackage = relativeWriterTarget(),
-            requireSignature = !ReviewedKarrotInsertMode.real,
+            targetPackage = target, requireSignature = signature,
             session = {
                 (inputMethod as? TrackingInputMethod)?.let { method ->
                     RelativeEmptyInsert.SessionSnapshot(method.generation,
                         method.currentInputStarted, method.currentInputEditorInfo)
                 }
-            }, reviewedMode = ReviewedKarrotInsertMode.enabled)
+            }, reviewedMode = ReviewedKarrotInsertMode.enabled, focusedEmpty = focusedEmpty)
+    private val relativeEmptyInsert by lazy {
+        newRelativeWriter(relativeWriterTarget(), !ReviewedKarrotInsertMode.real,
+            focusedEmpty = BuildConfig.FOCUSED_EMPTY_FIXTURE)
     }
     private val relativeChatgptInsert by lazy {
-        RelativeEmptyInsert(this, input = {
-            val method = inputMethod as? TrackingInputMethod
-            val info = method?.currentInputEditorInfo
-            val connection = method?.currentInputConnection
-            if (method?.currentInputStarted == true && info != null && connection != null)
-                RelativeEmptyInsert.Input(method.generation, info, connection) else null
-        }, evidence = relativeEmptyEvidence::current, safeType = ::safeInputType,
-            targetPackage = ReviewedKarrotInsertMode.CHATGPT_PACKAGE, requireSignature = false,
-            session = {
-                (inputMethod as? TrackingInputMethod)?.let { method ->
-                    RelativeEmptyInsert.SessionSnapshot(method.generation,
-                        method.currentInputStarted, method.currentInputEditorInfo)
-                }
-            }, reviewedMode = ReviewedKarrotInsertMode.enabled)
+        newRelativeWriter(ReviewedKarrotInsertMode.CHATGPT_PACKAGE, signature = false)
     }
     private fun reviewedWriterFor(servedPackage: String?): RelativeEmptyInsert? = when {
         !ReviewedKarrotInsertMode.select(servedPackage) -> null
@@ -695,7 +714,7 @@ class KoScribeService : AccessibilityService() {
             }
             if (!main.post {
                     if (session.phase != "OBSERVING") return@post
-                    karrotTrialInsert.recordPostRead(frame, KarrotManualTrialMode.SAMPLE, sample)
+                    karrotTrialInsert.recordPostRead(frame, sample)
                     if (!karrotTrialStable(session)) {
                         karrotTrialFinish(session, "UNCERTAIN", "POSTREAD_BINDING_CHANGED")
                         return@post
@@ -745,6 +764,56 @@ class KoScribeService : AccessibilityService() {
         var caretEvidence = "UNPROVEN"
         var composition = "UNKNOWN"
         var dirty = "UNKNOWN"
+        var gmailInputSafeText = "UNKNOWN"
+        var gmailFirstNode: KarrotReadOnlyDecisionMode.NodeMetadata? = null
+        var gmailLastNode: KarrotReadOnlyDecisionMode.NodeMetadata? = null
+        var gmailFirstChangedNode: KarrotReadOnlyDecisionMode.NodeMetadata? = null
+        var gmailFirstChangeReason = "NONE"
+        var gmailNodeStable = "UNKNOWN"
+        var gmailNodeChecks = 0
+        var gmailCheckReason = "NONE"
+        var gmailFirstEvent = "NONE"
+        var gmailLastEvent = "NONE"
+        var gmailFirstStopEvent = "NONE"
+        var gmailDeferredEvents = 0
+        fun observeGmailNode(node: AccessibilityNodeInfo, safeText: Boolean): String? {
+            val current = KarrotReadOnlyDecisionMode.NodeMetadata.classify(node.inputType,
+                safeText, node.isFocused, node.isEditable, node.isEnabled,
+                node.isVisibleToUser, node.isPassword, node.textSelectionStart,
+                node.textSelectionEnd)
+            val first = gmailFirstNode
+            if (first == null) gmailFirstNode = current
+            val change = first?.let { current.changeFrom(it) }
+            if (change != null) {
+                gmailNodeStable = "NO"
+                if (gmailFirstChangedNode == null) {
+                    gmailFirstChangedNode = current
+                    gmailFirstChangeReason = change
+                }
+            }
+            else if (first != null && gmailNodeStable == "UNKNOWN") gmailNodeStable = "YES"
+            gmailLastNode = current
+            gmailNodeChecks = (gmailNodeChecks + 1).coerceAtMost(9)
+            return change
+        }
+        fun gmailUnsafeReason(): String = gmailLastNode?.let { node -> when {
+            !node.enabled -> "NODE_DISABLED"
+            !node.visible -> "NODE_NOT_VISIBLE"
+            node.password -> "NODE_PASSWORD"
+            node.type == "OTHER" -> "NODE_TYPE_UNSAFE"
+            node.selection == "OTHER" -> "NODE_SELECTION_INVALID"
+            else -> "NODE_UNSAFE"
+        } } ?: "NODE_UNSAFE"
+        fun recordGmailEvent(kind: KarrotReadOnlyDecisionMode.EventKind,
+            decision: KarrotReadOnlyDecisionMode.EventDecision) {
+            val code = "${kind.name}_${decision.name}"
+            if (gmailFirstEvent == "NONE") gmailFirstEvent = code
+            gmailLastEvent = code
+            if (decision == KarrotReadOnlyDecisionMode.EventDecision.DEFER_GENERIC_CONTENT)
+                gmailDeferredEvents = (gmailDeferredEvents + 1).coerceAtMost(99)
+            if (decision.name.startsWith("STOP_") && gmailFirstStopEvent == "NONE")
+                gmailFirstStopEvent = code
+        }
         var screenReceiver: BroadcastReceiver? = null
     }
     private val karrotReadOnlyRequested = AtomicBoolean(false)
@@ -3055,16 +3124,21 @@ class KoScribeService : AccessibilityService() {
             "Experiment arm: ${startupExperiment.name}\n" +
             "Experiment capture count: $experimentCaptureCount\n" +
             "Experiment phase: $experimentPhase\n" +
-            "Instagram English preview route: $instagramPreviewRoute\n" +
+            (if (BuildConfig.MANUAL_COMPATIBILITY) "Speech preview route: $speechPreviewRoute\n"
+                else "Instagram English preview route: $speechPreviewRoute\n") +
             "Unbound recording proof count: $unboundRecordingProofCount\n" +
             "Draft phase: ${unboundDraft.current()?.phase?.name ?: "NONE"}\n" +
             "Auto insert enabled: ${BuildConfig.AUTO_INSERT}\n" +
+            "Manual compatibility enabled: ${BuildConfig.MANUAL_COMPATIBILITY}\n" +
+            "Manual compatibility fixture: ${BuildConfig.MANUAL_COMPATIBILITY_FIXTURE}\n" +
+            "Focused empty fixture: ${BuildConfig.FOCUSED_EMPTY_FIXTURE}\n" +
+            "Focus queries issued: $focusQueriesIssued\n" +
             "Karrot service probe enabled: ${BuildConfig.KARROT_SERVICE_PROBE}\n" +
             "Karrot empty connection probe enabled: ${BuildConfig.KARROT_EMPTY_CONNECTION_PROBE}\n" +
             "Karrot no-read probe enabled: ${BuildConfig.KARROT_NO_READ_PROBE}\n" +
             "Visual test enabled: ${BuildConfig.VISUAL_TEST}\n" +
             "Relative empty insertion: ${BuildConfig.RELATIVE_EMPTY_INSERT}\n" +
-            (reviewedLastWriter ?: relativeEmptyInsert).status() + "\n" +
+            relativeStatus() + "\n" +
             reviewedStatus() + "\n" +
             "Speech input enabled: ${BuildConfig.SPEECH_INPUT}\n" +
             "Translation input enabled: ${BuildConfig.TRANSLATION_INPUT}\n" +
@@ -3128,13 +3202,8 @@ class KoScribeService : AccessibilityService() {
             writer.println(karrotTrialStatus.get())
             return
         }
-        val readOnlyCommandTarget = if (args.size == 1) when (args[0]) {
-            "--karrot-read-only-decision-once", "--karrot-read-only-decision-status" ->
-                KarrotReadOnlyDecisionMode.Target.KARROT
-            "--chatgpt-read-only-decision-once", "--chatgpt-read-only-decision-status" ->
-                KarrotReadOnlyDecisionMode.Target.CHATGPT
-            else -> null
-        } else null
+        val readOnlyCommandTarget = if (args.size == 1)
+            KarrotReadOnlyDecisionMode.targetForDumpCommand(args[0]) else null
         if (readOnlyCommandTarget != null && args[0].endsWith("-once")) {
             val request = if (readOnlyCommandTarget == KarrotReadOnlyDecisionMode.target)
                 requestKarrotReadOnlyDecision() else "OFF"
@@ -3179,7 +3248,7 @@ class KoScribeService : AccessibilityService() {
             return
         }
         if (args.size == 1 && args[0] == "--relative-empty-insert-status") {
-            writer.println((reviewedLastWriter ?: relativeEmptyInsert).status())
+            writer.println(relativeStatus())
             return
         }
         if (args.size == 1 && args[0] == "--karrot-reviewed-insert-status") {
@@ -3759,7 +3828,15 @@ class KoScribeService : AccessibilityService() {
     private fun karrotEmptyPreflight(token: KarrotEmptyToken): Pair<KarrotEmptyFrame?, String> =
         karrotMetadataPreflight { karrotEmptyLive(token) }
 
+    private fun gmailDecisionReason(token: KarrotReadOnlyToken?, gmail: String,
+        existing: String): String {
+        if (token == null) return existing
+        token.gmailCheckReason = gmail
+        return gmail
+    }
+
     private fun karrotMetadataPreflight(targetPackage: String = "com.towneers.www",
+        gmailToken: KarrotReadOnlyToken? = null,
         live: () -> Boolean): Pair<KarrotEmptyFrame?, String> {
         if (Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID))
             return null to "WRONG_USER"
@@ -3767,6 +3844,8 @@ class KoScribeService : AccessibilityService() {
         val method = inputMethod as? TrackingInputMethod ?: return null to "NO_INPUT_METHOD"
         if (!method.currentInputStarted) return null to "INPUT_NOT_STARTED"
         val info = method.currentInputEditorInfo ?: return null to "NO_EDITOR_INFO"
+        if (info.packageName == targetPackage)
+            gmailToken?.gmailInputSafeText = if (safeInputType(info.inputType)) "YES" else "NO"
         if (info.packageName != targetPackage || !safeInputType(info.inputType))
             return null to "EDITOR_UNSAFE_OR_OTHER"
         if (!KarrotEmptyReadPolicy.permitsPreReadSelection(
@@ -3795,12 +3874,20 @@ class KoScribeService : AccessibilityService() {
         if (!live()) return null to "TIMEOUT"
         val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return null to "NO_FOCUSED_INPUT_NODE"
-        if (node.windowId != window.id || node.packageName?.toString() != targetPackage ||
-            !karrotEmptyNodeSafe(node)) return null to "NODE_UNSAFE_OR_OTHER"
+        if (node.windowId != window.id || node.packageName?.toString() != targetPackage)
+            return null to gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+                "NODE_UNSAFE_OR_OTHER")
+        gmailToken?.observeGmailNode(node, safeInputType(node.inputType))
+        if (!karrotEmptyNodeSafe(node)) return null to gmailDecisionReason(gmailToken,
+            gmailToken?.gmailUnsafeReason() ?: "NODE_UNSAFE", "NODE_UNSAFE_OR_OTHER")
         if (!live()) return null to "TIMEOUT"
         if (!node.refresh()) return null to "NODE_REFRESH_FAILED"
-        if (node.windowId != window.id || node.packageName?.toString() != targetPackage ||
-            !karrotEmptyNodeSafe(node)) return null to "NODE_CHANGED_OR_UNSAFE"
+        if (node.windowId != window.id || node.packageName?.toString() != targetPackage)
+            return null to gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+                "NODE_CHANGED_OR_UNSAFE")
+        gmailToken?.observeGmailNode(node, safeInputType(node.inputType))
+        if (!karrotEmptyNodeSafe(node)) return null to gmailDecisionReason(gmailToken,
+            gmailToken?.gmailUnsafeReason() ?: "NODE_UNSAFE", "NODE_CHANGED_OR_UNSAFE")
         if (!live()) return null to "TIMEOUT"
         val currentRoot = window.getRoot(0) ?: return null to "ROOT_LOST"
         if (currentRoot != root) return null to "ROOT_CHANGED"
@@ -3811,8 +3898,24 @@ class KoScribeService : AccessibilityService() {
         val currentNode = currentRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return null to "NODE_LOST"
         if (currentNode != node || currentNode.windowId != window.id ||
-            currentNode.packageName?.toString() != targetPackage ||
-            !karrotEmptyNodeSafe(currentNode)) return null to "NODE_CHANGED_OR_UNSAFE"
+            currentNode.packageName?.toString() != targetPackage)
+            return null to gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+                "NODE_CHANGED_OR_UNSAFE")
+        gmailToken?.observeGmailNode(currentNode, safeInputType(currentNode.inputType))
+        if (!karrotEmptyNodeSafe(currentNode)) return null to gmailDecisionReason(gmailToken,
+            gmailToken?.gmailUnsafeReason() ?: "NODE_UNSAFE", "NODE_CHANGED_OR_UNSAFE")
+        if (gmailToken != null) {
+            if (!live()) return null to "TIMEOUT"
+            if (!currentNode.refresh()) return null to gmailDecisionReason(gmailToken,
+                "NODE_REFRESH_FAILED", "NODE_CHANGED_OR_UNSAFE")
+            if (currentNode != node || currentNode.windowId != window.id ||
+                currentNode.packageName?.toString() != targetPackage)
+                return null to gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+                    "NODE_CHANGED_OR_UNSAFE")
+            gmailToken.observeGmailNode(currentNode, safeInputType(currentNode.inputType))
+            if (!karrotEmptyNodeSafe(currentNode)) return null to gmailDecisionReason(gmailToken,
+                gmailToken.gmailUnsafeReason(), "NODE_CHANGED_OR_UNSAFE")
+        }
         if (!live() || karrotProbeMutationEpoch != epoch ||
             !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
             !method.currentInputStarted || method.generation != generation ||
@@ -3851,7 +3954,8 @@ class KoScribeService : AccessibilityService() {
         karrotMetadataContinuity(frame) { karrotEmptyLive(token) }
 
     private fun karrotMetadataContinuity(frame: KarrotEmptyFrame,
-        targetPackage: String = "com.towneers.www", live: () -> Boolean): String {
+        targetPackage: String = "com.towneers.www", gmailToken: KarrotReadOnlyToken? = null,
+        live: () -> Boolean): String {
         if (!live() || !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
             karrotProbeMutationEpoch != frame.mutationEpoch ||
             Process.myUserHandle() != UserHandle.getUserHandleForUid(Process.ROOT_UID))
@@ -3873,15 +3977,25 @@ class KoScribeService : AccessibilityService() {
         val root = focused.single().getRoot(0) ?: return "ROOT_LOST"
         if (root != frame.root) return "ROOT_CHANGED"
         if (!live()) return "TIMEOUT"
-        if (!root.refresh() || root.windowId != frame.windowId ||
+        if (!root.refresh()) return gmailDecisionReason(gmailToken, "ROOT_REFRESH_FAILED",
+            "ROOT_CHANGED")
+        if (root.windowId != frame.windowId ||
             root.packageName?.toString() != targetPackage) return "ROOT_CHANGED"
         if (!live()) return "TIMEOUT"
         val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return "NODE_LOST"
-        if (node != frame.node) return "NODE_CHANGED"
+        if (node != frame.node) return gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+            "NODE_CHANGED")
+        gmailToken?.observeGmailNode(node, safeInputType(node.inputType))
         if (!live()) return "TIMEOUT"
-        if (!node.refresh() || node.windowId != frame.windowId ||
-            node.packageName?.toString() != targetPackage ||
-            !karrotEmptyNodeSafe(node)) return "NODE_CHANGED_OR_UNSAFE"
+        if (!node.refresh()) return gmailDecisionReason(gmailToken, "NODE_REFRESH_FAILED",
+            "NODE_CHANGED_OR_UNSAFE")
+        if (node.windowId != frame.windowId ||
+            node.packageName?.toString() != targetPackage)
+            return gmailDecisionReason(gmailToken, "NODE_IDENTITY_CHANGED",
+                "NODE_CHANGED_OR_UNSAFE")
+        gmailToken?.observeGmailNode(node, safeInputType(node.inputType))
+        if (!karrotEmptyNodeSafe(node)) return gmailDecisionReason(gmailToken,
+            gmailToken?.gmailUnsafeReason() ?: "NODE_UNSAFE", "NODE_CHANGED_OR_UNSAFE")
         if (!live() || karrotProbeMutationEpoch != frame.mutationEpoch ||
             !karrotProbeIdle() || !karrotEmptyDeviceReady() ||
             !method.currentInputStarted || method.generation != frame.generation ||
@@ -3918,6 +4032,23 @@ class KoScribeService : AccessibilityService() {
                 "ATTEMPTED_NO_RETURN" else first
             val secondObserved = if (second == "NOT_CALLED" && token.calls.get() > 1)
                 "ATTEMPTED_NO_RETURN" else second
+            val gmailMetadata = if (KarrotReadOnlyDecisionMode.target ==
+                KarrotReadOnlyDecisionMode.Target.GMAIL)
+                " NODE_TYPE=${token.gmailLastNode?.type ?: "UNKNOWN"}" +
+                    " NODE_FOCUSED=${token.gmailLastNode?.focused?.let { if (it) "1" else "0" } ?: "UNKNOWN"}" +
+                    " NODE_EDITABLE=${token.gmailLastNode?.editable?.let { if (it) "1" else "0" } ?: "UNKNOWN"}" +
+                    " NODE_METADATA_STABLE=${token.gmailNodeStable}" +
+                    " INPUT_SAFE_TEXT=${token.gmailInputSafeText}" +
+                    " NODE_CHECKS=${token.gmailNodeChecks}" +
+                    " NODE_FIRST=${token.gmailFirstNode?.code() ?: "NONE"}" +
+                    " NODE_FIRST_CHANGE=${token.gmailFirstChangedNode?.code() ?: "NONE"}" +
+                    " NODE_FIRST_CHANGE_REASON=${token.gmailFirstChangeReason}" +
+                    " NODE_LAST=${token.gmailLastNode?.code() ?: "NONE"}" +
+                    " CHECK_REASON=${token.gmailCheckReason}" +
+                    " EVENT_FIRST=${token.gmailFirstEvent} EVENT_LAST=${token.gmailLastEvent}" +
+                    " EVENT_FIRST_STOP=${token.gmailFirstStopEvent}" +
+                    " DEFERRED_EVENTS=${token.gmailDeferredEvents}"
+            else ""
             ("${KarrotReadOnlyDecisionMode.target?.receipt} STATE=$state REASON=$reason" +
                 " READ1=$firstObserved READ2=$secondObserved SOURCE=$source POSITION=$position" +
                 " INDEPENDENT_CARET=${token.caretEvidence}" +
@@ -3926,7 +4057,8 @@ class KoScribeService : AccessibilityService() {
                 " CALLS_ATTEMPTED=${token.calls.get()} CALLS_RETURNED=${token.returns.get()}" +
                 " CALLS_THROWN=${token.throws.get()} CAPTURES=$destinationCaptureCount" +
                 " COMMIT_REQUESTS=$commitRequestCount" +
-                " SCOPE=${KarrotReadOnlyDecisionMode.target?.scope}").also { karrotReadOnlyStatus.set(it) }
+                " SCOPE=${KarrotReadOnlyDecisionMode.target?.scope}" + gmailMetadata)
+                .also { karrotReadOnlyStatus.set(it) }
         }
         Log.i(KarrotReadOnlyDecisionMode.target?.tag ?: "KoScribeReadOnlyDecision", line)
         token.screenReceiver?.let { receiver ->
@@ -3946,6 +4078,11 @@ class KoScribeService : AccessibilityService() {
         }
         return true
     }
+
+    private fun gmailDecisionFailure(token: KarrotReadOnlyToken, fallback: String): String =
+        if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL &&
+            token.gmailCheckReason !in setOf("NONE", "CONTINUITY_STABLE"))
+            token.gmailCheckReason else fallback
 
     private fun requestKarrotReadOnlyDecision(): String {
         if (!KarrotReadOnlyDecisionMode.enabled) return "OFF"
@@ -3993,13 +4130,16 @@ class KoScribeService : AccessibilityService() {
         }
         val admitted = selection!!
         val preflight = runCatching {
-            karrotMetadataPreflight(KarrotReadOnlyDecisionMode.target!!.packageName) {
+            karrotMetadataPreflight(KarrotReadOnlyDecisionMode.target!!.packageName,
+                token.takeIf { KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL }) {
                 karrotDecisionLive(token)
             }
         }
             .getOrNull()
         val frame = preflight?.first
         if (frame == null) {
+            if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL)
+                token.gmailCheckReason = preflight?.second ?: "PREFLIGHT_UNAVAILABLE"
             karrotDecisionComplete(token, "REFUSED", preflight?.second ?: "PREFLIGHT_UNAVAILABLE",
                 source = admitted.source.name, position = "ZERO")
             return
@@ -4032,7 +4172,8 @@ class KoScribeService : AccessibilityService() {
         if (!main.post {
                 if (!karrotDecisionLive(token)) return@post
                 if (!karrotDecisionStable(frame, token, admitted)) {
-                    karrotDecisionComplete(token, "REFUSED", "PREREAD_CONTINUITY_CHANGED",
+                    karrotDecisionComplete(token, "REFUSED",
+                        gmailDecisionFailure(token, "PREREAD_CONTINUITY_CHANGED"),
                         source = admitted.source.name, position = "ZERO")
                     return@post
                 }
@@ -4043,12 +4184,24 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun karrotDecisionStable(frame: KarrotEmptyFrame, token: KarrotReadOnlyToken,
-        selection: RelativeEmptyPolicy.Selection): Boolean = karrotDecisionLive(token) &&
-        karrotDecisionSwiftKey() && relativeEmptyEvidence.current() == selection &&
-        RelativeEmptyPolicy.admits(selection) &&
-        karrotMetadataContinuity(frame, KarrotReadOnlyDecisionMode.target!!.packageName) {
+        selection: RelativeEmptyPolicy.Selection): Boolean {
+        if (!karrotDecisionLive(token)) return false
+        if (!karrotDecisionSwiftKey() || relativeEmptyEvidence.current() != selection ||
+            !RelativeEmptyPolicy.admits(selection)) {
+            if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL)
+                token.gmailCheckReason = "INDEPENDENT_SELECTION_OR_SWIFTKEY_CHANGED"
+            return false
+        }
+        val continuity = karrotMetadataContinuity(frame,
+            KarrotReadOnlyDecisionMode.target!!.packageName,
+            token.takeIf { KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL }) {
             karrotDecisionLive(token)
-        } == "CONTINUITY_STABLE"
+        }
+        if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL &&
+            (continuity != "CONTINUITY_STABLE" || token.gmailCheckReason == "NONE"))
+            token.gmailCheckReason = continuity
+        return continuity == "CONTINUITY_STABLE"
+    }
 
     /** Inspect length before touching any content. Retain only a synthetic empty sample. */
     private fun karrotDecisionRead(frame: KarrotEmptyFrame,
@@ -4056,8 +4209,11 @@ class KoScribeService : AccessibilityService() {
         if (!karrotDecisionLive(token) || !karrotEmptyDeviceReady() ||
             !karrotMetadataQuickStable(frame, KarrotReadOnlyDecisionMode.target!!.packageName, {
                 karrotDecisionLive(token)
-            }))
+            })) {
+            if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL)
+                token.gmailCheckReason = "PREREAD_QUICK_CHANGED"
             return KarrotDecisionRead("PREREAD_CHANGED")
+        }
         val reserved = synchronized(token.gate) {
             if (token.completed.get() || karrotReadOnlyToken.get() !== token ||
                 SystemClock.uptimeMillis() >= token.deadlineUptimeMs) false
@@ -4107,7 +4263,8 @@ class KoScribeService : AccessibilityService() {
                         return@post
                     }
                     if (!karrotDecisionStable(frame, token, selection)) {
-                        karrotDecisionComplete(token, "REFUSED", "POSTREAD_CONTINUITY_CHANGED",
+                        karrotDecisionComplete(token, "REFUSED",
+                            gmailDecisionFailure(token, "POSTREAD_CONTINUITY_CHANGED"),
                             first?.code ?: result.code,
                             if (first == null) "NOT_CALLED" else result.code,
                             selection.source.name, "ZERO")
@@ -4127,7 +4284,8 @@ class KoScribeService : AccessibilityService() {
                         if (!main.post {
                                 if (karrotDecisionStable(frame, token, selection))
                                     karrotDecisionReadAsync(frame, token, selection, proof, result)
-                                else karrotDecisionComplete(token, "REFUSED", "BETWEEN_READS_CHANGED",
+                                else karrotDecisionComplete(token, "REFUSED",
+                                    gmailDecisionFailure(token, "BETWEEN_READS_CHANGED"),
                                     result.code, source = selection.source.name, position = "ZERO")
                             }) karrotDecisionComplete(token, "INCOMPLETE", "SECOND_POST_FAILED",
                             result.code, source = selection.source.name, position = "ZERO")
@@ -4486,7 +4644,8 @@ class KoScribeService : AccessibilityService() {
         if (freshDestination != null) { gate = IdleRefreshGate.DESTINATION; return }
         val draft = unboundDraft.current()
         if (draft != null) {
-            if (instagramPreviewOwner != null && draft.phase == UnboundDraftState.Phase.REVIEW) {
+            if ((draftReviewOwner as? SpeechPreview)?.activeDraft(draft, draftReviewOwner,
+                    allowTranslating = true) != null) {
                 gate = IdleRefreshGate.DRAFT_REVIEW
                 idleBubbleVisible = true
                 if (forceRender || bubble == null) renderBubble()
@@ -4566,6 +4725,12 @@ class KoScribeService : AccessibilityService() {
         }
     }
 
+    /** Fixture entry checks metadata only. Insert still requires both ordinary editor reads. */
+    private fun manualFixtureReady(): Boolean = BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+        BuildConfig.DEBUG && serviceConnected && startupExperiment == StartupExperiment.REVIEW &&
+        !BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT && !BuildConfig.AUTO_INSERT &&
+        runCatching { inspectIdleWindows().ordinaryInputReady }.getOrDefault(false)
+
     private fun inspectIdleWindows(): IdleWindowCheck {
         val snapshot = windows ?: return IdleWindowCheck(IdleBubblePolicy.Ime.UNKNOWN, false,
             IdleCheckStage.WINDOWS_UNAVAILABLE)
@@ -4602,6 +4767,9 @@ class KoScribeService : AccessibilityService() {
                 IdleCheckStage.EDITOR_INFO_UNAVAILABLE)
         if (!safeInputType(info.inputType)) return IdleWindowCheck(IdleBubblePolicy.Ime.VISIBLE, false,
             IdleCheckStage.UNSAFE_INPUT_TYPE)
+        if ((BuildConfig.MANUAL_COMPATIBILITY_FIXTURE || BuildConfig.FOCUSED_EMPTY_FIXTURE) &&
+            (info.packageName != RelativeEmptyInsertMode.PACKAGE || !replayFixtureSigned()))
+            return IdleWindowCheck(IdleBubblePolicy.Ime.VISIBLE, false, IdleCheckStage.PACKAGE_MISMATCH)
         // getRoot(0) avoids the framework's default descendant prefetch.
         val focusedPackage = focused.single().getRoot(0)?.packageName?.toString()
         return IdleWindowCheck(IdleBubblePolicy.Ime.VISIBLE,
@@ -4731,15 +4899,40 @@ class KoScribeService : AccessibilityService() {
         }
         if (RelativeEmptyReplayMode.enabled) {
             if (KarrotReadOnlyDecisionMode.enabled) {
-                if (event.packageName?.toString() ==
-                    KarrotReadOnlyDecisionMode.target!!.packageName) {
+                val targetOwner = event.packageName?.toString() ==
+                    KarrotReadOnlyDecisionMode.target!!.packageName
+                if (targetOwner) {
                     when (event.eventType) {
                         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> relativeEmptyEvidence.textChanged()
                         AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
                             relativeEmptyEvidence.selectionEvent(event.fromIndex, event.toIndex)
                     }
                 }
-                if (event.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                if (KarrotReadOnlyDecisionMode.target == KarrotReadOnlyDecisionMode.Target.GMAIL) {
+                    karrotReadOnlyToken.get()?.let { token ->
+                        val kind = when (event.eventType) {
+                            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                            AccessibilityEvent.TYPE_VIEW_FOCUSED ->
+                                KarrotReadOnlyDecisionMode.EventKind.WINDOW_OR_FOCUS
+                            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ->
+                                KarrotReadOnlyDecisionMode.EventKind.TEXT
+                            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ->
+                                KarrotReadOnlyDecisionMode.EventKind.SELECTION
+                            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                                KarrotReadOnlyDecisionMode.EventKind.CONTENT
+                            else -> KarrotReadOnlyDecisionMode.EventKind.OTHER
+                        }
+                        val decision = KarrotReadOnlyDecisionMode.eventDecision(kind, targetOwner,
+                            ManualContentChange.deferToFinalRead(true, event.eventType,
+                                event.contentChangeTypes))
+                        token.recordGmailEvent(kind, decision)
+                        if (decision.name.startsWith("STOP_")) {
+                            karrotProbeMutationEpoch++
+                            karrotDecisionComplete(token, "INCOMPLETE", decision.name)
+                        }
+                    }
+                } else if (event.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED,
                         AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                         AccessibilityEvent.TYPE_VIEW_FOCUSED,
                         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
@@ -4883,6 +5076,16 @@ class KoScribeService : AccessibilityService() {
                         (event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
                             event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))) {
+                val receipt = destination.manualReceipt
+                val finalReadAvailable = destination.autoIntent == null &&
+                    ((BuildConfig.MANUAL_COMPATIBILITY && destination.relative == null && !destination.reviewed) ||
+                        destination.relativeWriter?.focusedEmpty == true)
+                if (receipt != null && ManualContentChange.deferToFinalRead(finalReadAvailable,
+                        event.eventType, event.contentChangeTypes)) {
+                    // Leave the guard untouched. A prior invalidation still blocks the final read.
+                    receipt.deferredContentChange()
+                    return
+                }
                 destination.manualReceipt?.failure(when (event.eventType) {
                     AccessibilityEvent.TYPE_WINDOWS_CHANGED -> "EVENT_WINDOWS_CHANGED"
                     AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "EVENT_WINDOW_STATE_CHANGED"
@@ -5365,6 +5568,7 @@ class KoScribeService : AccessibilityService() {
             endFreshProof(it)
         }
         freshDestination = null
+        releaseFocusedWriter()
         stopOverlayOwnership()
         overlayCleanupPending?.close()
         ownHostLease?.check?.let(main::removeCallbacks)
@@ -5508,6 +5712,8 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun startMode(mode: OutputMode) {
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+            (mode != OutputMode.POLITE || !manualFixtureReady())) return
         if (InstagramReviewNoWriteMode.enabled) return
         if (BuildConfig.STABLE_OVERLAY_AUTO) { startStableSample(mode); return }
         if (ReviewSurfaceProbeMode.enabled) {
@@ -5730,7 +5936,7 @@ class KoScribeService : AccessibilityService() {
         val id = draft.id
         instagramPreviewSelectedRecordingId = if (selectedInInstagram) id else null
         if (BuildConfig.INSTAGRAM_ENGLISH_PREVIEW)
-            instagramPreviewRoute = when {
+            speechPreviewRoute = when {
                 mode != OutputMode.ENGLISH -> "NONE"
                 selectedInInstagram -> "EN_SELECTED_INSTAGRAM"
                 else -> "EN_SELECTION_NO_INSTAGRAM_INPUT"
@@ -5908,7 +6114,10 @@ class KoScribeService : AccessibilityService() {
             refreshIdleBubble(forceRender = true)
             return
         }
-        val draft = if (BuildConfig.SPEECH_INPUT) {
+        val draft = if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+            if (mode != OutputMode.POLITE || transcript != null || !manualFixtureReady()) null
+            else unboundDraft.beginSpeech(mode, OutputMode.SAMPLE_ENGLISH)
+        } else if (BuildConfig.SPEECH_INPUT) {
             if (transcript == null || (mode != OutputMode.ENGLISH && !BuildConfig.TRANSLATION_INPUT)) null
             else unboundDraft.beginSpeech(mode, transcript)
         } else unboundDraft.begin(mode)
@@ -6001,41 +6210,59 @@ class KoScribeService : AccessibilityService() {
         val liveInstagramInput = instagramPreviewEligible(draft, selectedInInstagram = false)
         val showInstagramPreview = if (selectedInInstagram)
             instagramPreviewEligible(draft, selectedInInstagram = true) else liveInstagramInput
-        if (showInstagramPreview) {
-            instagramPreviewRoute = if (liveInstagramInput) "PREVIEW_LIVE_INPUT" else "PREVIEW_SELECTED_INPUT"
-            note("IG_${instagramPreviewRoute}")
-            val owner = Any().also { draftReviewOwner = it }
-            instagramPreviewOwner = owner
-            instagramPreviewDraftId = draft.id
+        if (showInstagramPreview || manualPreviewEligible(draft)) {
+            val preview = SpeechPreview(draft.id, draft.mode, instagram = showInstagramPreview)
+            draftReviewOwner = preview
+            recordPreviewRoute(preview, if (showInstagramPreview && !liveInstagramInput)
+                "PREVIEW_SELECTED_INPUT" else "PREVIEW_LIVE_INPUT")
             idleBubbleVisible = true
             expanded = true
-            experimentPhase = "INSTAGRAM_ENGLISH_PREVIEW"
-            renderBubble()
-            if (bubble == null) handoffInstagramPreviewToActivity(draft.id, owner, "ADD_FAILED")
-            else main.postDelayed({ checkInstagramPreviewRendered(draft.id, owner,
-                SystemClock.uptimeMillis()) }, 100L)
+            showSpeechPreview(preview)
             return
         }
-        if (BuildConfig.INSTAGRAM_ENGLISH_PREVIEW && draft.mode == OutputMode.ENGLISH &&
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+            speechPreviewRoute = "FIXTURE_NO_ELIGIBLE_INPUT"
+            endDraft(draft.id, speechPreviewRoute)
+            return
+        }
+        if (BuildConfig.MANUAL_COMPATIBILITY) {
+            speechPreviewRoute = "ACTIVITY_NO_ELIGIBLE_INPUT"
+            note("SPEECH_${speechPreviewRoute}")
+        } else if (BuildConfig.INSTAGRAM_ENGLISH_PREVIEW && draft.mode == OutputMode.ENGLISH &&
             draft.source == UnboundDraftState.Source.SPEECH) {
             val method = inputMethod as? TrackingInputMethod
-            instagramPreviewRoute = when {
+            speechPreviewRoute = when {
                 method?.currentInputStarted == true &&
                     method.currentInputEditorInfo?.packageName != instagramPackage -> "ACTIVITY_OTHER_EDITOR"
                 selectedInInstagram -> "ACTIVITY_CONTEXT_CHANGED"
                 else -> "ACTIVITY_NO_INSTAGRAM_INPUT"
             }
-            note("IG_${instagramPreviewRoute}")
+            note("IG_${speechPreviewRoute}")
         }
         renderBubble()
         launchReview()
     }
 
-    private fun checkInstagramPreviewRendered(id: String, owner: Any, startedAt: Long) {
-        if (instagramPreviewOwner !== owner || draftReviewOwner !== owner ||
-            unboundDraft.current()?.let {
-                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
-            } != true) return
+    private fun recordPreviewRoute(preview: SpeechPreview, route: String) {
+        speechPreviewRoute = route
+        note(if (preview.instagram) "IG_$route" else "SPEECH_$route")
+    }
+
+    private fun showSpeechPreview(preview: SpeechPreview, error: String? = null) {
+        val draft = preview.activeDraft(unboundDraft.current(), draftReviewOwner) ?: return
+        preview.error = error
+        experimentPhase = if (preview.instagram) "INSTAGRAM_ENGLISH_PREVIEW" else "SPEECH_PREVIEW"
+        renderBubble()
+        if (bubble == null) handoffPreviewToActivity(preview, "ADD_FAILED")
+        else {
+            val attempt = draft.translationAttempt
+            main.postDelayed({ checkPreviewRendered(preview, attempt, SystemClock.uptimeMillis()) }, 100L)
+        }
+    }
+
+    private fun checkPreviewRendered(preview: SpeechPreview, attempt: Int, startedAt: Long) {
+        val draft = preview.activeDraft(unboundDraft.current(), draftReviewOwner) ?: return
+        if (draft.translationAttempt != attempt) return
         val host = bubble
         val confirm = host?.findViewById<Button>(R.id.instagram_preview_confirm)
         val placed = idleRenderOutcome == IdleRenderOutcome.PLACEMENT_FAILED
@@ -6044,49 +6271,47 @@ class KoScribeService : AccessibilityService() {
                 host?.isShown == true && host.isEnabled,
                 confirm?.isShown == true && confirm.isEnabled, placed, timedOut)) {
             InstagramEnglishPreviewPolicy.RenderDecision.SHOWN -> {
-                instagramPreviewRoute = "PREVIEW_SHOWN"
-                note("IG_PREVIEW_SHOWN")
+                recordPreviewRoute(preview, "PREVIEW_SHOWN")
             }
             InstagramEnglishPreviewPolicy.RenderDecision.ACTIVITY ->
-                handoffInstagramPreviewToActivity(id, owner, when {
+                handoffPreviewToActivity(preview, when {
                     host == null -> "ADD_FAILED"
                     placed -> "PLACEMENT_FAILED"
                     else -> "LAYOUT_TIMEOUT"
                 })
             InstagramEnglishPreviewPolicy.RenderDecision.WAIT ->
-                main.postDelayed({ checkInstagramPreviewRendered(id, owner, startedAt) }, 100L)
+                main.postDelayed({ checkPreviewRendered(preview, attempt, startedAt) }, 100L)
         }
     }
 
-    private fun currentInstagramPreview(id: String, owner: Any, host: LinearLayout): Boolean =
+    private fun currentSpeechPreview(preview: SpeechPreview, host: LinearLayout,
+        allowTranslating: Boolean = false): Boolean =
         BuildConfig.DEBUG && BuildConfig.INSTAGRAM_ENGLISH_PREVIEW &&
-            instagramPreviewOwner === owner && draftReviewOwner === owner &&
+            (preview.instagram || BuildConfig.MANUAL_COMPATIBILITY) &&
             bubble === host && host.isAttachedToWindow && host.isShown && host.isEnabled &&
-            serviceConnected && unboundDraft.current()?.let {
-                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW &&
-                    it.mode == OutputMode.ENGLISH && it.source == UnboundDraftState.Source.SPEECH
-            } == true && !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+            serviceConnected && preview.activeDraft(unboundDraft.current(), draftReviewOwner,
+                allowTranslating) != null &&
+            !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
 
-    private fun handoffInstagramPreviewToActivity(id: String, owner: Any, reason: String) {
-        if (instagramPreviewOwner !== owner || draftReviewOwner !== owner ||
-            unboundDraft.current()?.let {
-                it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
-            } != true) return
-        instagramPreviewRoute = "ACTIVITY_$reason"
-        note("IG_${instagramPreviewRoute}")
-        instagramPreviewOwner = null
-        instagramPreviewDraftId = null
+    private fun handoffPreviewToActivity(preview: SpeechPreview, reason: String) {
+        val id = preview.activeDraft(unboundDraft.current(), draftReviewOwner)?.id ?: return
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+            recordPreviewRoute(preview, "FIXTURE_$reason")
+            endDraft(id, "FIXTURE_PREVIEW_$reason")
+            return
+        }
+        recordPreviewRoute(preview, "ACTIVITY_$reason")
         draftReviewOwner = null
         idleBubbleVisible = false
         expanded = false
         renderBubble() // Drop the nonfocusable preview before ReviewActivity binds.
         if (bubble != null) {
-            endDraft(id, "INSTAGRAM_PREVIEW_EDIT_REMOVE_FAILED")
+            endDraft(id, "PREVIEW_EDIT_REMOVE_FAILED")
             return
         }
         if (!serviceConnected ||
             (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) {
-            endDraft(id, "INSTAGRAM_PREVIEW_EDIT_UNAVAILABLE")
+            endDraft(id, "PREVIEW_EDIT_UNAVAILABLE")
             return
         }
         try {
@@ -6098,26 +6323,78 @@ class KoScribeService : AccessibilityService() {
                 if (unboundDraft.current()?.let {
                         it.id == id && it.phase == UnboundDraftState.Phase.REVIEW
                     } == true && draftReviewOwner == null)
-                    endDraft(id, "INSTAGRAM_PREVIEW_EDIT_NOT_BOUND")
+                    endDraft(id, "PREVIEW_EDIT_NOT_BOUND")
             }, 1_000L)
-        } catch (_: Exception) { endDraft(id, "INSTAGRAM_PREVIEW_EDIT_LAUNCH_FAILED") }
+        } catch (_: Exception) { endDraft(id, "PREVIEW_EDIT_LAUNCH_FAILED") }
     }
 
-    private fun openInstagramPreviewEditor(id: String, owner: Any, host: LinearLayout) {
-        if (currentInstagramPreview(id, owner, host))
-            handoffInstagramPreviewToActivity(id, owner, "EDIT_REQUESTED")
-    }
-
-    private fun confirmInstagramPreview(id: String, owner: Any, host: LinearLayout) {
-        if (!currentInstagramPreview(id, owner, host)) return
-        if (confirmDraftReview(id, owner) != UnboundDraftState.Confirm.READY) {
-            handoffInstagramPreviewToActivity(id, owner, "CONFIRM_UNAVAILABLE")
-            return
+    private fun confirmSpeechPreview(preview: SpeechPreview, host: LinearLayout) {
+        if (!currentSpeechPreview(preview, host)) return
+        when (confirmDraftReview(preview.id, preview)) {
+            UnboundDraftState.Confirm.READY -> finishSpeechPreview(preview)
+            UnboundDraftState.Confirm.TRANSLATING -> {
+                // Keep the placed window and its Cancel button available throughout the request.
+                preview.error = null
+                setPreviewTranslating(host)
+                queryTranslationFocus()
+            }
+            UnboundDraftState.Confirm.TRANSLATION_ERROR ->
+                showSpeechPreview(preview, "Translation could not start. Edit English or tap Translate.")
+            else -> handoffPreviewToActivity(preview, "CONFIRM_UNAVAILABLE")
         }
-        instagramPreviewRoute = "PREVIEW_CONFIRMED"
-        note("IG_PREVIEW_CONFIRMED")
-        instagramPreviewOwner = null
-        reviewActivityFinished(id, owner)
+    }
+
+    /** Give a lazy editor one chance to expose input focus. Insert still starts from scratch. */
+    private fun queryTranslationFocus() {
+        if (!BuildConfig.DEBUG || BuildConfig.AUTO_INSERT || !serviceConnected || queriedThisDraft ||
+            freshDestination != null || resultEdit != null) return
+        val draft = unboundDraft.current() ?: return
+        if (BuildConfig.FOCUSED_EMPTY_FIXTURE) {
+            if (draftReviewOwner != null ||
+                draft.phase != UnboundDraftState.Phase.READY || draft.mode != OutputMode.POLITE ||
+                draft.source != UnboundDraftState.Source.SAMPLE) return
+        } else if (!BuildConfig.MANUAL_COMPATIBILITY || draftReviewOwner !is SpeechPreview ||
+            draft.phase != UnboundDraftState.Phase.TRANSLATING || draft.mode == OutputMode.ENGLISH ||
+            draft.source != UnboundDraftState.Source.SPEECH) return
+        runCatching {
+            val method = inputMethod as? TrackingInputMethod ?: return
+            val info = method.currentInputEditorInfo ?: return
+            val app = info.packageName ?: return
+            if (!method.currentInputStarted || !safeInputType(info.inputType) || !karrotEmptyDeviceReady()) return
+            if (BuildConfig.FOCUSED_EMPTY_FIXTURE || BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+                if (app != RelativeEmptyInsertMode.PACKAGE || !replayFixtureSigned()) return
+            } else if (!FocusedEmptyPolicy.enabledFor(app, packageName)) return
+            if (!karrotTrialKeyboardShown()) return
+            val window = windows.singleOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+            }?.takeIf { it.displayId == Display.DEFAULT_DISPLAY } ?: return
+            val root = window.getRoot(0) ?: return
+            if (root.windowId != window.id || root.packageName?.toString() != app ||
+                !method.currentInputStarted || method.currentInputEditorInfo !== info) return
+            queriedThisDraft = true
+            focusQueriesIssued++
+            root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            Unit // Discard the node immediately, including when no focus is reported.
+        }
+    }
+
+    private fun setPreviewTranslating(host: LinearLayout) {
+        host.findViewById<TextView>(R.id.speech_preview_feedback)?.visibility = View.GONE
+        host.findViewById<Button>(R.id.instagram_preview_confirm)?.apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            text = "Translating…"
+            isEnabled = false
+        }
+        host.findViewById<Button>(R.id.instagram_preview_edit)?.isEnabled = false
+    }
+
+    private fun finishSpeechPreview(preview: SpeechPreview) {
+        if (draftReviewOwner !== preview || unboundDraft.current()?.let {
+                it.id == preview.id && it.phase == UnboundDraftState.Phase.READY
+            } != true) return
+        recordPreviewRoute(preview, "PREVIEW_CONFIRMED")
+        if (preview.mode == OutputMode.ENGLISH) englishPreviewResultId = preview.id
+        reviewActivityFinished(preview.id, preview)
     }
 
     internal fun bindDraftReview(id: String, owner: Any): UnboundDraftState.Draft? {
@@ -6434,7 +6711,11 @@ class KoScribeService : AccessibilityService() {
         if (result == UnboundDraftState.Confirm.READY) experimentPhase = "REVIEW_HANDOFF"
         if (result == UnboundDraftState.Confirm.TRANSLATING) {
             val draft = unboundDraft.current() ?: return UnboundDraftState.Confirm.STALE
-            if (!BuildConfig.TRANSLATION_INPUT || !startDraftTranslation(draft, owner)) {
+            val enabled = if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE)
+                draft.mode == OutputMode.POLITE && draft.english == OutputMode.SAMPLE_ENGLISH &&
+                    draft.source == UnboundDraftState.Source.SPEECH && manualFixtureReady()
+                else BuildConfig.TRANSLATION_INPUT
+            if (!enabled || !startDraftTranslation(draft, owner)) {
                 unboundDraft.translationFailed(id, draft.translationAttempt)
                 return UnboundDraftState.Confirm.TRANSLATION_ERROR
             }
@@ -6473,25 +6754,23 @@ class KoScribeService : AccessibilityService() {
                             if (!unboundDraft.translationSucceeded(draft.id, attempt, result.value)) {
                                 translationErrors++
                                 if (unboundDraft.translationFailed(draft.id, attempt)) {
-                                    if (!ReviewActivity.translationFailed(draft.id,
-                                            "Translation response could not be used. Tap Translate to retry."))
-                                        endDraft(draft.id, "TRANSLATION_REVIEW_LOST")
+                                    showTranslationError(draft.id, owner,
+                                        "Translation response could not be used. Tap Translate to retry.")
                                 } else endDraft(draft.id, "TRANSLATION_RESULT_REJECTED")
                                 return@post
                             }
                             translationSuccesses++
                             translationLastUsage = result.usage
                             experimentPhase = "TRANSLATION_READY"
-                            if (!ReviewActivity.finishReadyDraft(draft.id))
+                            if (owner is SpeechPreview) finishSpeechPreview(owner)
+                            else if (!ReviewActivity.finishReadyDraft(draft.id))
                                 endDraft(draft.id, "TRANSLATION_REVIEW_LOST")
                         }
                         is KoreanTranslator.Result.Error -> {
                             translationErrors++
                             note("TRANSLATION_${result.code.name}")
                             if (unboundDraft.translationFailed(draft.id, attempt)) {
-                                if (!ReviewActivity.translationFailed(draft.id,
-                                        translationErrorMessage(result.code)))
-                                    endDraft(draft.id, "TRANSLATION_REVIEW_LOST")
+                                showTranslationError(draft.id, owner, translationErrorMessage(result.code))
                             } else endDraft(draft.id, "TRANSLATION_STATE_CHANGED")
                         }
                     }
@@ -6511,6 +6790,11 @@ class KoScribeService : AccessibilityService() {
             cancelTranslationJob(countCancellation = false)
             false
         }
+    }
+
+    private fun showTranslationError(id: String, owner: Any, message: String) {
+        if (owner is SpeechPreview) showSpeechPreview(owner, message)
+        else if (!ReviewActivity.translationFailed(id, message)) endDraft(id, "TRANSLATION_REVIEW_LOST")
     }
 
     private fun translationErrorMessage(code: KoreanTranslator.Code): String = when (code) {
@@ -6686,8 +6970,8 @@ class KoScribeService : AccessibilityService() {
 
     private fun clearDraftOwnership() {
         resultEdit = null
-        instagramPreviewOwner = null
-        instagramPreviewDraftId = null
+        queriedThisDraft = false
+        englishPreviewResultId = null
         instagramPreviewSelectedRecordingId = null
         draftReviewOwner = null
         draftScreenReceiver?.let { runCatching { unregisterReceiver(it) } }
@@ -6726,6 +7010,7 @@ class KoScribeService : AccessibilityService() {
             endFreshProof(it)
         }
         freshDestination = null
+        releaseFocusedWriter()
         resetFreshComposition()
         releaseOwnHostLease("DRAFT_ENDED")
         clearDraftOwnership()
@@ -6742,6 +7027,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyDraft(id: String) {
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE || BuildConfig.FOCUSED_EMPTY_FIXTURE) return
         if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
@@ -6888,6 +7174,20 @@ class KoScribeService : AccessibilityService() {
         if (save) resultWriteCount++
         resultEdit = null
         refreshIdleBubble(forceRender = true) // Recreate the regular nonfocusable result panel.
+        // Only the signed fixture switches away from the editor for this synthetic edit.
+        // Let SwiftKey's window return before simulating the floating Translate query.
+        if (save && BuildConfig.FOCUSED_EMPTY_FIXTURE && !queriedThisDraft) {
+            val id = edit.draftId
+            main.postDelayed({
+                if (unboundDraft.current()?.id == id && reviewedAttemptedDraftId != id)
+                    queryTranslationFocus()
+            }, 600L)
+        }
+    }
+
+    /** Only the first manual observation can divert a typeless node before any content IPC. */
+    private class FocusedEmptyTap(val target: String) {
+        var binding: RelativeEmptyInsert.Binding? = null
     }
 
     /** A click owns one short transaction; no prior recording/review target is inherited. */
@@ -6921,15 +7221,31 @@ class KoScribeService : AccessibilityService() {
             receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "ENTRY_NOT_READY")
             return
         }
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+            (automatic != null || draft.mode != OutputMode.POLITE ||
+                draft.source != UnboundDraftState.Source.SPEECH ||
+                draft.english != OutputMode.SAMPLE_ENGLISH ||
+                draft.result != OutputMode.POLITE.sampleOutput || !manualFixtureReady())) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "EXPERIMENT_BLOCKED")
+            return
+        }
         // Route once from the served editor at the explicit tap. A later package
         // change must fail this transaction, never select a second allowed writer.
         val reviewedPackage = (inputMethod as? TrackingInputMethod)
             ?.currentInputEditorInfo?.packageName
-        val reviewedTap = automatic == null &&
+        val reviewedTap = automatic == null && !BuildConfig.FOCUSED_EMPTY_FIXTURE &&
             ReviewedKarrotInsertMode.admitsDraft(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
-                BuildConfig.DEBUG, reviewedPackage, draft)
+                BuildConfig.DEBUG, reviewedPackage, draft, BuildConfig.MANUAL_COMPATIBILITY)
         if (automatic == null && reviewedAttemptedDraftId == draftId)
             return reviewedRefuse("DRAFT_ALREADY_ATTEMPTED", "TAP", receipt)
+        val focusedTap = if (automatic == null && reviewedPackage != null &&
+            FocusedEmptyPolicy.enabledFor(reviewedPackage, packageName) &&
+            FocusedEmptyPolicy.admitsDraft(draft, BuildConfig.FOCUSED_EMPTY_FIXTURE))
+            FocusedEmptyTap(reviewedPackage) else null
+        if (BuildConfig.FOCUSED_EMPTY_FIXTURE && (focusedTap == null || !replayFixtureSigned())) {
+            receipt?.finish(ManualInsertTrace.Outcome.REFUSED, "EXPERIMENT_BLOCKED")
+            return
+        }
         if (ReviewedKarrotInsertMode.englishOnly && !reviewedTap) {
             receipt?.route(ManualInsertTrace.Route.REVIEWED)
             return reviewedRefuse("EN_TRIAL_TARGET_OR_MODE_MISMATCH", "TAP", receipt)
@@ -6939,7 +7255,7 @@ class KoScribeService : AccessibilityService() {
             RelativeEmptyInsertMode.enabled -> ManualInsertTrace.Route.RELATIVE
             else -> ManualInsertTrace.Route.ORDINARY
         })
-        if (reviewedTap) {
+        fun beginReviewedTap() {
             reviewedState = "TAPPED"
             reviewedStage = "TAP"
             reviewedReason = "NONE"
@@ -6951,8 +7267,10 @@ class KoScribeService : AccessibilityService() {
             reviewedConfirmationSource = "NONE"
             reviewedReadAttempted = false
             reviewedLastWriter = null
+            focusedReceipt = null
             reviewedAttemptedDraftId = draftId
         }
+        if (reviewedTap) beginReviewedTap()
         if (automatic != null && (!originalCanWrite(automatic) ||
                 automatic.draftId != draftId ||
                 automatic.policy.phase != OriginalDestinationIntent.Phase.RETURNING)) {
@@ -6980,22 +7298,20 @@ class KoScribeService : AccessibilityService() {
                 else if (automatic == null) refuseFreshInsertion("BUBBLE_UNVERIFIED", receipt)
                 else finishOriginal(automatic, "AUTO_HOST_UNVERIFIED")
 
-        if (reviewedTap) {
-            val writer = reviewedWriterFor(reviewedPackage)
-                ?: return reviewedRefuse("REVIEWED_WRITER_MISSING", "CAPTURE", receipt)
+        fun captureReviewed(writer: RelativeEmptyInsert, binding: RelativeEmptyInsert.Binding? = null) {
             reviewedLastWriter = writer
-            if (!reviewedReady(writer.targetPackage))
+            if (!reviewedReady(writer))
                 return reviewedRefuse("REVIEWED_NOT_READY", "CAPTURE", receipt)
             if (ReviewedKarrotInsertMode.oneShot &&
                 (reviewedKarrotDispatchClaimed.get() ||
                     !ReviewedKarrotInsertMode.liveCampaignAvailable(this)))
                 return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "CAPTURE", receipt)
-            destinationCaptureCount++
+            if (binding == null) destinationCaptureCount++ // A focused tap already counted its binding.
             reviewedCaptures++
             reviewedStage = "INITIAL_READ"
             reviewedReadAttempted = true
             receipt?.stage(ManualInsertTrace.Stage.INITIAL)
-            val frame = writer.capture(result)
+            val frame = writer.capture(result, binding)
                 ?: run {
                     receipt?.observation("RELATIVE_CAPTURE_REFUSED")
                     return reviewedRefuse(writer.lastCaptureFailure, "INITIAL_READ", receipt)
@@ -7008,7 +7324,11 @@ class KoScribeService : AccessibilityService() {
                 manualReceipt = receipt, relative = frame, relativeWriter = writer, reviewed = true)
             freshDestination = transaction
             main.post { commitFreshDestination(transaction, result) }
-            return
+        }
+        if (reviewedTap) {
+            val writer = reviewedWriterFor(reviewedPackage)
+                ?: return reviewedRefuse("REVIEWED_WRITER_MISSING", "CAPTURE", receipt)
+            return captureReviewed(writer)
         }
 
         if (RelativeEmptyInsertMode.enabled) {
@@ -7035,7 +7355,16 @@ class KoScribeService : AccessibilityService() {
         val readStarted = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         receipt?.stage(ManualInsertTrace.Stage.INITIAL)
         val first = observeEditor(requiredStableField = automatic is StableOverlayAuto,
-            manualPrecommit = receipt != null)
+            manualPrecommit = receipt != null, focusedTap = focusedTap)
+        focusedTap?.binding?.let { binding ->
+            receipt?.focusedEmpty()
+            beginReviewedTap()
+            val writer = if (BuildConfig.FOCUSED_EMPTY_FIXTURE) relativeEmptyInsert
+                else newRelativeWriter(focusedTap.target, signature = false, focusedEmpty = true)
+            return captureReviewed(writer, binding)
+        }
+        if (BuildConfig.FOCUSED_EMPTY_FIXTURE)
+            return refuseFreshInsertion("EXPERIMENT_BLOCKED", receipt)
         receipt?.observation(manualObservationCode())
         val readFinished = if (stableAuto != null) SystemClock.uptimeMillis() else 0L
         if (automatic != null) {
@@ -7098,14 +7427,14 @@ class KoScribeService : AccessibilityService() {
         transaction.relative?.let { frame ->
             val writer = transaction.relativeWriter
                 ?: return finishUncertain(transaction, "RELATIVE_WRITER_MISSING")
-            val readyBeforeRead = !transaction.reviewed || reviewedReady(writer.targetPackage)
+            val readyBeforeRead = !transaction.reviewed || reviewedReady(writer)
             val hostBeforeRead = readyBeforeRead && (if (transaction.reviewed)
                 reviewedHost(transaction, result) else sameFreshHost(transaction))
             if (transaction.reviewed) reviewedStage = "FINAL_PRECOMMIT"
             val second = if (hostBeforeRead) writer.read(frame, 1, 1, precommit = true) else null
             if (transaction.reviewed && hostBeforeRead)
                 reviewedSecondRead = if (second == null) "REFUSED" else "SAMPLE_READY"
-            val readyAfterRead = !transaction.reviewed || reviewedReady(writer.targetPackage)
+            val readyAfterRead = !transaction.reviewed || reviewedReady(writer)
             val hostAfterRead = readyAfterRead && (if (transaction.reviewed)
                 reviewedHost(transaction, result) else sameFreshHost(transaction))
             val reserved = hostAfterRead && frame.proof.reserve(relativeEmptyEvidence.current(), second,
@@ -7207,7 +7536,7 @@ class KoScribeService : AccessibilityService() {
             return reviewedRefuse("LIVE_DISPATCH_CONSUMED", "DISPATCH", receipt)
         }
         if (transaction.reviewed && (transaction.relativeWriter == null ||
-                !reviewedReady(transaction.relativeWriter.targetPackage) ||
+                !reviewedReady(transaction.relativeWriter) ||
                 !reviewedHost(transaction, result) ||
                 transaction.relative?.let {
                     runCatching { transaction.relativeWriter.stable(it, site = "SERVICE_COMMIT_AFTER_CLAIM") }
@@ -7317,11 +7646,9 @@ class KoScribeService : AccessibilityService() {
             val readWitness = frame.proof.postReadWitness(SystemClock.uptimeMillis())
             val observed = writer.read(frame, frame.proof.result.length + 1, 1, precommit = false)
             if (freshDestination === transaction)
-                writer.recordPostRead(frame, frame.proof.result, observed)
-            val freshExactReviewed = transaction.reviewed && observed?.let { sample ->
-                sample.offset == -1 && sample.text == frame.proof.result &&
-                    sample.start == frame.proof.result.length && sample.end == sample.start
-            } == true
+                writer.recordPostRead(frame, observed)
+            val freshExactReviewed = transaction.reviewed &&
+                frame.proof.classifyPostRead(observed) == RelativeEmptyPolicy.PostRead.EXACT
             if (freshExactReviewed) {
                 // The read itself checked the captured target/session before and after its IPC.
                 // This local shape selects the fast path; only the live proof may confirm it.
@@ -7433,6 +7760,7 @@ class KoScribeService : AccessibilityService() {
         } else null
         endFreshProof(transaction)
         freshDestination = null
+        releaseFocusedWriter()
         resetFreshComposition()
         releaseOwnHostLease("INSERT_UNCERTAIN")
         commitConfirmation = "UNCERTAIN"
@@ -7655,6 +7983,8 @@ class KoScribeService : AccessibilityService() {
         receipt?.finish(ManualInsertTrace.Outcome.REFUSED, code)
         note("FRESH_INSERT_REFUSED_$code")
         status = when (code) {
+            "INPUT_NOT_STARTED", "NO_EDITOR_INFO", "NO_INPUT_CONNECTION" ->
+                "Tap the text box to bring up the keyboard, then tap Insert."
             "SELECTION_NOT_COLLAPSED", "SELECTION_CHANGED" ->
                 "Text is selected. Tap to place the cursor, then try Insert."
             "ACTIVE_COMPOSITION" ->
@@ -7918,10 +8248,14 @@ class KoScribeService : AccessibilityService() {
             ManualInsertTrace.mismatchCode(editorMismatchDetail) else observationCode.name
 
     private fun observeEditor(beforeCount: Int = 64, afterCount: Int = 64,
-        postCommit: Boolean = false, requiredPackage: String? = if (BuildConfig.STABLE_OVERLAY_AUTO)
-            StableFixtureField.PACKAGE else null, requiredStableField: Boolean = false,
+        postCommit: Boolean = false, requiredPackage: String? = when {
+            BuildConfig.MANUAL_COMPATIBILITY_FIXTURE -> RelativeEmptyInsertMode.PACKAGE
+            BuildConfig.STABLE_OVERLAY_AUTO -> StableFixtureField.PACKAGE
+            else -> null
+        }, requiredStableField: Boolean = false,
         expectedInstagram: InstagramExpected? = null,
-        manualPrecommit: Boolean = false, manualExpected: FreshDestination? = null): Observation? {
+        manualPrecommit: Boolean = false, manualExpected: FreshDestination? = null,
+        focusedTap: FocusedEmptyTap? = null): Observation? {
         if (startupExperiment == StartupExperiment.RESELECT) destinationCaptureCount++
         observationCode = ObservationCode.NOT_CHECKED
         editorMismatchDetail = "NONE"
@@ -7937,6 +8271,14 @@ class KoScribeService : AccessibilityService() {
             ?: return refuse(ObservationCode.NO_INPUT_METHOD)
         if (!method.currentInputStarted) return refuse(ObservationCode.INPUT_NOT_STARTED)
         val info = method.currentInputEditorInfo ?: return refuse(ObservationCode.NO_EDITOR_INFO)
+        if (BuildConfig.FOCUSED_EMPTY_FIXTURE && (focusedTap == null || !replayFixtureSigned()))
+            return mismatch("FIXTURE_SIGNATURE")
+        if (focusedTap != null && (!manualPrecommit || postCommit || manualExpected != null ||
+                focusedTap.target != info.packageName))
+            return mismatch("MANUAL_TARGET_BEFORE_READ")
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+            (requiredPackage != RelativeEmptyInsertMode.PACKAGE || !replayFixtureSigned()))
+            return mismatch("FIXTURE_SIGNATURE")
         if (BuildConfig.STABLE_OVERLAY_AUTO && packageManager.checkSignatures(packageName,
                 StableFixtureField.PACKAGE) != android.content.pm.PackageManager.SIGNATURE_MATCH)
             return mismatch("FIXTURE_SIGNATURE")
@@ -7976,6 +8318,27 @@ class KoScribeService : AccessibilityService() {
         val focusFocused = focus.isFocused
         val focusEditable = focus.isEditable
         val focusPackageMatches = focus.packageName?.toString() == info.packageName
+        if (focusedTap != null && focus.inputType == InputType.TYPE_NULL) {
+            // Pin this exact node before leaving the ordinary route. No failed text read
+            // can reach this branch, and capture will recheck the binding before its first read.
+            if (!focusPackageMatches || focus.windowId != focusedWindow.id ||
+                !FocusedEmptyPolicy.matches(focus.inputType, focusFocused, focus.isVisibleToUser,
+                    focus.isEnabled, focus.isPassword) ||
+                !KarrotEmptyReadPolicy.permitsPreReadSelection(focus.textSelectionStart, focus.textSelectionEnd) ||
+                !method.currentInputStarted || method.generation != observedGeneration ||
+                method.currentInputEditorInfo !== info || info.packageName != focusedTap.target ||
+                info.fieldId != observedFieldId || info.inputType != observedInputType)
+                return mismatch("MANUAL_TARGET_BEFORE_READ")
+            val nodeClass = focus.className?.toString()?.takeIf { it.isNotBlank() }
+                ?: return refuse(ObservationCode.NODE_CLASS_UNKNOWN)
+            focusedTap.binding = RelativeEmptyInsert.Binding(
+                RelativeEmptyInsert.Input(observedGeneration, info, connection), root, focus,
+                focusedWindow.id, observedFieldId, observedInputType,
+                if (Build.VERSION.SDK_INT >= 36) info.autofillId else null,
+                nodeClass, focus.viewIdResourceName, focus.uniqueId)
+            return null
+        }
+        if (BuildConfig.FOCUSED_EMPTY_FIXTURE) return mismatch("MANUAL_TARGET_BEFORE_READ")
         if (!focusFocused || !focusEditable || !focusPackageMatches)
             return mismatch("FOCUS", "_FOCUSED_${focusFocused.b()}" +
                 "_EDITABLE_${focusEditable.b()}" +
@@ -8230,6 +8593,7 @@ class KoScribeService : AccessibilityService() {
     }
 
     private fun copyRecovery() {
+        if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE || BuildConfig.FOCUSED_EMPTY_FIXTURE) return
         if (InstagramReviewNoWriteMode.enabled) return
         if (RelativeEmptyReplayMode.enabled) return
         if (ReviewSurfaceProbeMode.block()) return
@@ -8591,15 +8955,24 @@ class KoScribeService : AccessibilityService() {
         idleBubbleGeometry = null
         bubble = null
         bubbleParams = null
-        if (unboundArm() && (!idleBubbleVisible ||
-                (unboundDraft.current()?.phase == UnboundDraftState.Phase.REVIEW &&
-                    instagramPreviewOwner == null) ||
-                unboundDraft.current()?.phase == UnboundDraftState.Phase.TRANSLATING)) {
+        val previewOwner = draftReviewOwner as? SpeechPreview
+        val currentDraft = unboundDraft.current()
+        val previewDraft = previewOwner?.activeDraft(currentDraft, draftReviewOwner, allowTranslating = true)
+        if (unboundArm() && (!idleBubbleVisible || (previewDraft == null &&
+                (currentDraft?.phase == UnboundDraftState.Phase.REVIEW ||
+                    currentDraft?.phase == UnboundDraftState.Phase.TRANSLATING)))) {
             idleRenderOutcome = IdleRenderOutcome.HIDDEN_BY_POLICY_OR_REVIEW
             return
         }
         val frame = if (unboundArm()) bubbleFrame() else null
         val available = frame?.area
+        // Keep space for a readable transcript above the two fixed action rows.
+        if (BuildConfig.MANUAL_COMPATIBILITY && previewDraft?.phase == UnboundDraftState.Phase.REVIEW &&
+            available != null && (available.right - available.left < dp(200) ||
+                available.bottom - available.top < dp(192))) {
+            idleRenderOutcome = IdleRenderOutcome.AREA_TOO_SMALL
+            return
+        }
         if (available != null && (available.right - available.left < dp(56) ||
                 available.bottom - available.top < dp(48))) {
             idleRenderOutcome = IdleRenderOutcome.AREA_TOO_SMALL
@@ -8618,13 +8991,6 @@ class KoScribeService : AccessibilityService() {
                 elevation = dp(8).toFloat()
             }
         }
-        val previewOwner = instagramPreviewOwner
-        val previewDraft = if (previewOwner != null)
-            unboundDraft.current()?.takeIf {
-                it.id == instagramPreviewDraftId && it.phase == UnboundDraftState.Phase.REVIEW &&
-                    it.mode == OutputMode.ENGLISH && it.source == UnboundDraftState.Source.SPEECH &&
-                    draftReviewOwner === previewOwner
-            } else null
         val resultDraft = if (expanded && startupExperiment == StartupExperiment.REVIEW)
             unboundDraft.current()?.takeIf {
                 it.phase == UnboundDraftState.Phase.READY ||
@@ -8647,43 +9013,68 @@ class KoScribeService : AccessibilityService() {
         val manualResult = resultDraft?.let(::manualKoreanResult) == true
         val englishTrialResult = ReviewedKarrotInsertMode.englishOnly &&
             resultDraft?.mode == OutputMode.ENGLISH
-        val instagramPreviewResult = resultDraft?.id == instagramPreviewDraftId &&
+        val englishPreviewResult = resultDraft?.id == englishPreviewResultId &&
             resultDraft?.mode == OutputMode.ENGLISH
         val pinManualControls = manualResult && available != null &&
             available.bottom - available.top >= dp(235)
         var resultDragHandle: Button? = null
         if (previewDraft != null && previewOwner != null) {
+            val english = previewDraft.mode == OutputMode.ENGLISH
             holder.addView(TextView(this).apply {
-                text = "ENGLISH PREVIEW"
+                text = when {
+                    BuildConfig.MANUAL_COMPATIBILITY_FIXTURE -> "FIXED SAMPLE · ${previewDraft.mode.label}"
+                    english -> "ENGLISH PREVIEW"
+                    else -> "ENGLISH PREVIEW · ${previewDraft.mode.label}"
+                }
                 textSize = 11f
                 setTextColor(0xFF2E7569.toInt())
                 setTypeface(null, android.graphics.Typeface.BOLD)
             }, LinearLayout.LayoutParams(-1, dp(24)))
-            holder.addView(android.widget.ScrollView(this).apply {
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 isSaveEnabled = false
-                addView(TextView(this@KoScribeService).apply {
-                    id = R.id.instagram_preview_text
-                    text = previewDraft.english
-                    textSize = 16f
-                    setTextColor(0xFF183F31.toInt())
+            }
+            previewOwner.error?.let { message ->
+                content.addView(TextView(this).apply {
+                    id = R.id.speech_preview_feedback
+                    text = message
+                    textSize = 14f
+                    setTextColor(0xFF9B2635.toInt())
+                    setPadding(0, 0, 0, dp(8))
                     isSaveEnabled = false
                 })
+            }
+            content.addView(TextView(this).apply {
+                id = R.id.instagram_preview_text
+                text = previewDraft.english
+                textSize = 16f
+                setTextColor(0xFF183F31.toInt())
+                isSaveEnabled = false
+            })
+            holder.addView(android.widget.ScrollView(this).apply {
+                isSaveEnabled = false
+                addView(content)
             }, LinearLayout.LayoutParams(-1, 0, 1f))
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(bubbleButton("Confirm English", 0xFF2E7569.toInt(), Color.WHITE, size = 12f) {
-                confirmInstagramPreview(previewDraft.id, previewOwner, holder)
+            actions.addView(bubbleButton(if (english) "Confirm English" else "Translate",
+                0xFF2E7569.toInt(), Color.WHITE, size = 12f) {
+                confirmSpeechPreview(previewOwner, holder)
             }.apply { id = R.id.instagram_preview_confirm },
                 LinearLayout.LayoutParams(0, dp(48), 1.5f).apply { rightMargin = dp(4) })
-            actions.addView(bubbleButton("Edit English", 0xFFE9F4ED.toInt(), 0xFF245D55.toInt(), size = 12f) {
-                openInstagramPreviewEditor(previewDraft.id, previewOwner, holder)
-            }.apply { id = R.id.instagram_preview_edit },
-                LinearLayout.LayoutParams(0, dp(48), 1f))
+            if (!BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+                actions.addView(bubbleButton("Edit English", 0xFFE9F4ED.toInt(), 0xFF245D55.toInt(), size = 12f) {
+                    if (currentSpeechPreview(previewOwner, holder))
+                        handoffPreviewToActivity(previewOwner, "EDIT_REQUESTED")
+                }.apply { id = R.id.instagram_preview_edit },
+                    LinearLayout.LayoutParams(0, dp(48), 1f))
+            }
             holder.addView(actions, LinearLayout.LayoutParams(-1, dp(48)))
             holder.addView(bubbleButton("Cancel", Color.WHITE, 0xFF5C6C66.toInt(),
                 0xFFDCE6DF.toInt(), 12f) {
-                if (currentInstagramPreview(previewDraft.id, previewOwner, holder))
+                if (currentSpeechPreview(previewOwner, holder, allowTranslating = true))
                     endDraft(previewDraft.id, "USER_CANCELLED")
             }.apply { id = R.id.instagram_preview_cancel }, LinearLayout.LayoutParams(-1, dp(48)))
+            if (previewDraft.phase == UnboundDraftState.Phase.TRANSLATING) setPreviewTranslating(holder)
         } else if (resultDraft != null) {
             val resultControls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             fun currentHost() = bubble === holder && holder.isShown && holder.isEnabled && resultEdit == null
@@ -8698,7 +9089,8 @@ class KoScribeService : AccessibilityService() {
             }
             resultDragHandle = dragHandle
             dragRow.addView(dragHandle, LinearLayout.LayoutParams(dp(104), dp(48)))
-            if (manualResult && resultDraft.phase == UnboundDraftState.Phase.READY &&
+            if (!BuildConfig.MANUAL_COMPATIBILITY_FIXTURE &&
+                manualResult && resultDraft.phase == UnboundDraftState.Phase.READY &&
                 reviewedAttemptedDraftId != resultDraft.id)
                 dragRow.addView(bubbleButton(getString(R.string.result_edit), 0xFFE9F4ED.toInt(), 0xFF245D55.toInt()) {
                     if (currentPanel()) openResultEditor(resultDraft, holder)
@@ -8707,7 +9099,7 @@ class KoScribeService : AccessibilityService() {
             resultControls.addView(dragRow, LinearLayout.LayoutParams(-1, dp(48)))
             val body = if (manualResult) LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 else resultControls
-            if (manualResult || englishTrialResult || instagramPreviewResult) body.addView(TextView(this).apply {
+            if (manualResult || englishTrialResult || englishPreviewResult) body.addView(TextView(this).apply {
                 id = R.id.ready_result_text
                 text = resultDraft.result
                 textSize = 16f
@@ -8776,6 +9168,7 @@ class KoScribeService : AccessibilityService() {
                     copyDraft(resultDraft.id)
             }.apply {
                 id = R.id.ready_copy
+                if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) isEnabled = false
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
             secondaryRow.addView(bubbleButton("Cancel", Color.WHITE,
                 0xFF5C6C66.toInt(), 0xFFDCE6DF.toInt(), 12f) {
@@ -8840,9 +9233,13 @@ class KoScribeService : AccessibilityService() {
             val modeRow = if (unboundArm())
                 LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 else null
-            for (mode in if (ReviewedKarrotInsertMode.englishOnly ||
-                    (BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT))
-                    listOf(OutputMode.ENGLISH) else OutputMode.entries) {
+            val modes = when {
+                BuildConfig.MANUAL_COMPATIBILITY_FIXTURE -> listOf(OutputMode.POLITE)
+                ReviewedKarrotInsertMode.englishOnly ||
+                    (BuildConfig.SPEECH_INPUT && !BuildConfig.TRANSLATION_INPUT) -> listOf(OutputMode.ENGLISH)
+                else -> OutputMode.entries
+            }
+            for (mode in modes) {
                 val button = bubbleButton(mode.label, 0xFFE9F4ED.toInt(),
                     0xFF245D55.toInt(), 0xFFD0E5D7.toInt(), 16f) { startMode(mode) }
                 if (modeRow != null)

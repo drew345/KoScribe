@@ -4,15 +4,31 @@ Personal Android dictation app: speak English and insert natural Korean or
 spoken English into the intended text field, while continuing to use
 Microsoft SwiftKey.
 
-**Current tested daily build.** The signed A35 APK from combined app source
+**December 12 compatibility build.** With SwiftKey visible, the floating
+panel can now show the English transcript in all three modes. Choose
+**Translate** for Korean, **Confirm English** for EN, or **Edit English**
+to open the full editor. Review the result and tap **Insert** once.
+If the keyboard closed, tap the intended text box first. If KoScribe
+cannot confirm an attempted write, check the field before pasting anything.
+**Verified on the A35.** Start in an empty Google Messages field, a blank
+Gmail body or a new ChatGPT prompt. Tap the field to show SwiftKey, then
+open Ko. After translating, go straight to **Insert**. Andrew confirmed
+one Korean result in each app without tapping the field again.
+
+The review panel expires after three minutes. In apps that provide limited
+field information, try a fresh, empty composer. For an existing draft or
+signature, use **Copy & close** and paste at the intended cursor if Insert
+refuses before writing.
+See [current build flags and test results](PROGRESS.md#december-12-manual-insert-compatibility).
+
+**November 29 restore build.** The signed A35 APK from combined app source
 checkpoint `5a66e51` plus the Korean Ear Test overlay matched SHA-256
 `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`.
 It keeps 요, 반말 and EN, explicit manual Insert, Copy & close, and automatic
-Insert off. On this installed APK, spoken EN appeared once after one confirmed
+Insert off. On that APK, spoken EN appeared once after one confirmed
 write in an unsent Instagram comment and once in a fresh unsent ChatGPT chat.
 Local `main` includes the combined daily source at `5f7e543`. It built
-successfully and all 245 unit tests passed. The November 30 handoff details
-and daily build flags are in [PROGRESS.md](PROGRESS.md).
+successfully and all 245 unit tests passed at that checkpoint.
 
 **Daily workflow.** With SwiftKey showing in the intended field, open Ko,
 choose 요, 반말 or EN, dictate, then tap Stop and confirm the English. Translate

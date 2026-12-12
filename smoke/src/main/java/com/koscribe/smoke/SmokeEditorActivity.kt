@@ -36,6 +36,12 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/** Optional public node shape for the signed, initially empty pair of real text editors. */
+internal enum class FocusedEmptyVariant(val editable: Boolean, val offset: Int) {
+    RELATIVE(false, -1), ABSOLUTE(false, 0),
+    EDITABLE_RELATIVE(true, -1), EDITABLE_ABSOLUTE(true, 0)
+}
+
 /** One standard editor containing only synthetic fixture text; no send action. */
 class SmokeEditorActivity : Activity() {
     companion object {
@@ -48,6 +54,7 @@ class SmokeEditorActivity : Activity() {
         const val EXTRA_MANUAL_RECHECK_FIXTURE = "com.koscribe.smoke.MANUAL_RECHECK_FIXTURE"
         const val EXTRA_RELATIVE_READ_FIXTURE = "com.koscribe.smoke.RELATIVE_READ_FIXTURE"
         const val EXTRA_RELATIVE_INSERT_FIXTURE = "com.koscribe.smoke.RELATIVE_INSERT_FIXTURE"
+        const val EXTRA_FOCUSED_EMPTY = "com.koscribe.smoke.FOCUSED_EMPTY"
         const val EXTRA_RELATIVE_ACK_WITHOUT_CHANGE = "com.koscribe.smoke.RELATIVE_ACK_WITHOUT_CHANGE"
         const val EXTRA_RELATIVE_HIDDEN_SUFFIX = "com.koscribe.smoke.RELATIVE_HIDDEN_SUFFIX"
         const val EXTRA_RELATIVE_POSTCOMMIT_CLASS_DRIFT =
@@ -224,6 +231,8 @@ class SmokeEditorActivity : Activity() {
     fun stableAutoAlternateEditor(): EditText? = findViewById(R.id.stable_auto_alternate_editor)
     fun manualResultTargetEditor(): EditText? = findViewById(R.id.local_result_target_editor)
     fun relativeReadEditor(): EditText? = findViewById(R.id.local_relative_read_editor)
+    internal fun focusedEmptyOriginVerified(): Boolean =
+        (relativeReadEditor() as? RelativeReadEditor)?.focusedEmptyOrigin == true
     fun relativeNodePairAlternateEditor(): EditText? =
         findViewById(R.id.local_relative_node_pair_alternate_editor)
     /** One fixed setup edit before the original field is focused or Insert is attempted. */
@@ -793,6 +802,13 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
     val acknowledgeWithoutChange: Boolean, val hiddenSelectedSuffix: Boolean,
     val postcommitClassDrift: Boolean, val nodePairMode: String,
     private val nodePairAlternate: Boolean) : EditText(context) {
+    private val focusedEmpty = if (nodePairMode in setOf("PRECOMMIT_STABLE", "PRECOMMIT_SWITCH",
+            "POSTREAD_STABLE", "POSTREAD_SWITCH"))
+        (context as SmokeEditorActivity).intent.getStringExtra(SmokeEditorActivity.EXTRA_FOCUSED_EMPTY)
+            ?.let { FocusedEmptyVariant.valueOf(it) }
+        else null
+    @Volatile var focusedEmptyOrigin = false
+        private set
     private val postreadExpectedText: String
         get() = (context as SmokeEditorActivity).relativeNodePairExpectedText()
     @Volatile private var nodePairVirtualId = 1
@@ -901,7 +917,7 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                     SmokeEditorActivity.current.get() === owner &&
                     owner.relativeReadEditor() === this && sample != null &&
                     sample.text.toString() == expected &&
-                    sample.offset == -1 &&
+                    sample.offset == (focusedEmpty?.offset ?: -1) &&
                     sample.selectionStart == expected.length &&
                     sample.selectionEnd == sample.selectionStart &&
                     text.toString() == expected &&
@@ -993,6 +1009,7 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
             precommitSampleMatchedOriginal = owner != null &&
                 SmokeEditorActivity.current.get() === owner &&
                 owner.relativeReadEditor() === this && sample != null &&
+                sample.offset == (focusedEmpty?.offset ?: -1) &&
                 sample.text.isEmpty() && sample.selectionStart == 0 &&
                 sample.selectionEnd == 0 && text.isEmpty() &&
                 selectionStart == 0 && selectionEnd == 0 && isFocused &&
@@ -1109,10 +1126,9 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
         it.className = "android.widget.EditText"
         it.text = text
         it.isFocusable = true
-        // Match the measured masked Karrot node while provider.findFocus still
-        // returns this virtual source for the real input-focused EditText.
-        it.isFocused = false
-        it.isEditable = false
+        // Legacy masked nodes hide both flags. The focused variant reflects actual input focus.
+        it.isFocused = focusedEmpty != null && this@RelativeReadEditor.isFocused
+        it.isEditable = focusedEmpty?.editable ?: false
         it.isEnabled = isEnabled
         it.isVisibleToUser = isShown
         it.inputType = InputType.TYPE_NULL
@@ -1380,6 +1396,12 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val delegate = super.onCreateInputConnection(outAttrs) ?: return null
+        if (focusedEmpty != null && !nodePairAlternate && commitCallCount == 0) {
+            // Observe the real connection independently of the virtual accessibility metadata.
+            focusedEmptyOrigin = outAttrs.initialSelStart == 0 && outAttrs.initialSelEnd == 0 &&
+                (outAttrs.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+                (outAttrs.inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_NORMAL
+        }
         val batch = BatchCounters()
         var connectionId = 0
         if (observeCommits) synchronized(diagnosticLock) {
@@ -1430,8 +1452,14 @@ private class RelativeReadEditor(context: Context, val observeCommits: Boolean,
                 val before = getTextBeforeCursor(beforeLength, flags) ?: return null
                 val after = getTextAfterCursor(afterLength, flags) ?: return null
                 val selected = getSelectedText(flags) ?: ""
+                // The paired tests request the whole empty field and then the whole fixed
+                // result. Only those styled reads simulate the requested absolute origin.
+                val offset = if (focusedEmpty != null && afterLength == 1 &&
+                    (beforeLength == 1 || beforeLength == postreadExpectedText.length + 1) &&
+                    flags and InputConnection.GET_TEXT_WITH_STYLES != 0 &&
+                    before.length == this@RelativeReadEditor.selectionStart) focusedEmpty.offset else -1
                 val sample = SurroundingText(TextUtils.concat(before, selected, after), before.length,
-                    before.length + selected.length, -1)
+                    before.length + selected.length, offset)
                 if (!observePrecommitStyledRead(sample, beforeLength, afterLength, flags))
                     return null
                 if (!observePostread(sample, beforeLength, afterLength, flags, connectionId))

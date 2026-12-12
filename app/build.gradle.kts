@@ -77,11 +77,11 @@ require(karrotReadOnlyDecision in setOf("true", "false")) {
 }
 val readOnlyDecisionTarget = providers.gradleProperty("koscribeReadOnlyDecisionTarget")
     .orElse("KARROT").get()
-require(readOnlyDecisionTarget in setOf("KARROT", "CHATGPT")) {
-    "koscribeReadOnlyDecisionTarget must be KARROT or CHATGPT"
+require(readOnlyDecisionTarget in setOf("KARROT", "CHATGPT", "GMAIL")) {
+    "koscribeReadOnlyDecisionTarget must be KARROT, CHATGPT, or GMAIL"
 }
-require(readOnlyDecisionTarget != "CHATGPT" || karrotReadOnlyDecision == "true") {
-    "ChatGPT read-only target requires the isolated read-only decision arm"
+require(readOnlyDecisionTarget == "KARROT" || karrotReadOnlyDecision == "true") {
+    "ChatGPT and Gmail read-only targets require the isolated read-only decision arm"
 }
 val karrotManualTrial = providers.gradleProperty("koscribeKarrotManualTrial").orElse("false").get()
 require(karrotManualTrial in setOf("true", "false")) {
@@ -95,6 +95,15 @@ val instagramEnglishPreview = providers.gradleProperty("koscribeInstagramEnglish
 require(instagramEnglishPreview in setOf("true", "false")) {
     "koscribeInstagramEnglishPreview must be true or false"
 }
+val manualCompatibility = providers.gradleProperty("koscribeManualCompatibility").orElse("false").get()
+require(manualCompatibility in setOf("true", "false")) {
+    "koscribeManualCompatibility must be true or false"
+}
+val manualCompatibilityFixture = providers.gradleProperty("koscribeManualCompatibilityFixture")
+    .orElse("false").get()
+require(manualCompatibilityFixture in setOf("true", "false")) {
+    "koscribeManualCompatibilityFixture must be true or false"
+}
 val quietDailyReview = startupExperimentArm == "REVIEW" && speechInput == "true" &&
     translationInput == "true" && reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
     relativeEmptyInsert == "false" && relativeEmptyReplay == "false" &&
@@ -107,6 +116,13 @@ val karrotReviewedInsert = providers.gradleProperty("koscribeKarrotReviewedInser
     .orElse(if (quietDailyReview) "DAILY_BOTH" else "OFF").get()
 require(karrotReviewedInsert in setOf("OFF", "FIXTURE", "KARROT", "DAILY", "DAILY_BOTH", "EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH")) {
     "koscribeKarrotReviewedInsert must be OFF, FIXTURE, KARROT, DAILY, DAILY_BOTH, EN_FIXTURE, CHATGPT_EN, or CHATGPT_SPEECH"
+}
+val focusedEmptyFixture = providers.gradleProperty("koscribeFocusedEmptyFixture").orElse("false").get()
+require(focusedEmptyFixture in setOf("true", "false")) {
+    "koscribeFocusedEmptyFixture must be true or false"
+}
+require(focusedEmptyFixture != "true" || karrotReviewedInsert == "FIXTURE") {
+    "Focused empty editor checks require the signed, API-free reviewed FIXTURE"
 }
 require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
@@ -126,6 +142,22 @@ require(karrotReviewedInsert == "OFF" || (startupExperimentArm == "REVIEW" &&
 require(instagramEnglishPreview != "true" ||
     (quietDailyReview && karrotReviewedInsert == "DAILY_BOTH")) {
     "Instagram English preview requires the secure daily REVIEW speech, translation, and DAILY_BOTH writer configuration"
+}
+require(manualCompatibility != "true" ||
+    (quietDailyReview && karrotReviewedInsert == "DAILY_BOTH" &&
+        instagramEnglishPreview == "true")) {
+    "Manual compatibility requires secure daily REVIEW, speech, translation, DAILY_BOTH, and Instagram English preview"
+}
+require(manualCompatibilityFixture != "true" ||
+    (startupExperimentArm == "REVIEW" && reviewSurfaceProbe == "OFF" &&
+        stableOverlayAuto == "false" && relativeEmptyInsert == "false" &&
+        relativeEmptyReplay == "false" && relativeEmptyCompare == "false" &&
+        karrotReadOnlyDecision == "false" && karrotManualTrial == "false" &&
+        instagramReviewNoWrite == "false" && instagramEnglishPreview == "false" &&
+        manualCompatibility == "false" && karrotReviewedInsert == "OFF" &&
+        listOf(visualTest, speechInput, translationInput, autoInsert, karrotServiceProbe,
+            karrotEmptyConnectionProbe, karrotNoReadProbe).all { it == "false" })) {
+    "Manual compatibility fixture requires API-free secure REVIEW with writers, probes, and other experiments off"
 }
 require(instagramReviewNoWrite != "true" || (startupExperimentArm == "REVIEW" &&
     reviewSurfaceProbe == "OFF" && stableOverlayAuto == "false" &&
@@ -214,7 +246,12 @@ android {
             buildConfigField("String", "READ_ONLY_DECISION_TARGET", "\"$readOnlyDecisionTarget\"")
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", karrotManualTrial)
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", instagramReviewNoWrite)
-            buildConfigField("boolean", "INSTAGRAM_ENGLISH_PREVIEW", instagramEnglishPreview)
+            buildConfigField("boolean", "INSTAGRAM_ENGLISH_PREVIEW",
+                if (manualCompatibilityFixture == "true") "true" else instagramEnglishPreview)
+            buildConfigField("boolean", "MANUAL_COMPATIBILITY",
+                if (manualCompatibilityFixture == "true") "true" else manualCompatibility)
+            buildConfigField("boolean", "MANUAL_COMPATIBILITY_FIXTURE", manualCompatibilityFixture)
+            buildConfigField("boolean", "FOCUSED_EMPTY_FIXTURE", focusedEmptyFixture)
         }
         getByName("release") {
             buildConfigField("String", "STARTUP_EXPERIMENT_ARM", "\"OFF\"")
@@ -236,6 +273,9 @@ android {
             buildConfigField("boolean", "KARROT_MANUAL_TRIAL", "false")
             buildConfigField("boolean", "INSTAGRAM_REVIEW_NO_WRITE", "false")
             buildConfigField("boolean", "INSTAGRAM_ENGLISH_PREVIEW", "false")
+            buildConfigField("boolean", "MANUAL_COMPATIBILITY", "false")
+            buildConfigField("boolean", "MANUAL_COMPATIBILITY_FIXTURE", "false")
+            buildConfigField("boolean", "FOCUSED_EMPTY_FIXTURE", "false")
         }
     }
 

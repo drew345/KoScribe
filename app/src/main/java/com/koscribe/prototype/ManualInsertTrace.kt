@@ -19,7 +19,7 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
         }
     }
     enum class Stage { ENTRY, INITIAL, FINAL_PRECOMMIT, COMMIT, POSTCOMMIT }
-    enum class Route { UNRESOLVED, ORDINARY, RELATIVE, REVIEWED }
+    enum class Route { UNRESOLVED, ORDINARY, RELATIVE, REVIEWED, FOCUSED_EMPTY }
     enum class Commit { NO, REQUESTED }
     enum class Outcome { ACTIVE, REFUSED, CANCELLED, CONFIRMED, UNCERTAIN }
 
@@ -31,10 +31,12 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
         val final: String,
         val first: String,
         val commit: Commit,
-        val outcome: Outcome
+        val outcome: Outcome,
+        val contentDeferred: Boolean
     ) {
         fun code(): String = "MANUAL_INSERT_V1 A$number ROUTE=${route.name} STAGE=${stage.name} " +
-            "INITIAL=$initial FINAL=$final FIRST=$first COMMIT=${commit.name} OUTCOME=${outcome.name}"
+            "INITIAL=$initial FINAL=$final FIRST=$first COMMIT=${commit.name} OUTCOME=${outcome.name}" +
+            if (contentDeferred) " CONTENT=DEFERRED" else ""
     }
 
     inner class Attempt internal constructor(val number: Int) {
@@ -45,9 +47,17 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
         private var first = "NONE"
         private var commit = Commit.NO
         private var outcome = Outcome.ACTIVE
+        private var contentDeferred = false
 
         fun route(next: Route) = synchronized(this@ManualInsertTrace) {
             if (outcome == Outcome.ACTIVE && route == Route.UNRESOLVED) route = next
+        }
+
+        /** The first focused node selects the empty-field path before any content observation. */
+        fun focusedEmpty() = synchronized(this@ManualInsertTrace) {
+            if (outcome == Outcome.ACTIVE && route == Route.ORDINARY && stage == Stage.INITIAL &&
+                initial == "NOT_RUN" && first == "NONE" && commit == Commit.NO)
+                route = Route.FOCUSED_EMPTY
         }
 
         fun stage(next: Stage) = synchronized(this@ManualInsertTrace) {
@@ -64,6 +74,11 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
 
         fun failure(code: String) = synchronized(this@ManualInsertTrace) {
             if (outcome == Outcome.ACTIVE) failLocked(safeCode(code))
+        }
+
+        fun deferredContentChange() = synchronized(this@ManualInsertTrace) {
+            if (outcome == Outcome.ACTIVE && (route == Route.ORDINARY || route == Route.FOCUSED_EMPTY) &&
+                first == "NONE" && commit == Commit.NO) contentDeferred = true
         }
 
         private fun failLocked(code: String) {
@@ -91,7 +106,7 @@ internal class ManualInsertTrace(private val limit: Int = 8) {
         }
 
         private fun snapshotLocked() = Snapshot(number, route, stage, initial, final, first,
-            commit, outcome)
+            commit, outcome, contentDeferred)
         fun snapshot(): Snapshot = synchronized(this@ManualInsertTrace) { snapshotLocked() }
     }
 

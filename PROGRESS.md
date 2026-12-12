@@ -1,22 +1,85 @@
 # Current progress
 
-Updated: 2026-11-29 (Asia/Seoul).
+Updated: 2026-12-12 (Asia/Seoul).
+
+## December 12 manual Insert compatibility
+
+**Result.** On the installed build Andrew confirmed one spoken 요 Insert
+each in Google Messages, a new blank Gmail body and a fresh ChatGPT chat.
+All three went straight from Translate to Insert with no second field tap.
+The panel closed each time. KoScribe confirmed three writes in three
+attempts. All tests stayed unsent. The December 12 test permissions are
+consumed. Existing email drafts, signatures and return from explicit
+editing need separate evidence.
+
+Andrew prioritized Korean dictation in Google Messages, followed by Gmail
+and ChatGPT. He identified the final three taps on the November build as
+Messages. The A35 reported
+`INPUT_NOT_STARTED` at each tap and zero writes for that draft. The earlier
+three editor-type refusals cannot be attributed to an app. See the
+[phone record](docs/DEVICE_TESTS.md#december-12--manual-insert-across-editors).
+
+The current signed build installed on the A35 is
+`app/build/manual-compatibility-20261212/focus-at-translate.apk` with verified SHA-256
+`0F0156CD85D620AB06ABFD8EEBEF95EF289F8D3DBE5E55162CC5F33BDCC3F7C6`.
+SwiftKey, microphone permission, the original app identity and Ear Test grant
+were preserved. The original signed helper was restored. Build this configuration with
+
+```powershell
+.\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true -PkoscribeAutoInsert=false -PkoscribeKarrotReviewedInsert=DAILY_BOTH -PkoscribeInstagramEnglishPreview=true -PkoscribeManualCompatibility=true
+```
+
+On eligible SwiftKey inputs, English review and Korean translation
+stay in the floating panel unless the user chooses **Edit English**. Ordinary
+manual Insert can continue past generic window updates to the final field,
+text and cursor checks. The reviewed ChatGPT empty-field writer now also
+accepts translated speech in 요 and 반말. Explicit Insert, Copy & close,
+terminal uncertainty and automatic Insert off remain in effect. On Android 17,
+a verified text session with a focused, untyped node now uses the same
+empty-field rule across apps outside the existing Karrot and ChatGPT
+routes. It requires an untouched input with a separate zero cursor and two
+matching empty reads. A change of offset, target or cursor blocks the write.
+
+The earlier Messages-tested build is available for in-place restore at
+`app/build/manual-compatibility-20261212/candidate.apk`, SHA-256
+`41E6E7DAC78C44E7806D8C3B3667EA319168196A3CC54CD697DB4732771D2948`.
+
+The installed update reuses the Insert tap's binding directly, removing
+two repeated lookups before the first guarded read. At Translate a single
+focus query gives an editor time to update. Its result is discarded.
+Only Insert binds the destination. Andrew chose this rule across matching
+apps. Keep precommit checks, no Send and no retry after an uncertain write.
+
+**Verification.** All 271 host tests passed for the two test configurations,
+the current daily flags and default settings. Lint reported 0 errors and
+60 warnings. Release compiled with the new flags off. The
+[signed floating editor](docs/INSTRUMENTATION.md#manual-compatibility-with-floating-korean-review)
+confirmed a middle-cursor insertion with the surrounding text preserved.
+The six final [focused editor checks](docs/INSTRUMENTATION.md#focused-empty-fields-with-a-missing-node-input-type)
+covered two cursor formats. Stable writes confirmed once, switches before
+dispatch wrote nothing and switches during confirmation stayed uncertain
+without retry. See the [phone record](docs/DEVICE_TESTS.md#december-12--manual-insert-across-editors)
+for each earlier failure and the signed observer runs.
+
+The previous Gmail-tested build is
+`app/build/manual-compatibility-20261212/focused-empty-daily.apk` with SHA-256
+`69E33C8C8FB9B61565670BDD9A8D4C6F8C67EF7F8825328F4690B1B813CC4A28`.
 
 ## Current tested combined baseline and local handoff
 
-The A35 carries the signed APK built from `5a66e51` with the Korean Ear Test handoff. Its verified SHA-256 is `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`. It offers 요, 반말 and EN, manual Insert and Copy & close. Automatic Insert is off. SwiftKey and the Ear Test read grant are active.
+The November 29 restore APK was built from `5a66e51` with the Korean Ear Test handoff. Its verified SHA-256 is `1EA048F0D278A9E8BAF2553BCFED20CA635151832EBFFB5C5C300568DA386F78`. It offers 요, 반말 and EN, manual Insert and Copy & close. Automatic Insert is off. SwiftKey and the Ear Test read grant were active on December 12 before testing.
 
 On this APK, Andrew confirmed that his spoken English appeared once in an Instagram comment with SwiftKey visible and no second field tap. It also appeared once in a fresh ChatGPT chat. Both drafts stayed unsent, and the app recorded one confirmed write in each. The corrected source passed independent review and 241 host tests before installation. [Device receipts](docs/DEVICE_TESTS.md#combined-candidate-with-instagram-english-preview).
 
-Local `main` integrated the daily source and Ear Test changes at `5f7e543`. The runtime and build files match the source used to package the phone APK. A fresh build succeeded and all 245 unit tests passed. The rebuilt APK has a different SHA-256. The A35 still runs the tested APK identified above.
+Local `main` integrated the November 29 daily source and Ear Test changes at `5f7e543`. A fresh build succeeded and all 245 unit tests passed. The original restore is `app/build/daily-instagram-chatgpt-20261129/koscribe-daily-instagram-chatgpt-corrected.apk`.
 
-Use the original signing key and these Gradle flags to build the daily configuration.
+Use the original signing key and these Gradle flags for the November 29 configuration.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeSpeech=true -PkoscribeTranslation=true -PkoscribeAutoInsert=false -PkoscribeKarrotReviewedInsert=DAILY_BOTH -PkoscribeInstagramEnglishPreview=true
 ```
 
-Use `main` for the daily build and routine sync. After the November 29 cleanup, it is the only branch locally and on GitHub, with one local checkout. GitHub's `main` is at `5059245`. Andrew plans to try the installed build on November 30 and publish local `main` during the computer handoff that evening.
+Use `main` for the daily build and routine sync.
 
 The tested Korean Insert for a fresh, untouched empty Karrot DM is on `main`. The GitHub tag `archive/2026-11-29/karrot-insertion` preserves the 11 earlier experiment commits at `dc7f6a0`. Three Instagram experiments have local archive tags under `archive/2026-11-29/` named `instagram-comment-preview`, `instagram-en-preview` and `instagram-review-preview`. Recovery copies of the retired branches and 12 secondary worktrees are in `C:/AI/Codex/Backups/Archives/KoScribe/2026-11-29-git-cleanup`.
 

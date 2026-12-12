@@ -449,6 +449,15 @@ internal class KoreanTranslator(private val context: Context) {
                 val invalid = validateInput(mode, english)
                 if (invalid != null) Result.Error(invalid)
                 else if (!live()) Result.Error(Code.NETWORK)
+                else if (BuildConfig.MANUAL_COMPATIBILITY_FIXTURE) {
+                    // Exercise the real worker, cancellation and callback without opening the vault.
+                    if (!BuildConfig.DEBUG || mode != OutputMode.POLITE || english != OutputMode.SAMPLE_ENGLISH)
+                        Result.Error(Code.INVALID_INPUT)
+                    else {
+                        Thread.sleep(1_500L)
+                        Result.Text(OutputMode.POLITE.sampleOutput, null)
+                    }
+                }
                 else {
                     val key = ApiKeyStore(context).readKey()
                     if (key.isNullOrBlank()) Result.Error(Code.KEY_UNAVAILABLE)

@@ -1,5 +1,37 @@
 # Synthetic cross-app instrumentation smoke test
 
+## Manual compatibility with floating Korean review
+
+Use the signed editor on user 0 with SwiftKey selected. Preserve the installed
+APKs first. Build the API-free version with
+`./gradlew :app:assembleDebug :smoke:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeManualCompatibilityFixture=true`.
+Verify the installed service reports `Manual compatibility fixture: true`,
+speech, translation and automatic insertion off, and no active draft.
+It checks local microphone start/stop and passes fixed English through the
+normal floating preview. A local worker supplies fixed Korean after 1.5 s.
+This build restricts Insert to the same-signed test app and skips Ear saving.
+The counter `Focus queries issued` should remain unchanged before
+Translate and increase by one before Insert. The query discards the
+reported node. Verify captures and writes remain unchanged until Insert.
+
+Run each method of `com.koscribe.smoke.ManualPrecommitRecheckSmokeTest`
+separately with the non-suppressing `com.koscribe.smoke/.KoScribeTestRunner`
+and the single indicated readiness flag set to `true`.
+
+| Method | Flag | Expected result |
+| --- | --- | --- |
+| `unchangedEditorStillConfirmsOnePreservingManualInsert` | `manualPrecommitControlReady` | Original middle cursor, one confirmed write, both sides preserved |
+| `finalReadSwitchRefusesBeforeEitherEditorReceivesAWrite` | `manualPrecommitSwitchReady` | Another field takes focus during the final read, zero writes |
+| `finalReadCaretMoveRefusesBeforeEitherEditorReceivesAWrite` | `manualPrecommitCaretReady` | Original cursor moves during the final read, zero writes |
+
+Check the preview, keyboard, field, control and session receipts before proceeding.
+An uncertain write ends that draft. Restore the helper and selected daily build
+in place. The daily compatibility build adds `-PkoscribeManualCompatibility=true`
+to the November 29 daily flags. The test-only flag must be absent.
+An optional `CONTENT=DEFERRED` in an ordinary receipt means a generic window
+update left the final field check in charge. Only that marker establishes
+that the event rule ran on a phone.
+
 ## Triage manual Insert across editors
 
 Start with the installed daily build and SwiftKey. Read the latest manual Insert receipt and commit counter before the test. Ask the user to choose an empty composer and run one normal Insert with a short fixed sample in their usual output mode. For EN, use one line. Have the user leave the draft unsent and report whether the words appeared and whether the panel closed. Record only the fresh `MANUAL_INSERT_V1` receipt and the change in the commit counter. Both are available in **Advanced & diagnostics** or from the exact KoScribe service dump. Keep chat content out of the test record.
@@ -14,6 +46,56 @@ Start with the installed daily build and SwiftKey. Read the latest manual Insert
 | `OUTCOME=CONFIRMED` | Verify the phrase appeared once at the intended cursor. Record the composer and setup that passed. |
 
 For a change that applies across apps, name the editor behavior and the evidence that still ties the active input session and caret to the intended field. Verify one preserving write in the stable fixture and zero writes when the field or caret changes before commit. For a confirmation change, also verify that a stale read from a displaced field stays uncertain after the single write request. Use another editor that exposes the same behavior to measure how broadly the change applies.
+
+## Focused empty fields with a missing node input type
+
+Build both signed apps with
+`./gradlew :app:assembleDebug :smoke:assembleDebug -PkoscribeStartupArm=REVIEW -PkoscribeKarrotReviewedInsert=FIXTURE -PkoscribeFocusedEmptyFixture=true`.
+Check for `Focused empty fixture: true`, `MODE=FIXTURE` and
+`SCOPE=SIGNED_FIXTURE`. Run one method of
+`com.koscribe.smoke.RelativeEmptyInsertSmokeTest` at a time with
+`com.koscribe.smoke/.KoScribeTestRunner` and its sole readiness flag set
+to `true`. The test uses a fixed Korean edit and two lookalike fields.
+
+| Method | Readiness flag | Required result |
+| --- | --- | --- |
+| `reviewedStableEditedResultInsertsOnce` | `reviewedStableReady` | One confirmed write in the original editor |
+| `reviewedLookalikeSwitchBeforeCommitWritesNothing` | `reviewedPrecommitSwitchReady` | Neither editor receives a write |
+| `reviewedLookalikeSwitchDuringExactPostreadStaysUncertain` | `reviewedPostreadSwitchReady` | One original write, zero alternate writes, terminal uncertainty |
+
+Use `-e focusedEmpty RELATIVE` for offset `-1` or `-e focusedEmpty ABSOLUTE`
+for offset `0`. Both present an input-focused `TYPE_NULL` node with the
+editable flag off. `EDITABLE_RELATIVE` and `EDITABLE_ABSOLUTE` turn that
+flag on. Verify the reported origin, `ROUTE=FOCUSED_EMPTY`, read counts
+and terminal outcome. The current signed test selects its editor before
+recording and checks for the restored input, one discarded focus query
+after the saved edit, and no pre-Insert reads, captures or writes. Only
+the focused test variant waits 600 ms for keyboard restoration. Restore
+the original helper and working app before
+external testing. Real-app checks require their own authorization.
+
+## Gmail empty body, writes disabled
+
+Use `-PkoscribeRelativeEmptyReplay=true -PkoscribeKarrotReadOnlyDecision=true -PkoscribeReadOnlyDecisionTarget=GMAIL`
+alone. Keep a verified signed restore of the working build. After an
+approved in-place install, check `--gmail-read-only-decision-status` on
+the exact KoScribe service for an idle observer with zero requests.
+
+Wait for Andrew to choose a new untouched blank body in Gmail with SwiftKey
+visible and confirm readiness. Send the DUMP-protected
+`com.koscribe.prototype.GMAIL_READ_ONLY_DECISION_ONCE` broadcast to
+KoScribe once, then use only the status command. The terminal receipt
+reports the focused node's input type category, focus and editable flags,
+and whether those observations agreed across checks. It separately reports
+the input session, caret, binding and up to two one-character-per-side
+samples as fixed codes. A timeout or interruption ends the check. Restore
+and verify the working build, SwiftKey and Ear Test grant afterward.
+The revised Gmail observer checks the second focused node again after
+refresh. It defers generic content events to the existing session and
+focus checks. The first, first changed and last observations report only
+fixed flag categories. A later identity mismatch is terminal even when
+earlier metadata matched. An absolute zero pair carries the historical
+observer label `OBSERVED_NO_PROOF`. Check the two actual read codes.
 
 ## ChatGPT empty composer, writes disabled
 

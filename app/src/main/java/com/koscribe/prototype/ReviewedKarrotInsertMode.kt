@@ -51,15 +51,20 @@ internal object ReviewedKarrotInsertMode {
             else -> targetFor(config, debug) == servedPackage && servedPackage != null
         }
     internal fun routes(config: String, debug: Boolean, servedPackage: String?, mode: OutputMode): Boolean =
+        routesWithCompatibility(config, debug, servedPackage, mode, false)
+    internal fun routesWithCompatibility(config: String, debug: Boolean, servedPackage: String?, mode: OutputMode,
+        manualCompatibility: Boolean): Boolean =
         supportsPackage(config, debug, servedPackage) && when {
             config == "DAILY_BOTH" && servedPackage == KARROT_PACKAGE -> mode != OutputMode.ENGLISH
-            config == "DAILY_BOTH" && servedPackage == CHATGPT_PACKAGE -> mode == OutputMode.ENGLISH
+            config == "DAILY_BOTH" && servedPackage == CHATGPT_PACKAGE ->
+                mode == OutputMode.ENGLISH || manualCompatibility
             config in setOf("EN_FIXTURE", "CHATGPT_EN", "CHATGPT_SPEECH") -> mode == OutputMode.ENGLISH
             else -> mode != OutputMode.ENGLISH
         }
 
     internal fun admitsDraft(config: String, debug: Boolean, servedPackage: String?,
-        draft: UnboundDraftState.Draft): Boolean = routes(config, debug, servedPackage, draft.mode) &&
+        draft: UnboundDraftState.Draft, manualCompatibility: Boolean = false): Boolean =
+        routesWithCompatibility(config, debug, servedPackage, draft.mode, manualCompatibility) &&
         when (config) {
             "EN_FIXTURE", "CHATGPT_EN" ->
                 draft.phase == UnboundDraftState.Phase.READY &&
@@ -67,11 +72,16 @@ internal object ReviewedKarrotInsertMode {
                     draft.english == OutputMode.SAMPLE_ENGLISH &&
                     draft.result == OutputMode.SAMPLE_ENGLISH
             "CHATGPT_SPEECH", "DAILY_BOTH" ->
-                if (servedPackage == CHATGPT_PACKAGE)
-                draft.phase == UnboundDraftState.Phase.READY &&
+                if (servedPackage != CHATGPT_PACKAGE) true
+                else if (draft.mode == OutputMode.ENGLISH)
+                    draft.phase == UnboundDraftState.Phase.READY &&
+                        draft.source == UnboundDraftState.Source.SPEECH &&
+                        draft.result == draft.english
+                else config == "DAILY_BOTH" && manualCompatibility &&
+                    draft.phase == UnboundDraftState.Phase.READY &&
                     draft.source == UnboundDraftState.Source.SPEECH &&
-                    draft.result == draft.english
-                else true
+                    draft.translationAttempt > 0 &&
+                    draft.result?.let { UnboundDraftState.validKoreanResult(it) } == true
             else -> true
         }
 

@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
@@ -41,15 +42,20 @@ class ManualPrecommitRecheckSmokeTest {
         "manualPrecommitControlReady")
     private lateinit var instrumentation: Instrumentation
     private var sessionStarted = false
+    private var manualFixture = false
 
     private data class State(val arm: String, val draft: String, val phase: String,
         val captures: Int, val commits: Int, val confirmation: String, val proofs: Int,
         val cleanup: Boolean, val auto: Boolean, val speech: Boolean, val translation: Boolean,
         val stableAuto: Boolean, val surfaceOff: Boolean, val karrotService: Boolean,
         val karrotEmpty: Boolean, val karrotNoRead: Boolean,
-        val mismatch: String, val receipt: String)
+        val fixture: Boolean, val idle: String, val mismatch: String, val receipt: String,
+        val focusQueries: Int)
     private data class Fixture(val activity: SmokeEditorActivity, val source: EditText,
         val original: EditText, val alternate: EditText)
+    private data class ControlReceiver(val exactOnce: Boolean, val copies: Int,
+        val originalCaretStart: Int, val originalCaretEnd: Int, val originalFocused: Boolean,
+        val alternateUnchanged: Boolean, val sourceUnchanged: Boolean)
     private enum class Change { SWITCH_FIELD, MOVE_CARET }
 
     @Before fun requireExactOwnedSample() {
@@ -61,6 +67,7 @@ class ManualPrecommitRecheckSmokeTest {
                     args.getString(it) == "true" })
         assertEquals("WRONG_FIXTURE_PACKAGE", fixturePackage, instrumentation.context.packageName)
         val baseline = state()
+        manualFixture = baseline.fixture
         assertTrue("WRONG_PRODUCT_CONFIGURATION", baseline.arm == "REVIEW" &&
             baseline.draft == "NONE" && !baseline.cleanup && !baseline.auto &&
             !baseline.speech && !baseline.translation && !baseline.stableAuto &&
@@ -79,8 +86,13 @@ class ManualPrecommitRecheckSmokeTest {
 
     @After fun cancelOwnedDraftOnFailure() {
         if (!::instrumentation.isInitialized || !sessionStarted) return
+        if (state().draft == "NONE") {
+            sessionStarted = false
+            return
+        }
         // Only a visible KoScribe Cancel can close the draft; never Stop, Copy, or Insert again.
-        val cancel = ownId("review_cancel") ?: ownId("ready_cancel") ?: ownButton("Cancel")
+        val cancel = ownId("instagram_preview_cancel") ?: ownId("review_cancel") ?:
+            ownId("ready_cancel") ?: ownButton("Cancel")
         assertTrue("OWN_CANCEL_UNAVAILABLE_AFTER_FAILURE", cancel != null &&
             cancel.isVisibleToUser && cancel.isEnabled && cancel.isClickable &&
             cancel.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -177,27 +189,38 @@ class ManualPrecommitRecheckSmokeTest {
         prepareSampleAndChooseOriginal(fixture, before)
         arm(fixture, null)
         clickOwnId("ready_insert") // Exactly one manual action.
-        val confirmed = await("UNCHANGED_EDITOR_DID_NOT_CONFIRM", 8_000) { state().takeIf {
-            it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
-                it.confirmation == "CONFIRMED" && it.draft == "NONE" &&
-                it.receipt.contains("OUTCOME=CONFIRMED")
-        } }
-        sessionStarted = false // The draft is already gone; no Cancel is appropriate on assertion failure.
-        val proof = fixture.activity.manualRecheckReceipt()
-        assertEquals("POSITIVE_MISSING_TWO_STYLED_READS", 2, proof.originalStyledReads)
-        assertEquals("POSITIVE_UNEXPECTED_SWITCH", 0, proof.triggerRead)
-        assertTrue("POSITIVE_ALTERNATE_FOCUSED", !proof.switchedToAlternate)
-        assertEquals("POSITIVE_ALTERNATE_READ", 0, proof.alternateStyledReads)
-        assertEquals("POSITIVE_ORIGINAL_COMMIT_COUNT", 1, proof.originalCommitCalls)
-        assertEquals("POSITIVE_ALTERNATE_COMMIT_COUNT", 0, proof.alternateCommitCalls)
-        assertTrue("POSITIVE_RECEIPT_MISSING", confirmed.receipt.contains("INITIAL=READY") &&
-            confirmed.receipt.contains("FINAL=READY") &&
-            confirmed.receipt.contains("COMMIT=REQUESTED"))
-        assertEquals("WRONG_CONTROL_ATTEMPT_ORDINAL", attemptNumber(before.receipt) + 1,
-            attemptNumber(confirmed.receipt))
-        assertEditorState(fixture, switched = false)
-        report("CONTROL", confirmed, proof)
-        sessionStarted = false
+        try {
+            val confirmed = await("UNCHANGED_EDITOR_DID_NOT_CONFIRM", 8_000) {
+                val current = state()
+                if (manualFixture && current.confirmation in setOf("REFUSED", "UNCERTAIN") &&
+                    attemptNumber(current.receipt) == attemptNumber(before.receipt) + 1 &&
+                    current.receipt.contains("OUTCOME=${current.confirmation}"))
+                    throw AssertionError("FIXTURE_CONTROL_TERMINAL_${current.confirmation}")
+                current.takeIf {
+                    it.captures == before.captures + 1 && it.commits == before.commits + 1 &&
+                        it.confirmation == "CONFIRMED" && it.draft == "NONE" &&
+                        it.receipt.contains("OUTCOME=CONFIRMED")
+                }
+            }
+            sessionStarted = false // The draft is already gone; no Cancel is appropriate on assertion failure.
+            val proof = fixture.activity.manualRecheckReceipt()
+            assertEquals("POSITIVE_MISSING_TWO_STYLED_READS", 2, proof.originalStyledReads)
+            assertEquals("POSITIVE_UNEXPECTED_SWITCH", 0, proof.triggerRead)
+            assertTrue("POSITIVE_ALTERNATE_FOCUSED", !proof.switchedToAlternate)
+            assertEquals("POSITIVE_ALTERNATE_READ", 0, proof.alternateStyledReads)
+            assertEquals("POSITIVE_ORIGINAL_COMMIT_COUNT", 1, proof.originalCommitCalls)
+            assertEquals("POSITIVE_ALTERNATE_COMMIT_COUNT", 0, proof.alternateCommitCalls)
+            assertTrue("POSITIVE_RECEIPT_MISSING", confirmed.receipt.contains("INITIAL=READY") &&
+                confirmed.receipt.contains("FINAL=READY") &&
+                confirmed.receipt.contains("COMMIT=REQUESTED"))
+            assertEquals("WRONG_CONTROL_ATTEMPT_ORDINAL", attemptNumber(before.receipt) + 1,
+                attemptNumber(confirmed.receipt))
+            assertEditorState(fixture, switched = false)
+            report("CONTROL", confirmed, proof)
+        } catch (failure: AssertionError) {
+            if (manualFixture) reportControlFailure(fixture, before)
+            throw failure
+        }
     }
 
     private fun only(flag: String) = assumeTrue("WRONG_MANUAL_RECHECK_CASE",
@@ -210,9 +233,14 @@ class ManualPrecommitRecheckSmokeTest {
             putExtra(SmokeEditorActivity.EXTRA_MANUAL_RECHECK_FIXTURE, true)
             putExtra(SmokeEditorActivity.EXTRA_OMIT_PROTECTED_EDITOR, true)
         })
+        // A prior invocation may have left the same Activity at the front. Wait for its
+        // new intent/resume before seeding so a delayed relaunch cannot disturb the editor.
+        instrumentation.waitForIdleSync()
         await("OWN_RECHECK_FIXTURE_NOT_AVAILABLE") {
             SmokeEditorActivity.current.get()?.takeIf {
-                it.manualRecheckOriginalEditor() != null && it.manualRecheckAlternateEditor() != null
+                it.intent.getBooleanExtra(SmokeEditorActivity.EXTRA_MANUAL_RECHECK_FIXTURE, false) &&
+                    it.window.decorView.hasWindowFocus() &&
+                    it.manualRecheckOriginalEditor() != null && it.manualRecheckAlternateEditor() != null
             }
         }
         lateinit var fixture: Fixture
@@ -228,15 +256,83 @@ class ManualPrecommitRecheckSmokeTest {
             original.setSelection(prefix.length)
             alternate.setText(alternateText)
             alternate.setSelection(alternateText.length)
-            source.requestFocus()
-            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .showSoftInput(source, InputMethodManager.SHOW_IMPLICIT)
+            val initial = if (manualFixture) original else source
+            assertTrue("INITIAL_EDITOR_FOCUS_FAILED", initial.requestFocus())
+            if (!manualFixture)
+                (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(initial, InputMethodManager.SHOW_IMPLICIT)
             fixture = Fixture(activity, source, original, alternate)
         }
-        await("SOURCE_AND_SWIFTKEY_NOT_READY") { fixtureNode("local_test_editor")?.takeIf {
-            it.isFocused && it.isEditable && it.isVisibleToUser && imeVisible() && selectedSwiftKey()
-        } }
+        if (manualFixture) awaitInitialFixtureKeyboard(fixture)
+        else await("INITIAL_EDITOR_AND_SWIFTKEY_NOT_READY") {
+            fixtureNode("local_test_editor")?.takeIf {
+                it.isFocused && it.isEditable && it.isVisibleToUser && imeVisible() && selectedSwiftKey()
+            }
+        }
         return fixture
+    }
+
+    /** Request SwiftKey only for the owned original editor, before Ko opens. */
+    private fun awaitInitialFixtureKeyboard(fixture: Fixture) {
+        var ownerValid = false
+        var windowReady = false
+        var editorServed = false
+        var ownImeVisible = false
+        var accessibilityFocus = false
+        var requests = 0
+        var lastShowAccepted = false
+        var nextRequestAt = 0L
+        val deadline = SystemClock.elapsedRealtime() + 12_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync {
+                val activity = fixture.activity
+                val editor = fixture.original
+                val decor = activity.window.decorView
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as
+                    InputMethodManager
+                ownerValid = SmokeEditorActivity.current.get() === activity &&
+                    activity.manualRecheckOriginalEditor() === editor
+                windowReady = ownerValid && decor.isAttachedToWindow && decor.hasWindowFocus() &&
+                    decor.display?.displayId == Display.DEFAULT_DISPLAY &&
+                    editor.isAttachedToWindow && editor.windowToken != null && editor.isFocused
+                editorServed = windowReady && imm.isActive(editor)
+                ownImeVisible = editorServed &&
+                    decor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                val now = SystemClock.elapsedRealtime()
+                if (editorServed && !ownImeVisible && requests < 8 && now >= nextRequestAt) {
+                    editor.windowInsetsController?.show(WindowInsets.Type.ime())
+                    lastShowAccepted = imm.showSoftInput(editor,
+                        InputMethodManager.SHOW_IMPLICIT)
+                    requests++
+                    nextRequestAt = now + 600L
+                }
+            }
+            if (!ownerValid) break
+            if (windowReady && editorServed && ownImeVisible && selectedSwiftKey()) {
+                accessibilityFocus = fixtureNode("local_recheck_original_editor")?.let {
+                    it.isFocused && it.isEditable && it.isVisibleToUser &&
+                        it.textSelectionStart == prefix.length &&
+                        it.textSelectionEnd == prefix.length
+                } == true
+                if (accessibilityFocus && imeVisible()) return
+            }
+            SystemClock.sleep(80)
+        }
+        val current = state()
+        val evidence = "INITIAL_EDITOR_AND_SWIFTKEY_NOT_READY" +
+            "_OWNER_${if (ownerValid) 1 else 0}_WINDOW_${if (windowReady) 1 else 0}" +
+            "_SERVED_${if (editorServed) 1 else 0}_OWN_IME_${if (ownImeVisible) 1 else 0}" +
+            "_ACCESSIBILITY_${if (accessibilityFocus) 1 else 0}" +
+            "_REQUESTS_${requests}_LAST_SHOW_ACCEPTED_${if (lastShowAccepted) 1 else 0}" +
+            "_SWIFTKEY_${if (selectedSwiftKey()) 1 else 0}" +
+            "_IME_WINDOW_${if (imeVisible()) 1 else 0}"
+        instrumentation.sendStatus(2, Bundle().apply {
+            putString("stream", "MANUAL_RECHECK_INITIAL_GATE_FAILURE_$evidence " +
+                "ARM=${current.arm} DRAFT=${current.draft} PHASE=${current.phase} " +
+                "CAPTURES=${current.captures} COMMITS=${current.commits} " +
+                "IDLE=${current.idle}\n")
+        })
+        throw AssertionError(evidence)
     }
 
     private fun prepareSampleAndChooseOriginal(fixture: Fixture, before: State) {
@@ -247,31 +343,89 @@ class ManualPrecommitRecheckSmokeTest {
         await("STOP_NOT_AVAILABLE") { ownButton("Stop") }
         await("MIC_PROOF_NOT_OBSERVED") { state().takeIf { it.proofs == before.proofs + 1 } }
         clickOwnButton("Stop")
-        await("REVIEW_NOT_READY") { ownId("review_english")?.takeIf {
-            it.isEditable && it.isFocused && it.isVisibleToUser &&
-                it.text?.toString() == expectedEnglish
-        } }
-        clickOwnId("review_confirm")
+        if (manualFixture) {
+            await("FIXTURE_PREVIEW_NOT_READY") {
+                val text = ownId("instagram_preview_text")
+                val confirm = ownId("instagram_preview_confirm")
+                true.takeIf {
+                    text?.isVisibleToUser == true && text.text?.toString() == expectedEnglish &&
+                        confirm?.isVisibleToUser == true && confirm.isEnabled && confirm.isClickable &&
+                        focusedOriginalOwnedWindow() && imeVisible() && selectedSwiftKey()
+                }
+            }
+            assertEquals("FOCUS_QUERY_BEFORE_TRANSLATE", before.focusQueries, state().focusQueries)
+            clickOwnId("instagram_preview_confirm")
+        } else {
+            await("REVIEW_NOT_READY") { ownId("review_english")?.takeIf {
+                it.isEditable && it.isFocused && it.isVisibleToUser &&
+                    it.text?.toString() == expectedEnglish
+            } }
+            clickOwnId("review_confirm")
+        }
         await("SAMPLE_RESULT_NOT_READY") { ownId("ready_result_text")?.takeIf {
-            it.isVisibleToUser && it.text?.toString() == result && state().draft == "READY"
+            it.isVisibleToUser && it.text?.toString() == result && state().draft == "READY" &&
+                (!manualFixture || (focusedOriginalOwnedWindow() && imeVisible() && selectedSwiftKey()))
         } }
-        instrumentation.runOnMainSync {
-            assertTrue("ORIGINAL_FOCUS_REQUEST_FAILED", fixture.original.requestFocus())
-            fixture.original.setSelection(prefix.length)
-            (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                .showSoftInput(fixture.original, InputMethodManager.SHOW_IMPLICIT)
+        if (!manualFixture) {
+            instrumentation.runOnMainSync {
+                assertTrue("ORIGINAL_FOCUS_REQUEST_FAILED", fixture.original.requestFocus())
+                fixture.original.setSelection(prefix.length)
+                (fixture.activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(fixture.original, InputMethodManager.SHOW_IMPLICIT)
+            }
         }
         await("ORIGINAL_DESTINATION_NOT_SELECTED") {
             fixtureNode("local_recheck_original_editor")?.takeIf { it.isFocused && it.isEditable &&
-                it.isVisibleToUser && it.textSelectionStart == prefix.length &&
+                it.isVisibleToUser && it.text?.toString() == prefix + suffix &&
+                it.textSelectionStart == prefix.length &&
                 it.textSelectionEnd == prefix.length && imeVisible() && selectedSwiftKey()
             }
+        }
+        instrumentation.runOnMainSync {
+            assertEquals("SOURCE_CHANGED_BEFORE_INSERT", "Owned source stays untouched.",
+                fixture.source.text.toString())
+            assertEquals("SOURCE_CARET_CHANGED_BEFORE_INSERT", fixture.source.text.length,
+                fixture.source.selectionStart)
+            assertEquals("SOURCE_SELECTION_CHANGED_BEFORE_INSERT", fixture.source.selectionStart,
+                fixture.source.selectionEnd)
         }
         assertTrue("RESULT_INSERT_NOT_AVAILABLE", ownId("ready_insert")?.let {
             it.isVisibleToUser && it.isEnabled && it.isClickable
         } == true)
         assertEquals("PRE_INSERT_CAPTURE_CHANGED", before.captures, state().captures)
         assertEquals("PRE_INSERT_COMMIT_CHANGED", before.commits, state().commits)
+        if (manualFixture) assertFixtureReadyAfterSettle(fixture, before)
+    }
+
+    private fun assertFixtureReadyAfterSettle(fixture: Fixture, before: State) {
+        SystemClock.sleep(750)
+        val settled = state()
+        assertEquals("FIXTURE_DRAFT_CHANGED_AFTER_SETTLE", "READY", settled.draft)
+        assertEquals("FIXTURE_CAPTURE_BEFORE_INSERT", before.captures, settled.captures)
+        assertEquals("FIXTURE_COMMIT_BEFORE_INSERT", before.commits, settled.commits)
+        assertEquals("TRANSLATE_FOCUS_QUERY_COUNT", before.focusQueries + 1, settled.focusQueries)
+        assertTrue("FIXTURE_FOCUS_OR_KEYBOARD_LOST_AFTER_SETTLE",
+            focusedOriginalOwnedWindow() && imeVisible() && selectedSwiftKey())
+        val original = fixtureNode("local_recheck_original_editor")
+        assertTrue("FIXTURE_ORIGINAL_CHANGED_AFTER_SETTLE", original?.let {
+            it.isFocused && it.isEditable && it.isVisibleToUser &&
+                it.text?.toString() == prefix + suffix &&
+                it.textSelectionStart == prefix.length && it.textSelectionEnd == prefix.length
+        } == true)
+        assertTrue("FIXTURE_RESULT_CHANGED_AFTER_SETTLE", ownId("ready_result_text")?.let {
+            it.isVisibleToUser && it.text?.toString() == result
+        } == true)
+        assertTrue("FIXTURE_INSERT_UNAVAILABLE_AFTER_SETTLE", ownId("ready_insert")?.let {
+            it.isVisibleToUser && it.isEnabled && it.isClickable
+        } == true)
+        instrumentation.runOnMainSync {
+            assertEquals("FIXTURE_SOURCE_CHANGED_AFTER_SETTLE", "Owned source stays untouched.",
+                fixture.source.text.toString())
+            assertEquals("FIXTURE_SOURCE_CARET_AFTER_SETTLE", fixture.source.text.length,
+                fixture.source.selectionStart)
+            assertEquals("FIXTURE_SOURCE_SELECTION_AFTER_SETTLE", fixture.source.selectionStart,
+                fixture.source.selectionEnd)
+        }
     }
 
     private fun arm(fixture: Fixture, change: Change?) {
@@ -291,6 +445,10 @@ class ManualPrecommitRecheckSmokeTest {
     private fun assertEditorState(fixture: Fixture, switched: Boolean, movedCaret: Boolean = false) {
         instrumentation.runOnMainSync {
             assertEquals("SOURCE_CHANGED", "Owned source stays untouched.", fixture.source.text.toString())
+            assertEquals("SOURCE_CARET_CHANGED", fixture.source.text.length,
+                fixture.source.selectionStart)
+            assertEquals("SOURCE_SELECTION_CHANGED", fixture.source.selectionStart,
+                fixture.source.selectionEnd)
             assertEquals("ORIGINAL_TEXT_CHANGED", if (switched || movedCaret) prefix + suffix
                 else prefix + result + suffix,
                 fixture.original.text.toString())
@@ -336,8 +494,11 @@ class ManualPrecommitRecheckSmokeTest {
             bool("Stable overlay auto enabled"),
             field("Review surface probe").startsWith("arm=OFF state=IDLE "),
             bool("Karrot service probe enabled"), bool("Karrot empty connection probe enabled"),
-            bool("Karrot no-read probe enabled"), field("Last editor mismatch"),
-            field("Manual insert receipt latest"))
+            bool("Karrot no-read probe enabled"), bool("Manual compatibility fixture"),
+            field("Last idle refresh"),
+            field("Last editor mismatch"),
+            field("Manual insert receipt latest"),
+            if (bool("Manual compatibility fixture")) count("Focus queries issued") else 0)
     }
 
     private fun attemptNumber(receipt: String): Int =
@@ -370,8 +531,46 @@ class ManualPrecommitRecheckSmokeTest {
         })
     }
 
+    /** Fixed code and counts only; no editor contents leave this owned fixture. */
+    private fun reportControlFailure(fixture: Fixture, before: State) {
+        val current = state()
+        val proof = fixture.activity.manualRecheckReceipt()
+        lateinit var receiver: ControlReceiver
+        instrumentation.runOnMainSync {
+            val originalText = fixture.original.text.toString()
+            val copies = Regex(Regex.escape(result)).findAll(originalText).count()
+            receiver = ControlReceiver(
+                exactOnce = originalText == prefix + result + suffix && copies == 1,
+                copies = copies,
+                originalCaretStart = fixture.original.selectionStart,
+                originalCaretEnd = fixture.original.selectionEnd,
+                originalFocused = fixture.original.isFocused,
+                alternateUnchanged = fixture.alternate.text.toString() == alternateText &&
+                    fixture.alternate.selectionStart == alternateText.length &&
+                    fixture.alternate.selectionEnd == alternateText.length,
+                sourceUnchanged = fixture.source.text.toString() == "Owned source stays untouched." &&
+                    fixture.source.selectionStart == fixture.source.text.length &&
+                    fixture.source.selectionEnd == fixture.source.text.length)
+        }
+        instrumentation.sendStatus(0, Bundle().apply {
+            putString("stream", "MANUAL_RECHECK_CONTROL_FAILURE ${current.receipt} " +
+                "PRODUCT_COMMITS_BEFORE=${before.commits} PRODUCT_COMMITS_AFTER=${current.commits} " +
+                "PRODUCT_CONFIRMATION=${current.confirmation} DRAFT=${current.draft} " +
+                "EXACT_ONCE=${receiver.exactOnce} RESULT_COPIES=${receiver.copies} " +
+                "ORIGINAL_CARET=${receiver.originalCaretStart}_${receiver.originalCaretEnd} " +
+                "ORIGINAL_FOCUSED=${receiver.originalFocused} " +
+                "ALTERNATE_UNCHANGED=${receiver.alternateUnchanged} " +
+                "SOURCE_UNCHANGED=${receiver.sourceUnchanged} " +
+                "ORIGINAL_READS=${proof.originalStyledReads} " +
+                "ALTERNATE_READS=${proof.alternateStyledReads} " +
+                "COMMIT_A=${proof.originalCommitCalls} COMMIT_B=${proof.alternateCommitCalls} " +
+                "IME=${imeVisible()} SWIFTKEY=${selectedSwiftKey()}\n")
+        })
+    }
+
     private fun ownId(name: String): AccessibilityNodeInfo? {
         require(name in setOf("review_english", "review_confirm", "review_cancel",
+            "instagram_preview_text", "instagram_preview_confirm", "instagram_preview_cancel",
             "ready_result_text", "ready_insert", "ready_cancel"))
         val matches = nodes(product).filter {
             it.viewIdResourceName == "$product:id/$name" && it.isVisibleToUser

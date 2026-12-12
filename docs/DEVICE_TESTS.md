@@ -1,5 +1,224 @@
 # Phase 1 device acceptance record
 
+## December 12 — Manual Insert across editors
+
+Andrew reported Korean Insert failures in the regular texting app, Gmail and
+ChatGPT. The A35 named Google Messages as the SMS role holder. SwiftKey was
+selected, the APK matched the November 29 daily build (`1EA048F0…`), and
+automatic Insert was off. Andrew identified the last three taps as Messages.
+KoScribe recorded one 요 session followed by three ordinary attempts
+(`A14–A16`). All stopped at `INITIAL / INPUT_NOT_STARTED` before reading or
+writing. This establishes the missing input session at Insert. The previous
+build could not report the exact moment it was lost. Three earlier receipts
+(`A9–A11`) stopped on `NODE_EDITOR_MISMATCH_FOCUS_EDITOR_TYPE`. Their app
+and the differing bits are unknown. No conversation or transcript was read.
+
+Andrew approved the in-place test and candidate. The original app and
+helper APKs matched their on-disk restores. Independent review and 256
+host tests passed. The API-free test app (`B36B0CFC…`) and signed editor
+(`4D6C17A3…`) installed in place. The first unchanged-editor run reached
+the floating preview and passed both reads, then received a window or focus
+change after its single write request and before confirmation. It ended
+`UNCERTAIN` and the runner cancelled the draft. There was no second write.
+
+In the next independent test (`A2`), the original editor returned a stale
+sample after a second editor took focus during read two. KoScribe refused
+at `MANUAL_NODE_AFTER_READ`. The original and alternate editors recorded
+zero writes, the alternate had zero reads, and the result stayed available.
+Several subsequent setups stopped before recording because the test editor
+did not show SwiftKey. These produced no new Insert receipt. The revised
+test helper waits for its own keyboard before starting and checks the
+settled result panel 750 ms after it becomes ready. The product has no
+such added delay.
+
+With the updated signed helper (`7BFB7338…`) and the same test APK, a new
+unchanged-editor control (`A3`) kept SwiftKey and the middle cursor through
+review. Both styled reads passed. The receiving editor counted one write,
+verified the exact Korean result between the unchanged prefix and suffix
+and checked the end cursor. The alternate had zero reads or writes. KoScribe
+reported `PREVIEW_CONFIRMED`, `CONFIRMED` and draft `NONE`.
+
+The cursor-change case (`A4`) moved the cursor during read two while
+returning a stale sample. It stopped at `NODE_CARET_MISMATCH` and both
+editors recorded zero writes. The service reported the compatibility
+fixture was enabled. None recorded `CONTENT=DEFERRED`. The generic-update decision,
+translation error/retry and cancellation during translation have host
+coverage only. The first control's window or focus event remains unidentified.
+
+Restored the prior signed helper (`F44F66AA…`) and installed the speech
+candidate (`41E6E7DA…`) in place. Both hashes matched. User 0 kept the
+original UID, installation date, microphone permission, SwiftKey and Ear
+Test grant. The initial service receipt showed compatibility enabled,
+fixture off, speech and translation on, automatic Insert off, draft
+`NONE`, zero captures and zero requests. Andrew selected one unsent
+spoken 요 test each in Google Messages, Gmail body and ChatGPT.
+
+The first tap on the candidate (`A1`) came from **Open test message** in
+KoScribe's own setup screen, which had been opened for the test helper.
+Andrew identified the button. The service recorded
+`ACTIVITY_NO_ELIGIBLE_INPUT`, then `INITIAL / OWN_EDITOR` with zero
+writes. This is the intended own-app exclusion. It did not exercise Google
+Messages. No change to the preview or insertion policy followed this result.
+
+**Google Messages passed.** Andrew saw the Korean in the message field and
+left it unsent. The service recorded `A2`, `PREVIEW_CONFIRMED`, ordinary
+Insert with both checks `READY`, one write and `CONFIRMED`. The panel
+cleared and the service returned to draft `NONE`. This directly differs
+from the three earlier no-session refusals. Andrew asked to repeat the
+Messages test with a fresh draft.
+
+**The second Google Messages test also passed.** Andrew identified `A3`
+as his second Messages self-test. The floating preview again led to one
+confirmed ordinary write with both checks ready. The service's total
+advanced from one to two.
+
+**Gmail body refused before a write.** Andrew then tried the body of an
+email. `A4` showed `PREVIEW_CONFIRMED`, an active input session and a
+matching, focused accessibility node with `EDITABLE_0`. The first check
+stopped before the surrounding-text read. The two confirmed Messages
+requests remained the only write requests. This differs from the old
+Messages failure, which lacked an input session.
+
+Andrew identified the last tap (`A6`) as the Gmail body. It and the
+intervening tap (`A5`, app uncertain) stopped on
+`NODE_EDITOR_MISMATCH_FOCUS_EDITOR_TYPE` before a read or write. On
+`A6` the window matched, but the input class and variation differed
+(`TYPE_XOR_0022C0A1`). The request count stayed at two. The same result
+panel then expired at the three-minute review deadline
+(`REVIEW_ENDED_DEADLINE`). Andrew approved a separate one-shot, read-only
+comparison in a newly opened, untouched Gmail body.
+
+**Read-only Gmail check.** The signed observer (`3472F0CE…`) installed
+in place and reported idle with zero reads or writes. Andrew confirmed
+the blank body and visible keyboard. The one authorized request found
+the safe text input, an initial zero cursor and a focused, untyped node
+(`TYPE_NULL`, `NODE_FOCUSED=1`, `NODE_EDITABLE=0`). These metadata
+categories agreed across the checks that ran. The observer stopped at
+`INCOMPLETE / ACCESSIBILITY_EVENT` before either surrounding-text call.
+It could not distinguish an unrelated update from a change to the
+editor. There is no measured offset or two-read proof for Gmail.
+No capture or write occurred. Restored the verified `41E6E7DA…`
+candidate in place. SwiftKey, the Ear Test grant, app identity and
+microphone permission remained intact.
+
+Andrew chose to support matching focused, untyped empty inputs in any app.
+He approved signed test-editor checks, an in-place update if they pass,
+then one fresh unsent spoken 요 test he will perform in a blank Gmail body.
+
+**Focused empty inputs in the signed editor.** Independent review cleared
+the shared policy, route and signed fixture. The app with test settings
+(`C43460EE…`) and the daily configuration (`69E33C8C…`) each passed 270
+host tests. Release compiled with the experimental flags off. Daily lint
+reported 0 errors and 60 warnings. The fixture and signed helper
+(`1E62834D…`) installed in place with SwiftKey selected. The service
+reported `FOCUSED_EMPTY` at each tap in the following eight separate tests.
+
+| Input reports | Stable field | Switch during second read | Switch during exact postcommit read |
+| --- | --- | --- | --- |
+| Focused, untyped, editable off, offset −1 | A1 confirmed once | A2 zero writes | A3 original once, uncertain |
+| Focused, untyped, editable off, offset 0 | A4 confirmed once | A5 zero writes | A6 original once, uncertain |
+| Focused, untyped, editable on, offset 0 | A7 confirmed once | — | — |
+| Focused, untyped, editable on, offset −1 | A8 confirmed once | — | — |
+
+All eight methods passed. Each stable field held the exact saved Korean and
+collapsed end cursor. Both precommit switches refused at `READ_AFTER_IPC /
+NODE_IDENTITY`. Both postcommit switches ended uncertain on changed
+identity. No alternate field received a write, no automatic retries occurred
+and no Copy was requested. The aggregate was 16 precommit reads, 6 write
+requests, 6 postcommit reads, 4 confirmations and 2 expected uncertainties.
+
+Restored the original signed helper (`F44F66AA…`) and installed the daily
+build (`69E33C8C…`). Both hashes matched. App identity, user 0 microphone
+permission, SwiftKey and Ear Test grant were preserved. The initial status
+showed no draft, no requested writes, speech and translation enabled,
+manual compatibility on and automatic Insert off.
+
+**Gmail on `69E33C8C…`.** Andrew reported an error and no Korean.
+The new `A1` receipt showed `PREVIEW_CONFIRMED`, `ROUTE=FOCUSED_EMPTY`
+and `INITIAL / RELATIVE_CAPTURE_REFUSED`. The reviewed diagnostic gave
+`NODE_UNSAFE` while locating the node again, with zero surrounding-text
+reads, zero writes and no Copy. The code grouped several metadata checks
+and cannot distinguish which failed. Andrew approved a second isolated,
+read-only measurement in a fresh empty Gmail body.
+
+**Second Gmail observation.** The isolated observer (`7E427FE4…`)
+passed independent review and 271 host tests. It initially reported
+zero reads or writes. Andrew confirmed a new, untouched, empty Gmail body
+with SwiftKey visible. Four metadata observations agreed on a visible,
+enabled, focused, nonpassword `TYPE_NULL` node, editable off and unknown
+node selection. The safe text session reported an initial zero cursor.
+One generic content update was deferred. The next continuity check
+stopped at `NODE_IDENTITY_CHANGED` before either surrounding-text read.
+This establishes an identity mismatch during observation. It does not
+establish an actual user field switch or whether the new node was the
+same logical editor. No capture or write occurred. Restored the verified
+`69E33C8C…` daily build with SwiftKey and the Ear grant preserved.
+
+**Gmail passed with a fresh tap in the body.** After the restore Andrew
+chose a new empty Gmail draft, dictated a short 요 sample, translated,
+tapped the blank body once more, then tapped Insert once. He saw the
+Korean in the body and the panel disappeared. KoScribe recorded
+`PREVIEW_CONFIRMED`, `A1 ROUTE=FOCUSED_EMPTY`, two ready checks,
+one dispatch and one exact postcommit read with the expected end cursor.
+The result was `CONFIRMED`, with no Copy and draft `NONE`. The receipt
+does not distinguish offset −1 from 0. This demonstrates the extra-tap
+workflow. It leaves the untouched return from review and bodies containing
+text or signatures unverified.
+
+**Gmail without a second tap.** Andrew paused ChatGPT and chose to work
+on Gmail. He approved a discarded focus query at Translate, signed
+testing, installation and one new unsent Gmail test. The new build also
+reuses the Insert tap's original binding in place of two redundant target
+lookups. Session and node checks around both reads and before dispatch
+remain in place. Independent review cleared the change.
+
+The signed floating test (`869F1D16…`) verified that the query count rose
+from zero to one at Translate, that no destination was captured and no
+commit was requested before Insert. It confirmed one Korean insertion at
+a middle cursor with both sides preserved. The first focused-editor setup
+missed the query after its focusable edit screen closed and stopped
+before any read or write. The revised signed test app (`35B3ACE1…`)
+waited 600 ms after saving its fixed edit before issuing the query. The
+daily app uses the Translate callback immediately, with no added delay.
+
+The six subsequent focused tests passed on the A35 with helper
+`24D5B64C…`. For both −1 and 0 offsets, each reported one discarded
+query, the same restored input and zero reads or writes before Insert.
+The stable tests each confirmed once without refocusing. The two
+precommit substitutions wrote nothing. Both postcommit substitutions
+stayed uncertain after one write to the original editor only. All variants
+passed 271 host tests. Daily lint reported 0 errors and 60 warnings,
+and release compiled with the experiments disabled.
+
+**Gmail passed without a second tap.** Restored the original signed helper
+and installed `0F0156CD…` in place, verifying both hashes, SwiftKey, app
+identity, microphone permission and Ear Test grant. The daily service
+reported no pending draft, no captures, no focus queries and no writes.
+Andrew tried a fresh blank body with 요 and went directly from Translate
+to one Insert. He reported one Korean result and a closed panel. KoScribe
+reported one focus query, `PREVIEW_CONFIRMED`, `A1 ROUTE=FOCUSED_EMPTY`,
+two ready checks, one write, one exact read and `CONFIRMED`. No Copy
+or retry occurred. This verifies the workflow with both changes together.
+It does not isolate the effect of the query from removing repeated lookups.
+
+**ChatGPT passed in a new chat.** Andrew reported that the Korean appeared
+once and the panel closed without another tap in the prompt. The same APK
+recorded `A2 ROUTE=REVIEWED` with two ready checks, one new write,
+one exact read of the intended result and end cursor, and `CONFIRMED`.
+The two trials together recorded two dispatches, two confirmations, no
+Copy and no uncertainty. The focus query count stayed at one, consistent
+with ChatGPT using its existing separate empty-field checks.
+
+**Google Messages passed on the same build.** Andrew chose one last test
+in Google Messages with an empty composer. He saw the Korean once and the
+panel closed without another tap in the field. KoScribe recorded
+`A3 ROUTE=ORDINARY`, two ready checks, one new write and `CONFIRMED`.
+The focus query count rose to two. No `CONTENT=DEFERRED` marker appeared.
+The final build's three receipts total three requests and three
+confirmations, with draft `NONE`. All real-app checks were Andrew's
+unsent tests. No conversation history, screen images or transcripts
+were used for verification.
+
 ## November 29 — ChatGPT composer and EN Insert
 
 The A35 matched the November 28 daily APK (`8A436295…`), with SwiftKey selected, no pending draft and zero commit requests before the test. Andrew used EN in a new empty ChatGPT composer and reported “Could not verify this editor.” The installed ChatGPT version was `1.2026.328`.

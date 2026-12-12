@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
+import android.text.InputType
 import android.text.Spanned
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -22,7 +23,7 @@ internal object RelativeEmptyInsertMode {
     val enabled: Boolean get() = BuildConfig.DEBUG && BuildConfig.RELATIVE_EMPTY_INSERT
 }
 
-/** Owned-only relative observer. The service owns the shared single commit path. */
+/** Empty-editor observer. The service owns the shared single commit path. */
 internal class RelativeEmptyInsert(
     private val service: KoScribeService,
     private val input: () -> Input?,
@@ -31,12 +32,14 @@ internal class RelativeEmptyInsert(
     val targetPackage: String = RelativeEmptyInsertMode.PACKAGE,
     private val requireSignature: Boolean = true,
     private val session: (() -> SessionSnapshot?)? = null,
-    private val reviewedMode: Boolean = false
+    private val reviewedMode: Boolean = false,
+    val focusedEmpty: Boolean = false
 ) {
     private fun reviewedEnabled(): Boolean = reviewedMode &&
-        ReviewedKarrotInsertMode.supportsPackage(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
-            BuildConfig.DEBUG, targetPackage) &&
-        requireSignature == ReviewedKarrotInsertMode.fixture
+        requireSignature == ReviewedKarrotInsertMode.fixture &&
+        if (focusedEmpty) FocusedEmptyPolicy.enabledFor(targetPackage, service.packageName)
+        else ReviewedKarrotInsertMode.supportsPackage(BuildConfig.KARROT_REVIEWED_INSERT_TARGET,
+            BuildConfig.DEBUG, targetPackage)
     private fun signedFixtureTrace(): Boolean = requireSignature &&
         (RelativeEmptyInsertMode.enabled || (reviewedEnabled() && ReviewedKarrotInsertMode.fixture))
     private companion object {
@@ -76,10 +79,10 @@ internal class RelativeEmptyInsert(
         private set
     @Volatile var firstPrecommitReason = "NONE"
         private set
-    fun recordPostRead(frame: Frame, result: String, sample: RelativeEmptyPolicy.Sample?) {
+    fun recordPostRead(frame: Frame, sample: RelativeEmptyPolicy.Sample?) {
         synchronized(statusLock) {
             if (statusTrace !== frame.trace) return
-            val classification = RelativeEmptyPolicy.classifyPostRead(result, sample)
+            val classification = frame.proof.classifyPostRead(sample)
             frame.trace.classified(classification.name,
                 frame.proof.dispatchElapsed(SystemClock.uptimeMillis()))
         }
@@ -158,7 +161,7 @@ internal class RelativeEmptyInsert(
             " UNRESOLVED=${if (latest?.unresolvedMutation == true) "YES" else "NO"}" +
             " LAST_POSTREAD=${trace?.lastPostRead() ?: "NONE"} " + diagnosticReceipt(trace) +
             " EVENT_WITNESS=$eventWitness CONFIRMATION_SOURCE=$confirmationSource" +
-            " SCOPE=${when { reviewedEnabled() && ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE_REVIEWED"; reviewedEnabled() && ReviewedKarrotInsertMode.daily && targetPackage == ReviewedKarrotInsertMode.CHATGPT_PACKAGE -> "CHATGPT_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; reviewedEnabled() -> "KARROT_REVIEWED_ONLY"; requireSignature -> "SIGNED_FIXTURE_ONLY"; else -> "KARROT_MANUAL_TRIAL_ONLY" }}" +
+            " SCOPE=${when { reviewedEnabled() && ReviewedKarrotInsertMode.fixture -> "SIGNED_FIXTURE_REVIEWED"; reviewedEnabled() && focusedEmpty -> "FOCUSED_EMPTY_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.daily && targetPackage == ReviewedKarrotInsertMode.CHATGPT_PACKAGE -> "CHATGPT_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.daily -> "KARROT_DAILY"; reviewedEnabled() && ReviewedKarrotInsertMode.chatGpt -> "CHATGPT_REVIEWED_ONLY"; reviewedEnabled() -> "KARROT_REVIEWED_ONLY"; requireSignature -> "SIGNED_FIXTURE_ONLY"; else -> "KARROT_MANUAL_TRIAL_ONLY" }}" +
             (if (signedFixtureTrace())
                 " " + (precommitTrace?.summary() ?: PRECOMMIT_NOT_CAPTURED)
             else "")
@@ -166,16 +169,21 @@ internal class RelativeEmptyInsert(
     private fun ready(): Boolean = (RelativeEmptyInsertMode.enabled || RelativeEmptyReplayMode.enabled ||
         reviewedEnabled() ||
         (KarrotManualTrialMode.enabled && targetPackage == KarrotManualTrialMode.PACKAGE && !requireSignature)) &&
+        (!focusedEmpty || !requireSignature ||
+            service.packageManager.checkSignatures(service.packageName, targetPackage) ==
+                PackageManager.SIGNATURE_MATCH) &&
         Process.myUserHandle() == UserHandle.getUserHandleForUid(Process.ROOT_UID) &&
         (service.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive &&
         !(service.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private fun autofill(info: EditorInfo): Any? = if (Build.VERSION.SDK_INT >= 36) info.autofillId else null
+    private fun focusedPattern(node: AccessibilityNodeInfo): Boolean = FocusedEmptyPolicy.matches(
+        node.inputType, node.isFocused, node.isVisibleToUser, node.isEnabled, node.isPassword)
     private fun nodeSafe(node: AccessibilityNodeInfo, window: Int): Boolean = node.windowId == window &&
-        node.packageName?.toString() == targetPackage && node.isEnabled &&
-        node.isVisibleToUser && !node.isPassword && (node.inputType == 0 || safeType(node.inputType))
-    private fun nodeSelectionSafe(node: AccessibilityNodeInfo): Boolean = requireSignature ||
-        (node.textSelectionStart == -1 && node.textSelectionEnd == -1) ||
-        (node.textSelectionStart == 0 && node.textSelectionEnd == 0)
+        node.packageName?.toString() == targetPackage &&
+        if (focusedEmpty) focusedPattern(node) else node.isEnabled &&
+            node.isVisibleToUser && !node.isPassword && (node.inputType == 0 || safeType(node.inputType))
+    private fun nodeSelectionSafe(node: AccessibilityNodeInfo): Boolean = (requireSignature && !focusedEmpty) ||
+        KarrotEmptyReadPolicy.permitsPreReadSelection(node.textSelectionStart, node.textSelectionEnd)
     private fun focusedWindow(): AccessibilityWindowInfo? = service.windows.filter {
         it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
     }.singleOrNull()?.takeIf { it.displayId == Display.DEFAULT_DISPLAY }
@@ -249,6 +257,8 @@ internal class RelativeEmptyInsert(
         if (!node.isEnabled) return fail("NODE_DISABLED")
         if (!node.isVisibleToUser) return fail("NODE_HIDDEN")
         if (node.isPassword) return fail("NODE_PASSWORD")
+        if (focusedEmpty && !node.isFocused) return fail("NODE_NOT_FOCUSED")
+        if (focusedEmpty && node.inputType != InputType.TYPE_NULL) return fail("NODE_TYPE_CHANGED")
         if (node.inputType != 0 && !safeType(node.inputType)) return fail("NODE_TYPE_UNSAFE")
         if (precommit && !nodeSelectionSafe(node)) return fail("NODE_SELECTION")
         if (node.className?.toString() != binding.nodeClass) return fail("NODE_CLASS")
@@ -260,30 +270,47 @@ internal class RelativeEmptyInsert(
     private fun captureFrame(result: String, bound: Binding?, active: (() -> Boolean)?): Frame? {
         val started = SystemClock.uptimeMillis()
         record("REFUSED", "CAPTURE")
+        if (focusedEmpty && !reviewedEnabled()) return refuseCapture("MODE_DISABLED")
         if (!ready()) return refuseCapture("DEVICE_NOT_READY")
         if (!RelativeEmptyPolicy.resultAllowed(result)) return refuseCapture("RESULT_UNSAFE")
         if (requireSignature && service.packageManager.checkSignatures(service.packageName, targetPackage) !=
             PackageManager.SIGNATURE_MATCH) return refuseCapture("SIGNATURE_MISMATCH")
         val served = input() ?: return refuseCapture("INPUT_UNAVAILABLE")
-        if (served.info.packageName != targetPackage || !safeType(served.info.inputType))
-            return refuseCapture("INPUT_IDENTITY_OR_TYPE")
+        if (served.info.packageName != targetPackage)
+            return refuseCapture(if (focusedEmpty) "INPUT_PACKAGE" else "INPUT_IDENTITY_OR_TYPE")
+        if (!safeType(served.info.inputType))
+            return refuseCapture(if (focusedEmpty) "INPUT_TYPE_UNSAFE" else "INPUT_IDENTITY_OR_TYPE")
         val field = served.info.fieldId
         val type = served.info.inputType
         val autofill = autofill(served.info)
         val selection = evidence()?.takeIf { it.generation == served.generation }
             ?: return refuseCapture("SELECTION_GENERATION")
         if (!RelativeEmptyPolicy.admits(selection)) return refuseCapture("SELECTION_EVIDENCE")
-        val window = focusedWindow() ?: return refuseCapture("FOCUSED_WINDOW")
-        val root = window.getRoot(0) ?: return refuseCapture("FOCUSED_ROOT")
-        if (!root.refresh() || root.windowId != window.id || root.packageName?.toString() != targetPackage)
-            return refuseCapture("ROOT_IDENTITY")
-        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return refuseCapture("FOCUSED_NODE")
-        if (!node.refresh() || !nodeSafe(node, window.id) || !nodeSelectionSafe(node))
-            return refuseCapture("NODE_UNSAFE")
-        val frame = Frame(served, root, node, window.id, field, type,
-            autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
-                ?: return refuseCapture("NODE_CLASS"),
-            node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
+        val frame = if (focusedEmpty) {
+            // The explicit tap already refreshed and pinned this root and node. Use that
+            // identity for every check, starting with read()'s live check before the IPC.
+            val tap = bound ?: return refuseCapture("BINDING_REQUIRED")
+            if (served.generation != tap.input.generation) return refuseCapture("INPUT_GENERATION")
+            if (served.info !== tap.input.info) return refuseCapture("INPUT_INFO_INSTANCE")
+            if (field != tap.field) return refuseCapture("INPUT_FIELD")
+            if (type != tap.type) return refuseCapture("INPUT_TYPE")
+            if (autofill != tap.autofill) return refuseCapture("INPUT_AUTOFILL")
+            Frame(tap.input, tap.root, tap.node, tap.window, tap.field, tap.type, tap.autofill,
+                tap.nodeClass, tap.nodeViewId, tap.nodeUnique,
+                RelativeEmptyPolicy.Attempt(selection, result, started, allowAbsoluteZero = true))
+        } else {
+            val window = focusedWindow() ?: return refuseCapture("FOCUSED_WINDOW")
+            val root = window.getRoot(0) ?: return refuseCapture("FOCUSED_ROOT")
+            if (!root.refresh() || root.windowId != window.id || root.packageName?.toString() != targetPackage)
+                return refuseCapture("ROOT_IDENTITY")
+            val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return refuseCapture("FOCUSED_NODE")
+            if (!node.refresh() || !nodeSafe(node, window.id) || !nodeSelectionSafe(node))
+                return refuseCapture("NODE_UNSAFE")
+            Frame(served, root, node, window.id, field, type,
+                autofill, node.className?.toString()?.takeIf { it.isNotBlank() }
+                    ?: return refuseCapture("NODE_CLASS"),
+                node.viewIdResourceName, node.uniqueId, RelativeEmptyPolicy.Attempt(selection, result, started))
+        }
         synchronized(statusLock) {
             statusTrace = frame.trace
             statusPrecommitTrace = if (signedFixtureTrace())
@@ -291,14 +318,15 @@ internal class RelativeEmptyInsert(
             statusDispatchUptime = null
         }
         if (active?.invoke() == false) return refuseCapture("SESSION_CANCELLED")
-        if (bound != null && (!stable(bound) || bound.input.generation != served.generation ||
+        if (!focusedEmpty && bound != null && (!stable(bound) || bound.input.generation != served.generation ||
                 bound.input.info !== served.info ||
-                bound.root != root || bound.node != node || bound.window != window.id))
+                bound.root != frame.root || bound.node != frame.node || bound.window != frame.window))
             return refuseCapture("ARM_BINDING_CHANGED")
         val first = read(frame, 1, 1, precommit = true, active = active)
         if (!frame.proof.captureFirst(first, SystemClock.uptimeMillis())) {
-            lastCaptureFailure = "FIRST_READ"
-            record("REFUSED", "FIRST_READ", frame)
+            lastCaptureFailure = if (focusedEmpty && firstPrecommitReason != "NONE")
+                firstPrecommitReason else "FIRST_READ"
+            record("REFUSED", lastCaptureFailure, frame)
             return null
         }
         record("CAPTURED", "EMPTY_RELATIVE", frame)
@@ -400,6 +428,10 @@ internal class RelativeEmptyInsert(
         if (!node.isEnabled) return failed(frame, precommit, site, "NODE_DISABLED", eventKind)
         if (!node.isVisibleToUser) return failed(frame, precommit, site, "NODE_HIDDEN", eventKind)
         if (node.isPassword) return failed(frame, precommit, site, "NODE_PASSWORD", eventKind)
+        if (focusedEmpty && !node.isFocused)
+            return failed(frame, precommit, site, "NODE_NOT_FOCUSED", eventKind)
+        if (focusedEmpty && node.inputType != InputType.TYPE_NULL)
+            return failed(frame, precommit, site, "NODE_TYPE_CHANGED", eventKind)
         if (node.inputType != 0 && !safeType(node.inputType))
             return failed(frame, precommit, site, "NODE_TYPE_UNSAFE", eventKind)
         if (precommit && !nodeSelectionSafe(node))

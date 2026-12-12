@@ -1,5 +1,61 @@
 # Session log
 
+## 2026-12-12 — Keep SwiftKey active during manual Korean review
+
+Andrew identified three Google Messages refusals on the November 29 APK.
+The service reported no active input session before each first read and
+requested zero writes. He prioritized Messages, then Gmail and ChatGPT.
+
+Implemented shared floating speech review and translation, a narrower
+ordinary window-event rule and ChatGPT Korean support for verified fresh
+empty composers. Independent review found no blocker. All 256 host tests
+passed with compatibility enabled, in the API-free test build, in the
+previous daily configuration and with defaults off. Release compiled with
+the experimental flags off. Candidate lint had zero errors and 60 warnings.
+
+On the A35, an immediate synthetic Insert ended uncertain after a window or
+focus event. That draft ended without a retry. A fresh settled control
+preserved the middle cursor’s surrounding text and confirmed one write.
+Switching field and moving the cursor during the last read each stopped
+before writing. Installed the signed candidate (`41E6E7DA…`) with Andrew's
+approval and restored the original helper. [Build flags](PROGRESS.md#december-12-manual-insert-compatibility)
+and [device evidence](docs/DEVICE_TESTS.md#december-12--manual-insert-across-editors).
+
+Andrew confirmed two successful Google Messages tests. Each recorded
+one confirmed write. Gmail refused before writing, first on the editable
+flag and later on a type mismatch. Its panel timed out after three minutes.
+Andrew approved an isolated Gmail observation. The read-only build passed
+independent review and 259 host tests, installed in place and reported
+`IDLE` with zero reads and writes.
+
+Gmail exposed a focused untyped node and a safe text input. An Android
+event interrupted the check before a read. Restored the working build.
+Andrew chose a shared rule for matching untouched empty inputs and approved
+testing, installation and one fresh unsent Gmail trial. The new rule
+accepts two consistent zero-cursor samples with the same offset of −1 or 0.
+Independent review, 270 host tests and eight signed editor cases passed.
+Installed `69E33C8C…` and restored the original test helper.
+
+On that build, Andrew's new Gmail tap reached the focused empty path but
+refused at `NODE_UNSAFE` before a read or write. The next authorized
+read-only observation deferred one generic screen update and detected
+`NODE_IDENTITY_CHANGED` before the first text read. Restored `69E33C8C…`.
+Andrew confirmed a fresh Gmail Insert after tapping the body again. He
+asked to keep working on Gmail to eliminate that step.
+
+Added a single discarded focus query at Translate and removed two
+redundant lookups during Insert. Independent review, 271 host tests, a
+floating middle-cursor test and six focused empty cases passed. Only the
+signed test waits for keyboard restoration after editing. Installed
+`0F0156CD…` in place with the original helper restored. Andrew went
+directly from Translate to Insert in a new blank Gmail body, saw the
+Korean appear once and the panel close. KoScribe confirmed one write.
+Andrew then saw the same result in a fresh ChatGPT prompt. The service
+confirmed one more write through the reviewed empty-field route.
+He then repeated Google Messages on the final build and confirmed one
+Korean result without another field tap. All three final unsent tests
+passed with exactly three writes and three confirmations.
+
 ## 2026-11-29 — Consolidate the daily build and archive the experiments
 
 Integrated the phone-tested Instagram comment and ChatGPT changes with the Ear Test handoff on local `main` at `5f7e543`. The runtime source matched the phone build, the daily APK built, and all 245 unit tests passed. The phone still carries the APK Andrew tested. [Installed build and Gradle flags](PROGRESS.md#current-tested-combined-baseline-and-local-handoff).

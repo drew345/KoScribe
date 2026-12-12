@@ -1,6 +1,6 @@
 # Changes proposed for later
 
-Updated: 2026-11-27 (Asia/Seoul).
+Updated: 2026-12-12 (Asia/Seoul).
 
 Andrew is trying the current MVP and will report anything needing an immediate
 fix. This is the standing list of later improvements and unfinished acceptance
@@ -52,6 +52,16 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
    to background operation, not to the insertion method (see docs/RESEARCH.md).
 
 6. **Better compatibility with unsupported editors, including Karrot, OpenAI dot and Instagram comments.**
+   On December 12 Andrew prioritized Korean in Google Messages, then Gmail
+   and ChatGPT. The final signed build passed unedited spoken 요 Insert
+   in an empty field in each app without an extra tap after translation.
+   The shared floating review and the rule for focused, untyped empty fields
+   are tracked in [PROGRESS](PROGRESS.md). Recheck return from explicit English
+   or Korean editing separately from the no-edit preview. Existing or reused
+   text in custom editors still needs evidence that the original text and
+   cursor are preserved. The November 29 spoken EN checks in Instagram
+   comments and fresh ChatGPT chats passed on that daily build.
+
    The November 27 reviewed-Korean experiment passed the normal result panel’s
    saved-edit, post-write warning and pre-write field-switch tests on the A35.
    Andrew then saw his own edited Korean appear once in an unsent Karrot DM.
@@ -234,7 +244,10 @@ build and measured results remain in [PROGRESS.md](PROGRESS.md).
 
 9. **Personal installation and settings polish.** The visible “Phase 1” app and
    accessibility labels were replaced with KoScribe in the version 0.2
-   in-place update. Later move beyond debug-only feature switches to a
+   in-place update. On December 12 the setup screen's **Open test message**
+   was mistaken for the place to test Insert. Label this field as dictation
+   and Copy practice, and explain that manual Insert requires an external
+   app. Keep the own-app exclusion. Later move beyond debug-only feature switches to a
    deliberately configured personal build and signed update process; continue
    improving setup/status controls.
    Protect the existing key and signing material; keep secrets outside Git and

@@ -6,6 +6,55 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ManualInsertTraceTest {
+    @Test fun onlyAnUnobservedOrdinaryTapCanSelectTheFocusedEmptyPath() {
+        val trace = ManualInsertTrace()
+        fun start(route: ManualInsertTrace.Route = ManualInsertTrace.Route.ORDINARY) =
+            trace.begin().apply {
+                route(route)
+                stage(ManualInsertTrace.Stage.INITIAL)
+            }
+        val empty = start()
+        empty.focusedEmpty()
+        empty.observation("READY")
+        empty.deferredContentChange()
+        empty.finish(ManualInsertTrace.Outcome.REFUSED, "TARGET_CHANGED")
+        assertTrue(empty.snapshot().code().contains("ROUTE=FOCUSED_EMPTY"))
+        assertTrue(empty.snapshot().contentDeferred)
+        assertEquals(ManualInsertTrace.Commit.NO, empty.snapshot().commit)
+        for (code in listOf("READY", "NODE_EDITOR_MISMATCH_FOCUS_EDITOR_TYPE")) {
+            val ordinary = start()
+            ordinary.observation(code)
+            ordinary.focusedEmpty()
+            assertEquals(ManualInsertTrace.Route.ORDINARY, ordinary.snapshot().route)
+        }
+        val reviewed = start(ManualInsertTrace.Route.REVIEWED)
+        reviewed.focusedEmpty()
+        assertEquals(ManualInsertTrace.Route.REVIEWED, reviewed.snapshot().route)
+    }
+
+    @Test fun deferredContentMarkerIsPerTapAndPreservesTheFirstActualFailure() {
+        val trace = ManualInsertTrace()
+        val attempt = trace.begin()
+        attempt.route(ManualInsertTrace.Route.ORDINARY)
+        attempt.stage(ManualInsertTrace.Stage.INITIAL)
+        attempt.observation("READY")
+        attempt.deferredContentChange()
+        assertEquals("NONE", attempt.snapshot().first)
+        attempt.stage(ManualInsertTrace.Stage.FINAL_PRECOMMIT)
+        attempt.failure("GUARD_CONTEXT_CHANGED")
+        attempt.finish(ManualInsertTrace.Outcome.REFUSED)
+        assertEquals("FINAL_PRECOMMIT_GUARD_CONTEXT_CHANGED", attempt.snapshot().first)
+        assertTrue(trace.diagnostics().contains("COMMIT=NO OUTCOME=REFUSED CONTENT=DEFERRED"))
+
+        val other = trace.begin()
+        other.route(ManualInsertTrace.Route.ORDINARY)
+        other.stage(ManualInsertTrace.Stage.INITIAL)
+        other.failure("EVENT_TARGET_TEXT_CHANGED")
+        other.deferredContentChange()
+        other.finish(ManualInsertTrace.Outcome.REFUSED)
+        assertFalse(other.snapshot().contentDeferred)
+    }
+
     @Test fun existingEditorMismatchFlagsBecomeFixedTapCategories() {
         assertEquals("NODE_EDITOR_MISMATCH_ROOT_WINDOW",
             ManualInsertTrace.mismatchCode("ROOT_WINDOW_0_PACKAGE_1"))
